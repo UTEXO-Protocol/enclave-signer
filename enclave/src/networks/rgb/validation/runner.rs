@@ -173,7 +173,7 @@ fn ready_of(io: &mut DeadlineStream<UnixStream>) -> Result<ipc::Ready> {
         limits: None,
         job: Some(start::Job::Probe(ipc::Empty {})),
     };
-    send(io, to_child::Body::Start(start))?;
+    send(io, to_child::Body::Start(Box::new(start)))?;
     let frame = framing::read_frame_within(io, VALIDATOR_FRAME_FIXED_BYTES as u64)?;
     match ipc::ToEnclave::decode(Bytes::from(frame))?.body {
         Some(to_enclave::Body::Ready(ready)) => Ok(ready),
@@ -455,7 +455,7 @@ fn exchange<S: Read + Write>(
         requests: 0,
     };
     let mut list_read = false;
-    if let Err(e) = send(io, to_child::Body::Start(start)) {
+    if let Err(e) = send(io, to_child::Body::Start(Box::new(start))) {
         ex.ended = io_end(&e, kill_at);
         return ex;
     }

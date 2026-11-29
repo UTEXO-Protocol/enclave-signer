@@ -61,7 +61,7 @@ pub fn serve() -> i32 {
     let start = match framing::read_message::<ipc::ToChild>(&mut io) {
         Ok(ipc::ToChild {
             body: Some(to_child::Body::Start(start)),
-        }) => start,
+        }) => *start,
         Ok(_) => {
             tracing::error!("the first frame of the enclave is not a start frame");
             return EXIT_NO_START;

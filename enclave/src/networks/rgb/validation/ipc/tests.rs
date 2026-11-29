@@ -135,14 +135,14 @@ fn every_message_round_trips() {
         read_reject_list: true,
     };
     let to_child = [
-        to_child::Body::Start(Start {
+        to_child::Body::Start(Box::new(Start {
             limits: Some(limits),
             job: Some(start::Job::Validate(job)),
-        }),
-        to_child::Body::Start(Start {
+        })),
+        to_child::Body::Start(Box::new(Start {
             limits: Some(limits),
             job: Some(start::Job::Probe(Empty {})),
-        }),
+        })),
         to_child::Body::AssetBound(Empty {}),
         to_child::Body::Bound(Bound {
             evm_chain_id: 421_614,
@@ -625,7 +625,7 @@ fn every_frame_of_the_enclave_fits_the_cap_of_its_child() {
         })),
     };
     let bodies = [
-        to_child::Body::Start(start),
+        to_child::Body::Start(Box::new(start)),
         to_child::Body::AssetBound(Empty {}),
         to_child::Body::Bound(Bound {
             evm_chain_id: u64::MAX,

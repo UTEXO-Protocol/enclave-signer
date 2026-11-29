@@ -37,9 +37,10 @@ pub(super) mod to_child {
     /// What the enclave sends: the start, then one answer for each request.
     #[derive(Clone, PartialEq, prost::Oneof)]
     pub enum Body {
-        /// The first frame.
-        #[prost(message, tag = "1")]
-        Start(super::Start),
+        /// The first frame. Boxed: it carries the limits, so unboxed it
+        /// would set the size of every answer.
+        #[prost(message, boxed, tag = "1")]
+        Start(Box<super::Start>),
         /// The answer to `BindAsset`.
         #[prost(message, tag = "2")]
         AssetBound(super::Empty),
