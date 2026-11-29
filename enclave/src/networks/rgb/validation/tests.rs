@@ -386,6 +386,39 @@ fn a_pending_reject_overrides_a_finalized_allow() {
         .expect("control: the finalized allow alone releases");
 }
 
+/// Of the finalized entries for one opout, the latest wins, in either order.
+#[test]
+fn the_latest_finalized_entry_for_an_opout_wins() {
+    let (history, _, units, _) = listed_burn();
+    let bytes = history.consignment();
+    let allow_then_reject = [(units.opout, false), (units.opout, true)];
+    assert_rejected(validate_listed(&bytes, &allow_then_reject, 2).0);
+    let reject_then_allow = [(units.opout, true), (units.opout, false)];
+    validate_listed(&bytes, &reject_then_allow, 2)
+        .0
+        .expect("the later finalized allow releases");
+}
+
+/// A finalized reject holds while the allow after it is pending.
+#[test]
+fn a_pending_allow_does_not_lift_a_finalized_reject() {
+    let (history, _, units, _) = listed_burn();
+    let entries = [(units.opout, true), (units.opout, false)];
+    assert_rejected(validate_listed(&history.consignment(), &entries, 1).0);
+}
+
+/// A pending reject holds even when a pending allow follows it.
+#[test]
+fn a_pending_allow_does_not_undo_a_pending_reject() {
+    let (history, _, units, _) = listed_burn();
+    let entries = [
+        (units.opout, false),
+        (units.opout, true),
+        (units.opout, false),
+    ];
+    assert_rejected(validate_listed(&history.consignment(), &entries, 1).0);
+}
+
 /// rgb-lib refuses a log that reports more finalized entries than it
 /// holds, whatever the entries say.
 #[test]
