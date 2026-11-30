@@ -30,17 +30,17 @@ fn run_fault(fault: &str) -> i32 {
         }
         "abort" => std::process::abort(),
         "exit" => 3,
-        // Reports its pid as the contract id, then waits for its end.
+        // Reports its pid as the height of a header, then waits for its end.
         "hang" => {
             let mut io = start();
-            ask(&mut io, bind_asset(&std::process::id().to_string()));
+            ask(&mut io, report_pid());
             hang()
         }
-        // Reports its pid as the contract id, asks for its reject list, then
-        // waits for its end.
+        // Reports its pid as the height of a header, asks for its reject
+        // list, then waits for its end.
         "list" => {
             let mut io = start();
-            ask(&mut io, bind_asset(&std::process::id().to_string()));
+            ask(&mut io, report_pid());
             ask(
                 &mut io,
                 to_enclave::Body::RejectList(ipc::ListAddress {
@@ -63,7 +63,6 @@ fn run_fault(fault: &str) -> i32 {
         }
         "header-then-abort" => {
             let mut io = start();
-            ask(&mut io, bind_asset("rgb:test-asset"));
             ask(&mut io, to_enclave::Body::Header(1));
             std::process::abort()
         }
@@ -140,10 +139,9 @@ fn ask(io: &mut UnixStream, request: to_enclave::Body) {
     framing::read_message::<ipc::ToChild>(io).unwrap();
 }
 
-fn bind_asset(contract_id: &str) -> to_enclave::Body {
-    to_enclave::Body::BindAsset(ipc::BindAsset {
-        contract_id: Bytes::copy_from_slice(contract_id.as_bytes()),
-    })
+/// Asks for the header at the height of this pid, which the test records.
+fn report_pid() -> to_enclave::Body {
+    to_enclave::Body::Header(std::process::id())
 }
 
 /// Waits until the enclave ends the child.
@@ -243,8 +241,14 @@ fn assert_answer_refused<T: std::fmt::Debug>(
 
 #[test]
 fn each_request_refuses_an_answer_of_another_kind() {
-    let asset_bound = ipc::ToChild {
-        body: Some(to_child::Body::AssetBound(ipc::Empty {})),
+    let header = bitcoin::consensus::serialize(
+        &bitcoin::constants::genesis_block(bitcoin::Network::Regtest).header,
+    );
+    let header = ipc::ToChild {
+        body: Some(to_child::Body::Header(header)),
+    };
+    let bound = ipc::ToChild {
+        body: Some(to_child::Body::Bound(ipc::Bound::default())),
     };
     let entries = ipc::ToChild {
         body: Some(to_child::Body::Entries(ipc::Entries::default())),
@@ -255,24 +259,15 @@ fn each_request_refuses_an_answer_of_another_kind() {
     };
 
     assert_answer_refused(
-        &asset_bound,
-        |link| link.header(1),
-        "a header with an asset bind",
-    );
-    assert_answer_refused(
         &entries,
-        |link| link.bind_asset("rgb:test-asset"),
-        "an asset bind with a reject list",
+        |link| link.header(1),
+        "a header with a reject list",
     );
+    assert_answer_refused(&header, |link| link.bind(&[]), "a lock bind with a header");
     assert_answer_refused(
-        &asset_bound,
-        |link| link.bind(&[]),
-        "a lock bind with an asset bind",
-    );
-    assert_answer_refused(
-        &asset_bound,
+        &bound,
         |link| link.reject_list(&list),
-        "a reject list with an asset bind",
+        "a reject list with a lock bind",
     );
 }
 

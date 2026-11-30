@@ -4,7 +4,8 @@
 //! The child gets one socket as its fd 0, and of the enclave's environment
 //! only `RUST_LOG`.
 //! It decodes no request: the enclave sends the path of the file it wrote, the
-//! limits in force and the one safe height of the validation.
+//! asset it bound, the limits in force and the one safe height of the
+//! validation.
 
 use std::cell::Cell;
 use std::num::NonZeroU32;
@@ -310,11 +311,10 @@ fn validate_with(job: &ipc::Validate, link: &EnclaveLink<'_>) -> Result<Validate
         link,
         safe: NonZeroU32::new(job.safe_height),
     };
-    let bind_asset = |contract_id: &str| link.bind_asset(contract_id);
     let bind = |anchors: &[MintAnchor]| link.bind(anchors);
     let read = |list: &RejectListContract| link.reject_list(list);
     let lists = ListAccess {
-        bind_asset: &bind_asset,
+        asset_id: &job.asset_id,
         read: job
             .read_reject_list
             .then_some(&read as RejectListReader<'_>),
@@ -377,16 +377,6 @@ impl EnclaveLink<'_> {
         }
     }
 
-    fn bind_asset(&self, contract_id: &str) -> Result<()> {
-        let request = to_enclave::Body::BindAsset(ipc::BindAsset {
-            contract_id: Bytes::copy_from_slice(contract_id.as_bytes()),
-        });
-        match self.ask(request)? {
-            to_child::Body::AssetBound(_) => Ok(()),
-            other => Err(unexpected("an asset bind", &other)),
-        }
-    }
-
     fn bind(&self, anchors: &[MintAnchor]) -> Result<BoundAnchors> {
         let request = to_enclave::Body::Anchors(ipc::Anchors {
             records: ipc::pack_anchors(anchors).into(),
@@ -429,7 +419,6 @@ impl EnclaveLink<'_> {
 fn unexpected(asked: &str, answer: &to_child::Body) -> EnclaveError {
     let kind = match answer {
         to_child::Body::Start(_) => "a start frame",
-        to_child::Body::AssetBound(_) => "an asset bind",
         to_child::Body::Bound(_) => "a lock bind",
         to_child::Body::Header(_) => "a header",
         to_child::Body::Entries(_) => "a reject list",

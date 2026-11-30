@@ -75,9 +75,9 @@ sequenceDiagram
     L->>P: Sign(RgbSource -> EvmDestination)
     P->>E: forward over vsock
     E->>E: Stage 1: payload limits
-    E->>V: Stage 2 in a validator child: consignment file, limits, safe height
+    E->>V: Stage 2 in a validator child: consignment file, pinned asset, limits, safe height
     V->>V: rgb-lib consensus: each mint bound to its<br/>derived deposit, each witness mined per its SPV proof, reject list
-    V->>E: resolver questions: asset bind, mint locks, headers, reject list
+    V->>E: resolver questions: mint locks, headers, reject list
     E-->>V: each answer, from the pins, the header chain and the EVM RPC
     V-->>E: verdict, then the enclave reaps the child
     E->>E: Stage 3: SPV freshness, proof coverage, block pins
@@ -151,21 +151,24 @@ burn signer's own binary that holds no key. The burn signer gives each
 resolver answer itself, ends the child before the request deadline and
 checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
 
-- **B2.1** The bytes must be a V1 transfer file. Its genesis is the one the
+- **B2.1** The bytes must be a V1 transfer file. rgb-lib loads it; the
+  burn signer does not decode it itself. Its genesis is the one the
   `RGB_ASSET_ID` pin names (B2.7), so its schema is BFA.
-- **B2.2** The contract id must pass the asset bind (B2.7) before rgb-lib
-  runs. rgb-lib reads where the genesis publishes its reject list
-  (`GS_REJECT_LIST`) and names it to the reject-list resolver (Stage 3b). The
-  enclave reaches that address over the network, so a foreign genesis must
-  not choose it. Refusing a foreign asset before rgb-lib also spares rgb-lib
-  the work, which is all that ordering buys beyond the bind itself.
+- **B2.2** The declared `asset_id` must equal the pinned `RGB_ASSET_ID`
+  (B2.7) before the validator child starts. The burn signer sends the
+  pinned `RGB_ASSET_ID` to the child, not the declared value, and rgb-lib
+  refuses a consignment of another asset right after it loads the file,
+  before it asks any resolver. rgb-lib reads
+  where the genesis publishes its reject list (`GS_REJECT_LIST`) and names it
+  to the reject-list resolver (Stage 3b). The enclave reaches that address
+  over the network, so a foreign genesis must not choose it.
 - **B2.3** One call of rgb-lib's `validate_consignment_with_resolver` runs
   RGB consensus over the whole history, under the BFA rules that rgb-lib's
   pinned `rgb-schemas` compiles. rgb-lib asks three resolvers, and the burn
   signer answers each question of the child: for each witness (B2.9), for
   each mint (B2.4, B2.5) and for the reject list (Stage 3b). A resolver
   error refuses the request, and so does any rgb-lib warning. rgb-lib must
-  report the consignment that the child parsed.
+  report a transfer of the pinned asset.
 - **B2.4** For each mint in the history, the burn signer derives the
   `operationId` of the one deposit that can back it:
   `keccak256(abi.encode(RGB_MINT_DEPOSIT_TYPEHASH, FUNDS_IN_CONTRACT,

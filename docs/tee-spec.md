@@ -168,13 +168,17 @@ not in `enclave-proto`.
 
 - The enclave sends a start frame: the limits in force, the path of the
   file, the network, the safe height that it read once for this validation,
-  and whether it binds mint anchors and reads a reject list.
+  the asset id to expect, and whether it binds mint anchors and reads a
+  reject list. The enclave checks the declared asset against `RGB_ASSET_ID`
+  before it starts the child, and sends the pinned `RGB_ASSET_ID` as the
+  asset id to expect. Only a bridge with no pins sends the declared asset.
+  rgb-lib refuses a consignment of another asset before it asks any
+  question.
 - The child asks, one question at a time, and the enclave gives each answer
-  itself: the asset bind of the contract id, against the declared asset and
-  `RGB_ASSET_ID`; the lock of each mint anchor, as B2.4 derives it; the
+  itself: the lock of each mint anchor, as B2.4 derives it; the
   header at a height, from its own chain, at least `SPV_MIN_CONFIRMATIONS`
   deep and not above the safe height; and the reject list, over the pinned
-  EVM RPC. The asset bind comes first, and the list is read at most once.
+  EVM RPC. The list is read at most once.
 - The child ends with its verdict: the contract id, the network, the
   witness txids of the bundles, the witness blocks, the settling transition,
   the mint locks and its peak memory. Or it ends with a refusal: the kind and
@@ -255,8 +259,8 @@ is.
 
 **What the enclave checks again.** The enclave trusts the verdict as it
 would trust this validation in its own process: for the consensus result
-and the settling transition. It checks that the verdict is for the contract
-id of the asset bind and for its own network, and that its mint locks are
+and the settling transition. It checks that the verdict is for the asset
+id that it sent and for its own network, and that its mint locks are
 the locks the enclave bound, in the order it bound them. It checks that
 the witness blocks are in strictly ascending txid order, and each have a
 height from 1 to the safe height of the start, and that the witness txids

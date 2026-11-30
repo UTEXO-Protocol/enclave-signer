@@ -196,8 +196,8 @@ limits! {
     gas_tx_max_value_wei: 5_000_000_000_000_000, 1, GAS_TX_VALUE_WEI_CEILING;
 }
 
-/// The heap of a consignment at the densest rate measured, in tenths of a byte
-/// for each byte, with the margin of the test
+/// The heap of a consignment, in tenths of a byte for each byte: at least the
+/// densest rate measured, with the margin of the test
 /// (`validation::tests::the_densest_consignments_at_the_limit_fit_the_heap_each_worker_holds`).
 /// A request sets this rate, so the general bound of a frame does not cover it.
 const DENSE_CONSIGNMENT_RATE_TENTHS: u64 = 545;

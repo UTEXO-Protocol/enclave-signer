@@ -29,7 +29,7 @@ pub(super) struct Empty {}
 /// One frame from the enclave to its child.
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct ToChild {
-    #[prost(oneof = "to_child::Body", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "to_child::Body", tags = "1, 3, 4, 5, 6")]
     pub body: Option<to_child::Body>,
 }
 
@@ -41,9 +41,6 @@ pub(super) mod to_child {
         /// would set the size of every answer.
         #[prost(message, boxed, tag = "1")]
         Start(Box<super::Start>),
-        /// The answer to `BindAsset`.
-        #[prost(message, tag = "2")]
-        AssetBound(super::Empty),
         /// The answer to `Anchors`.
         #[prost(message, tag = "3")]
         Bound(super::Bound),
@@ -100,6 +97,10 @@ pub(super) struct Validate {
     /// The enclave reads the reject list of the asset.
     #[prost(bool, tag = "5")]
     pub read_reject_list: bool,
+    /// The contract id the enclave bound to its pins. rgb-lib refuses a
+    /// consignment of another asset before it asks any resolver.
+    #[prost(string, tag = "6")]
+    pub asset_id: String,
 }
 
 /// The answer to `Anchors`.
@@ -127,7 +128,7 @@ pub(super) struct Entries {
 /// One frame from the child to the enclave.
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct ToEnclave {
-    #[prost(oneof = "to_enclave::Body", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "to_enclave::Body", tags = "2, 3, 4, 5, 6")]
     pub body: Option<to_enclave::Body>,
 }
 
@@ -135,8 +136,6 @@ pub(super) mod to_enclave {
     /// What the child sends: requests and then its verdict, or a probe report.
     #[derive(Clone, PartialEq, prost::Oneof)]
     pub enum Body {
-        #[prost(message, tag = "1")]
-        BindAsset(super::BindAsset),
         #[prost(message, tag = "2")]
         Anchors(super::Anchors),
         /// The header at this height: `SpvProof.block_height`, at least 1.
@@ -151,13 +150,6 @@ pub(super) mod to_enclave {
         #[prost(message, tag = "6")]
         Ready(super::Ready),
     }
-}
-
-/// Binds the asset of a contract id: UTF-8, at most [`MAX_CONTRACT_ID_BYTES`].
-#[derive(Clone, PartialEq, prost::Message)]
-pub(super) struct BindAsset {
-    #[prost(bytes = "bytes", tag = "1")]
-    pub contract_id: Bytes,
 }
 
 /// Binds mint anchors: no record asks only for the chain id.
@@ -277,8 +269,9 @@ pub(super) const REFUSAL_INTERNAL: u32 = 3;
 /// A refusal with no text: the enclave refused a request and keeps the reason.
 pub(super) const REFUSAL_HELD: u32 = 4;
 
-/// The longest contract id a child sends. The display form of a contract id
-/// is far shorter, and the refusal of a bind quotes the id.
+/// The longest contract id the enclave sends in a start frame, and that the
+/// frame size allows for in a verdict. The display form of a contract id is
+/// far shorter.
 pub(super) const MAX_CONTRACT_ID_BYTES: usize = 256;
 
 /// A 32-byte id, txid or hash.

@@ -4,7 +4,7 @@
 //!
 //! - `route.rs`: the entry points that `networks::route` calls.
 //! - `scratch.rs`: the file rgb-lib reads a consignment or a fascia from.
-//! - `validation/`: consignment parsing, rgb-lib validation, asset binding,
+//! - `validation/`: rgb-lib validation and inspection of a consignment, asset binding,
 //!   and the `RgbValidator` of one Bitcoin network.
 //! - `psbt_validation.rs`: binds a PSBT to a validated RGB transition.
 //! - `psbt_commit.rs`: the mint signer's core: the transitions a PSBT commits.

@@ -3,8 +3,9 @@
 //! This is the only code that turns a consignment file into a
 //! [`super::types::ValidatedConsignment`]. The burn signer runs it in a
 //! validator child (`child.rs`) and rebuilds the result from the child's
-//! verdict (`runner.rs`). It decodes the file and binds the asset before using
-//! these resolvers:
+//! verdict (`runner.rs`). The enclave does not decode the file itself. rgb-lib
+//! refuses a consignment of another asset than the one the caller bound
+//! before it asks any of these resolvers:
 //!
 //! - `HeadersOnlyResolver` feeds the SPV-verified witness positions.
 //! - [`AnchorBinder`] binds each mint claim to its lock, without RPC.
@@ -13,9 +14,7 @@
 //! Every validation warning rejects the consignment. The burn summary is read
 //! from the same file only after validation succeeds.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
-use std::io::BufReader;
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::Path;
 
@@ -23,8 +22,7 @@ use rgb_lib::no_wallet::{
     validate_consignment_with_resolver, ConsignmentValidation, ResolveRejectList,
     ValidationOptions, WitnessValidationStatus,
 };
-use rgb_lib::BitcoinNetwork;
-use rgb_lib::{ConsignmentExt, FileContent, ResolveClaim, RgbTransfer as Transfer};
+use rgb_lib::{BitcoinNetwork, ChainNet, ResolveClaim};
 
 #[cfg(test)]
 use super::super::scratch::with_scratch_file;
@@ -45,7 +43,7 @@ impl RgbValidator {
     ///
     /// `bind` is required for histories containing mints. `headers` is the
     /// enclave chain the consignment's SPV proofs are checked against; `lists`
-    /// binds the asset and supplies its reject list.
+    /// names the asset rgb-lib must find and supplies its reject list.
     // Only the validator child of the burn signer calls it.
     #[cfg_attr(not(all(rgb_to_evm, unix)), allow(dead_code))]
     pub(super) fn validate_consignment_file(
@@ -56,7 +54,8 @@ impl RgbValidator {
         lists: &ListAccess<'_>,
     ) -> Result<ValidatedConsignment> {
         let start = std::time::Instant::now();
-        let (transfer, bytes_len) = load_bounded(path, lists)?;
+        let bytes_len = file_len(path)?;
+        tracing::info!(bytes_len, "starting RGB consignment validation");
         let resolvers = Resolvers {
             witnesses: HeadersOnlyResolver::new(self.chain_net, headers),
             anchors: bind.map(BindingResolver::new),
@@ -66,7 +65,7 @@ impl RgbValidator {
             EnclaveError::Internal(format!("scratch path {} is not UTF-8", path.display()))
         })?;
         let (validation, transitions_by_witness) =
-            self.run_rgb_lib(path, &resolvers, &transfer, headers.safe_height())?;
+            self.run_rgb_lib(path, &resolvers, lists.asset_id, headers.safe_height())?;
         let witness_blocks = witness_blocks(&validation, &resolvers.witnesses)?;
         let mint_locks = match resolvers.anchors {
             Some(anchors) => anchors.into_locks()?,
@@ -75,7 +74,8 @@ impl RgbValidator {
 
         let mint_anchors = mint_locks.len();
         let validated = summarize(
-            &transfer,
+            &validation,
+            self.chain_net,
             transitions_by_witness,
             mint_locks,
             witness_blocks,
@@ -106,13 +106,14 @@ impl RgbValidator {
         })
     }
 
-    /// Validates the file before inspecting it. A witness above `safe_height`
-    /// is a warning, and every warning refuses.
+    /// Validates the file before inspecting it. rgb-lib refuses another asset
+    /// than `asset_id` before it asks any resolver. A witness above
+    /// `safe_height` is a warning, and every warning refuses.
     fn run_rgb_lib(
         &self,
         path: &str,
         resolvers: &Resolvers<'_>,
-        transfer: &Transfer,
+        asset_id: &str,
         safe_height: Option<NonZeroU32>,
     ) -> Result<(ConsignmentValidation, Summary)> {
         let options = ValidationOptions {
@@ -120,6 +121,7 @@ impl RgbValidator {
                 EnclaveError::CrossCheck(format!("unsupported RGB chain {}: {e}", self.chain_net))
             })?,
             offchain_txid: None,
+            expected_asset_id: Some(asset_id.to_string()),
         };
         let validation = validate_consignment_with_resolver(
             path,
@@ -132,7 +134,7 @@ impl RgbValidator {
         let list = resolvers.list.as_ref().and_then(ListResolver::asked);
         let validation =
             resolver_failure_first(validation, resolvers.take_failure(), list.as_ref())?;
-        check_validation(&validation, transfer)?;
+        check_validation(&validation, asset_id)?;
         // Only what validation passed.
         Ok((validation, extract_transition_summary(path)?))
     }
@@ -151,42 +153,22 @@ pub(super) fn resolver_failure_first<T>(
     }
 }
 
-/// Parses the transfer in the file at `path` and binds its asset, so a
-/// foreign history never reaches rgb-lib. Returns the length of the file.
-fn load_bounded(path: &Path, lists: &ListAccess<'_>) -> Result<(Transfer, usize)> {
-    let file = File::open(path).map_err(|e| file_error(path, e))?;
-    // Saturates where a length has no `usize`.
-    let bytes_len = file.metadata().map_err(|e| file_error(path, e))?.len();
-    let bytes_len = usize::try_from(bytes_len).unwrap_or(usize::MAX);
-    tracing::info!(bytes_len, "starting RGB consignment validation");
-    // TFR only: a validated copy (VTF), a contract (CON) and V0 fail here.
-    let decoded = Transfer::load(BufReader::new(file)).map_err(|e| {
-        tracing::warn!(bytes_len, "consignment deserialization failed: {e}");
-        EnclaveError::CrossCheck(format!("consignment deserialization failed: {e}"))
-    })?;
-    // The decoder doubles a list when it grows, so a decoded list can take
-    // twice the heap of its items. A clone keeps each list at its length.
-    // This copy stays alive while rgb-lib validates, so the clone lowers the
-    // validation peak (`memory.rs`).
-    let transfer = decoded.clone();
-    drop(decoded);
-    // The asset pin runs before rgb-lib reads the reject-list location,
-    // because the enclave reaches that address over the network: a foreign
-    // genesis must not choose it. The pin admits one contract id, hence one
-    // genesis, hence one schema. Refusing here also spares rgb-lib the work.
-    (lists.bind_asset)(&transfer.contract_id().to_string())?;
-    Ok((transfer, bytes_len))
+/// The length of the file at `path`, for the log. Saturates where a length has
+/// no `usize`.
+fn file_len(path: &Path) -> Result<usize> {
+    let len = std::fs::metadata(path)
+        .map_err(|e| {
+            // An enclave fault: the enclave wrote the file it reads.
+            EnclaveError::Internal(format!(
+                "could not read the consignment file {}: {e}",
+                path.display()
+            ))
+        })?
+        .len();
+    Ok(usize::try_from(len).unwrap_or(usize::MAX))
 }
 
-/// An enclave fault: the enclave wrote the file it reads.
-fn file_error(path: &Path, e: std::io::Error) -> EnclaveError {
-    EnclaveError::Internal(format!(
-        "could not read the consignment file {}: {e}",
-        path.display()
-    ))
-}
-
-/// The three resolvers rgb-lib asks, over one parsed transfer.
+/// The three resolvers rgb-lib asks during one validation.
 struct Resolvers<'a> {
     witnesses: HeadersOnlyResolver<'a>,
     anchors: Option<BindingResolver<'a>>,
@@ -209,17 +191,15 @@ impl Resolvers<'_> {
 /// Every transition, grouped by the witness tx that commits it.
 type Summary = Vec<(bitcoin::Txid, Vec<TransitionSummary>)>;
 
-/// rgb-lib validated the transfer we parsed, and warned about nothing.
-pub(super) fn check_validation(
-    validation: &ConsignmentValidation,
-    transfer: &Transfer,
-) -> Result<()> {
-    let ours = transfer.consignment_id().to_string();
-    if !validation.is_transfer || validation.consignment_id != ours {
+/// rgb-lib validated a transfer of `asset_id`, and warned about nothing.
+/// rgb-lib validates a contract consignment too, and it refuses another asset
+/// itself; the enclave checks both in its report.
+pub(super) fn check_validation(validation: &ConsignmentValidation, asset_id: &str) -> Result<()> {
+    if !validation.is_transfer || validation.asset_id != asset_id {
         return Err(EnclaveError::CrossCheck(format!(
-            "rgb-lib validated consignment {} (transfer: {}), not the transfer {ours} - refusing \
-             to sign",
-            validation.consignment_id, validation.is_transfer
+            "rgb-lib validated a consignment of asset {} (transfer: {}), not a transfer of \
+             {asset_id} - refusing to sign",
+            validation.asset_id, validation.is_transfer
         )));
     }
     // Every warning refuses.
@@ -232,24 +212,25 @@ pub(super) fn check_validation(
 }
 
 /// Reads what the rest of the enclave binds from the validated consignment.
+///
+/// rgb-lib reports the witness of every bundle, whatever its status: phase 1
+/// of consensus records each one as it reaches its bundle, and phase 2 must
+/// resolve each before it ends.
 fn summarize(
-    transfer: &Transfer,
+    validation: &ConsignmentValidation,
+    chain_net: ChainNet,
     transitions_by_witness: Summary,
     mint_locks: Vec<bfa::VerifiedLock>,
     witness_blocks: Vec<WitnessBlock>,
 ) -> Result<ValidatedConsignment> {
     // Display-order bytes, deduplicated and sorted.
-    let witness_txids: Vec<[u8; 32]> = transfer
-        .bundles
+    let mut witness_txids = validation
+        .witnesses
         .iter()
-        .map(|wb| {
-            let mut bytes = bitcoin::hashes::Hash::to_byte_array(wb.witness_id());
-            bytes.reverse();
-            bytes
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+        .map(|witness| display_txid(&witness.txid))
+        .collect::<Result<Vec<_>>>()?;
+    witness_txids.sort_unstable();
+    witness_txids.dedup();
 
     // Every witness is placed in a block: the chain checks read these.
     let placed: Vec<[u8; 32]> = witness_blocks.iter().map(|block| block.txid).collect();
@@ -271,9 +252,11 @@ fn summarize(
         None => (None, None),
     };
 
+    // Consensus refuses a genesis of another network than the one the
+    // validation ran for.
     Ok(ValidatedConsignment {
-        contract_id: transfer.contract_id().to_string(),
-        chain_net: transfer.genesis.chain_net.prefix().to_string(),
+        contract_id: validation.asset_id.clone(),
+        chain_net: chain_net.prefix().to_string(),
         witness_txids,
         settling_witness_txid,
         settling_transition,
@@ -298,15 +281,7 @@ fn witness_blocks(
                 witness.txid, witness.status
             )));
         };
-        let txid: [u8; 32] = hex::decode(&witness.txid)
-            .ok()
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or_else(|| {
-                EnclaveError::CrossCheck(format!(
-                    "rgb-lib reported a witness txid {:?} that is not 32-byte hex",
-                    witness.txid
-                ))
-            })?;
+        let txid = display_txid(&witness.txid)?;
         let hash = resolver.served_hash(height).ok_or_else(|| {
             EnclaveError::CrossCheck(format!(
                 "rgb-lib placed witness tx {} at height {height}, where the enclave served no \
@@ -317,6 +292,18 @@ fn witness_blocks(
         blocks.insert(txid, WitnessBlock { txid, height, hash });
     }
     Ok(blocks.into_values().collect())
+}
+
+/// A witness txid of rgb-lib's report: display-order hex, as 32 bytes.
+fn display_txid(txid: &str) -> Result<[u8; 32]> {
+    hex::decode(txid)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| {
+            EnclaveError::CrossCheck(format!(
+                "rgb-lib reported a witness txid {txid:?} that is not 32-byte hex"
+            ))
+        })
 }
 
 /// The settling transition and the witness tx that anchors it: the one burn of
@@ -357,6 +344,14 @@ pub(super) fn validation_error(
 ) -> EnclaveError {
     use rgb_lib::Error as E;
     let text = match &e {
+        // The caller chose the expected asset from its pins before validation.
+        E::AssetIdMismatch { expected, actual } => format!(
+            "contract_id mismatch: consignment has {actual} but the enclave expects {expected}"
+        ),
+        // rgb-lib loads a V1 transfer or contract file, and nothing else.
+        E::InvalidConsignment => "consignment deserialization failed: the bytes are not a V1 \
+                                  transfer file - refusing to validate"
+            .to_string(),
         E::NoClaimResolver => "consignment carries BFA mint claims, but no lock binder is set - \
                                 refusing to validate"
             .to_string(),

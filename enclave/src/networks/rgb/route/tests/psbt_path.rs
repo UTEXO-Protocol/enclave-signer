@@ -1523,8 +1523,15 @@ fn consensus(
                 .collect(),
         })
     };
+    let asset = {
+        use rgbstd::containers::{ConsignmentExt, FileContent};
+        rgbstd::containers::Transfer::load(std::io::Cursor::new(bytes))
+            .unwrap()
+            .contract_id()
+            .to_string()
+    };
     let lists = validation::ListAccess {
-        bind_asset: &|_: &str| Ok(()),
+        asset_id: &asset,
         read: None,
     };
     let validated = validator
