@@ -644,6 +644,18 @@ fn refuses_mint_with_link_output() {
     assert!(err.contains("assigns asset units only"), "{err}");
 }
 
+#[test]
+fn refuses_mint_without_issued_supply() {
+    let err = edited_mint_refusal(|mint| mint.globals = Default::default());
+    assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
+}
+
+#[test]
+fn refuses_mint_without_before_block() {
+    let err = edited_mint_refusal(|mint| mint.metadata = Default::default());
+    assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
+}
+
 /// A global the BFA schema defines but a mint must not carry: M4 refuses it.
 #[test]
 fn refuses_extra_global() {
@@ -651,6 +663,19 @@ fn refuses_extra_global() {
         let value = GlobalValues::with(RevealedData::new(blob(&[0; 8])));
         mint.globals
             .insert(bfa_schema::GS_BURNED_ASSET, value)
+            .unwrap();
+    });
+    assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
+}
+
+#[test]
+fn refuses_allowed_inflation_metadata_on_mint() {
+    let err = edited_mint_refusal(|mint| {
+        mint.metadata
+            .insert(
+                schemata::MS_ALLOWED_INFLATION,
+                MetaValue::from(blob(&1u64.to_le_bytes())),
+            )
             .unwrap();
     });
     assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
@@ -724,6 +749,12 @@ fn refuses_asset_sum_not_issued_supply() {
     let mint = committed_mint(&mut history, mint, rights[0]);
     let err = mint_refusal(&destination(&history, &mint), &history);
     assert!(err.contains("declares issuedSupply"), "{err}");
+}
+
+#[test]
+fn refuses_mint_without_an_asset_leg() {
+    let err = edited_mint_refusal(|mint| mint.assignments = Default::default());
+    assert!(err.contains("pays 0 asset legs"), "{err}");
 }
 
 #[test]
