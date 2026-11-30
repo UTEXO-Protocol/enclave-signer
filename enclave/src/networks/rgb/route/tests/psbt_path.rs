@@ -14,6 +14,7 @@ use rgbstd::{
     BuilderSeal, GlobalValues, GraphSeal, MetaValue, RevealedData, SecretSeal, Transition,
 };
 use rgbstd::{Operation, RevealedValue};
+use strict_encoding::StrictSerialize;
 
 use super::*;
 use crate::config::{BridgeConfig, DEFAULT_MINT_WITNESS_SAT};
@@ -299,6 +300,13 @@ fn edited_mint_refusal(edit: impl FnOnce(&mut Transition)) -> String {
 
 fn blob(bytes: &[u8]) -> SmallBlob {
     SmallBlob::try_from(bytes.to_vec()).unwrap()
+}
+
+fn malformed_field_values(value: impl StrictSerialize) -> [(Vec<u8>, &'static str); 2] {
+    let encoded: SmallBlob = value.to_strict_serialized().unwrap();
+    let mut padded = encoded.release();
+    padded.push(0);
+    [(vec![0], ""), (padded, ": data are not entirely consumed")]
 }
 
 // ===== the mint =====
@@ -690,20 +698,41 @@ fn refuses_an_unknown_global_type() {
 
 #[test]
 fn refuses_malformed_transition_globals() {
-    for (field, name) in [
-        (schemata::GS_BURN_REASON, "burnReason"),
-        (schemata::GS_LINKED_TO_CONTRACT, "linkedToContract"),
-        (schemata::GS_BURNED_ASSET, "burnedAsset"),
-        (schemata::GS_BURNED_INFLATION, "burnedInflation"),
+    for (field, name, cases) in [
+        (
+            schemata::GS_BURN_REASON,
+            "burnReason",
+            malformed_field_values(rgbstd::stl::BurnReason::from(amplify::Bytes32::from_array(
+                [0x42; 32],
+            ))),
+        ),
+        (
+            schemata::GS_LINKED_TO_CONTRACT,
+            "linkedToContract",
+            malformed_field_values(rgbstd::ContractId::from([0x77; 32])),
+        ),
+        (
+            schemata::GS_BURNED_ASSET,
+            "burnedAsset",
+            malformed_field_values(rgbstd::Amount::from(MINTED)),
+        ),
+        (
+            schemata::GS_BURNED_INFLATION,
+            "burnedInflation",
+            malformed_field_values(rgbstd::Amount::from(MINTED)),
+        ),
     ] {
-        let err = edited_mint_refusal(|mint| {
-            let truncated = GlobalValues::with(RevealedData::new(blob(&[0])));
-            mint.globals.insert(field, truncated).unwrap();
-        });
-        assert!(
-            err.contains(&format!("invalid {name} global")),
-            "{name}: {err}"
-        );
+        for (bytes, detail) in cases {
+            let err = edited_mint_refusal(|mint| {
+                let invalid = GlobalValues::with(RevealedData::new(blob(&bytes)));
+                mint.globals.insert(field, invalid).unwrap();
+            });
+            assert!(
+                err.contains(&format!("invalid {name} global{detail}")),
+                "{name}, {} bytes: {err}",
+                bytes.len()
+            );
+        }
     }
 }
 
@@ -722,12 +751,21 @@ fn refuses_unknown_metadata() {
 
 #[test]
 fn refuses_malformed_allowed_inflation_metadata() {
-    let err = edited_mint_refusal(|mint| {
-        mint.metadata
-            .insert(schemata::MS_ALLOWED_INFLATION, MetaValue::from(blob(&[0])))
-            .unwrap();
-    });
-    assert!(err.contains("invalid allowedInflation metadata"), "{err}");
+    for (bytes, detail) in malformed_field_values(rgbstd::Amount::from(MINTED)) {
+        let err = edited_mint_refusal(|mint| {
+            mint.metadata
+                .insert(
+                    schemata::MS_ALLOWED_INFLATION,
+                    MetaValue::from(blob(&bytes)),
+                )
+                .unwrap();
+        });
+        assert!(
+            err.contains(&format!("invalid allowedInflation metadata{detail}")),
+            "{} bytes: {err}",
+            bytes.len()
+        );
+    }
 }
 
 /// rgb-lib must consume the entire amount before M4 reads it.
