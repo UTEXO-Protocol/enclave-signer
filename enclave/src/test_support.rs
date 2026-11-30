@@ -381,18 +381,41 @@ impl MinedBlocks {
             .zip(1u32..)
             .map(|(mut root, height)| {
                 root.reverse();
-                let header = bitcoin::block::Header {
-                    version: bitcoin::block::Version::ONE,
-                    prev_blockhash: bitcoin::BlockHash::all_zeros(),
-                    merkle_root: bitcoin::TxMerkleNode::from_byte_array(root),
-                    time: 1_700_000_000 + height,
-                    bits: bitcoin::CompactTarget::from_consensus(0x207f_ffff),
-                    nonce: 0,
-                };
-                (height, header)
+                let root = bitcoin::TxMerkleNode::from_byte_array(root);
+                (height, Self::header(height, root))
             })
             .collect();
         Self { headers }
+    }
+
+    /// Block `i` of `blocks` at height `i + 1`, with the merkle root of its
+    /// txs: the chain `bfa_consignment::prove_in_blocks` proves against.
+    pub(crate) fn of_blocks(blocks: &[Vec<bitcoin::Txid>]) -> Self {
+        let headers = blocks
+            .iter()
+            .zip(1u32..)
+            .map(|(txids, height)| {
+                let leaves = txids
+                    .iter()
+                    .map(|txid| bitcoin::TxMerkleNode::from_raw_hash(txid.to_raw_hash()));
+                let root = bitcoin::merkle_tree::calculate_root(leaves).expect("a block has a tx");
+                (height, Self::header(height, root))
+            })
+            .collect();
+        Self { headers }
+    }
+
+    fn header(height: u32, merkle_root: bitcoin::TxMerkleNode) -> bitcoin::block::Header {
+        use bitcoin::hashes::Hash;
+
+        bitcoin::block::Header {
+            version: bitcoin::block::Version::ONE,
+            prev_blockhash: bitcoin::BlockHash::all_zeros(),
+            merkle_root,
+            time: 1_700_000_000 + height,
+            bits: bitcoin::CompactTarget::from_consensus(0x207f_ffff),
+            nonce: 0,
+        }
     }
 }
 

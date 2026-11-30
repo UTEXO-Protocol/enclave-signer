@@ -84,7 +84,7 @@ pub(super) fn summary_of_every_bundle(
 /// the burned units descend from, so what a bundle may conceal is a transition
 /// no release pays for. The fascia of the mint signer is the other way round:
 /// see [`super::super::psbt_commit`].
-fn witness_summary(
+pub(super) fn witness_summary(
     witness: &RgbInspection,
     recipient_prefix: &str,
 ) -> Result<(bitcoin::Txid, Vec<TransitionSummary>)> {
