@@ -13,7 +13,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
-use amplify::ByteArray;
 use rgb_lib::{BridgeLocation, Claim, ClaimResolverError, LockId, OpId, ResolveClaim};
 
 use crate::error::{EnclaveError, Result};

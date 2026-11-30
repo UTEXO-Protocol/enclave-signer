@@ -8,7 +8,6 @@
 
 use std::cell::{Cell, RefCell};
 
-use amplify::{ByteArray, Wrapper};
 use rgb_lib::no_wallet::{EvmRejectList, EvmRejectListEntry, ResolveRejectList};
 use rgb_lib::EvmContract;
 use rgb_lib::{AssignmentType, OpId, Opout};
@@ -28,7 +27,7 @@ impl From<Opout> for OpoutKey {
     fn from(opout: Opout) -> Self {
         Self {
             op: opout.op.to_byte_array(),
-            ty: opout.ty.to_inner(),
+            ty: u16::from(opout.ty),
             no: opout.no,
         }
     }
@@ -36,11 +35,7 @@ impl From<Opout> for OpoutKey {
 
 impl From<OpoutKey> for Opout {
     fn from(key: OpoutKey) -> Self {
-        Opout::new(
-            OpId::from_byte_array(key.op),
-            AssignmentType::with(key.ty),
-            key.no,
-        )
+        Opout::new(OpId::from(key.op), AssignmentType::with(key.ty), key.no)
     }
 }
 
