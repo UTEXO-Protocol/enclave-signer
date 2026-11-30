@@ -242,14 +242,37 @@ fn assert_answer_refused<T: std::fmt::Debug>(
 }
 
 #[test]
-fn a_header_request_refuses_an_answer_of_another_kind() {
-    let answer = ipc::ToChild {
+fn each_request_refuses_an_answer_of_another_kind() {
+    let asset_bound = ipc::ToChild {
         body: Some(to_child::Body::AssetBound(ipc::Empty {})),
     };
+    let entries = ipc::ToChild {
+        body: Some(to_child::Body::Entries(ipc::Entries::default())),
+    };
+    let list = RejectListContract {
+        chain_id: 42161,
+        address: [0x11; 20],
+    };
+
     assert_answer_refused(
-        &answer,
+        &asset_bound,
         |link| link.header(1),
         "a header with an asset bind",
+    );
+    assert_answer_refused(
+        &entries,
+        |link| link.bind_asset("rgb:test-asset"),
+        "an asset bind with a reject list",
+    );
+    assert_answer_refused(
+        &asset_bound,
+        |link| link.bind(&[]),
+        "a lock bind with an asset bind",
+    );
+    assert_answer_refused(
+        &asset_bound,
+        |link| link.reject_list(&list),
+        "a reject list with an asset bind",
     );
 }
 
