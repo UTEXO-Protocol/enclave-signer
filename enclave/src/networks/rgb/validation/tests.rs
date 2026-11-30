@@ -233,10 +233,8 @@ fn rejects_a_consignment_with_a_terminals_map() {
 /// a rights seed, a mint of 10_000 and a burn of the whole mint.
 const SIGNET_BURN: &[u8] = include_bytes!("../../../../tests/fixtures/bfa_burn_750cb7a1.rgb");
 
-/// The signet headers of the blocks that mined `SIGNET_BURN`'s witnesses, one
-/// `height header_hex` per line.
-fn signet_burn_blocks() -> MinedBlocks {
-    let lines = include_str!("../../../../tests/fixtures/bfa_burn_750cb7a1.headers");
+/// The headers of a fixture's witness blocks, one `height header_hex` per line.
+fn fixture_blocks(lines: &str) -> MinedBlocks {
     let headers = lines
         .lines()
         .map(|line| {
@@ -246,6 +244,13 @@ fn signet_burn_blocks() -> MinedBlocks {
         })
         .collect();
     MinedBlocks { headers }
+}
+
+/// The signet blocks that mined `SIGNET_BURN`'s witnesses.
+fn signet_burn_blocks() -> MinedBlocks {
+    fixture_blocks(include_str!(
+        "../../../../tests/fixtures/bfa_burn_750cb7a1.headers"
+    ))
 }
 
 /// Every other burn test runs on generated consignments. This one is what a
@@ -288,6 +293,58 @@ fn refuses_a_real_signet_burn_on_another_network() {
         &open_lists(),
     ));
     assert!(err.contains("chain-network pair doesn't match"), "{err}");
+}
+
+/// A regtest burn rgb-lib f4971e01 exported, with its SPV proofs: a mint of 666,
+/// a burn of 199 with change, then a burn of the 467 change. Exporting the second
+/// burn keeps the split transfer of the first burn's bundle and conceals the
+/// first burn, as `accepts_a_burn_of_the_change_an_earlier_split_left` generates.
+const REGTEST_BURN_OF_CHANGE: &[u8] =
+    include_bytes!("../../../../tests/fixtures/bfa_burn_of_change.rgb");
+
+/// The EVM chain of the Bridge rgb-lib's tests deploy (anvil).
+const ANVIL_CHAIN_ID: u64 = 31337;
+
+fn bind_on_anvil(anchors: &[MintAnchor]) -> Result<BoundAnchors> {
+    Ok(BoundAnchors {
+        evm_chain_id: ANVIL_CHAIN_ID,
+        locks: anchors.iter().map(lock_for).collect(),
+    })
+}
+
+/// Bundles that commit more transitions than they disclose.
+fn concealing_bundles(bytes: &[u8]) -> usize {
+    let transfer = rgbstd::containers::Transfer::load(std::io::Cursor::new(bytes)).unwrap();
+    transfer
+        .bundles
+        .iter()
+        .filter(|wb| {
+            let committed: std::collections::BTreeSet<_> = wb.bundle.input_map.values().collect();
+            committed.len() > wb.bundle.known_transitions.len()
+        })
+        .count()
+}
+
+#[test]
+fn accepts_a_burn_of_change_whose_history_rgb_lib_concealed() {
+    assert_eq!(concealing_bundles(REGTEST_BURN_OF_CHANGE), 1);
+    let blocks = fixture_blocks(include_str!(
+        "../../../../tests/fixtures/bfa_burn_of_change.headers"
+    ));
+
+    let validated = validator()
+        .validate_consignment(
+            REGTEST_BURN_OF_CHANGE,
+            Some(&bind_on_anvil),
+            &blocks,
+            &open_lists(),
+        )
+        .expect("the burn of the change is valid");
+
+    let burn = validated.settling_transition.expect("the settling burn");
+    assert_eq!(burn.burned_asset_amount, Some(467));
+    let reason = hex::decode("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+    assert_eq!(burn.burn_reason.map(Vec::from), Some(reason.unwrap()));
 }
 
 /// Only a TFR file: the validated copy (VTF) and a contract (CON) are refused.
