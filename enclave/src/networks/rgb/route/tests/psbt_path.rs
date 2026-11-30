@@ -686,6 +686,38 @@ fn refuses_extra_global() {
     assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
 }
 
+/// A metadata type of no schema: rgb-lib's fascia inspection cannot name it,
+/// so it refuses before M4 reads the transition.
+#[test]
+fn refuses_unknown_metadata() {
+    let err = edited_mint_refusal(|mint| {
+        let extra = rgbstd::MetaType::with(9_999);
+        mint.metadata
+            .insert(extra, MetaValue::from(blob(&[1])))
+            .unwrap();
+    });
+    assert!(err.contains("unknown metadata type"), "{err}");
+}
+
+#[test]
+fn refuses_malformed_allowed_inflation_metadata() {
+    for (bytes, detail) in malformed_field_values(rgbstd::Amount::from(MINTED)) {
+        let err = edited_mint_refusal(|mint| {
+            mint.metadata
+                .insert(
+                    schemata::MS_ALLOWED_INFLATION,
+                    MetaValue::from(blob(&bytes)),
+                )
+                .unwrap();
+        });
+        assert!(
+            err.contains(&format!("invalid allowedInflation metadata{detail}")),
+            "{} bytes: {err}",
+            bytes.len()
+        );
+    }
+}
+
 #[test]
 fn refuses_an_unknown_global_type() {
     let err = edited_mint_refusal(|mint| {
@@ -733,38 +765,6 @@ fn refuses_malformed_transition_globals() {
                 bytes.len()
             );
         }
-    }
-}
-
-/// A metadata type of no schema: rgb-lib's fascia inspection cannot name it,
-/// so it refuses before M4 reads the transition.
-#[test]
-fn refuses_unknown_metadata() {
-    let err = edited_mint_refusal(|mint| {
-        let extra = rgbstd::MetaType::with(9_999);
-        mint.metadata
-            .insert(extra, MetaValue::from(blob(&[1])))
-            .unwrap();
-    });
-    assert!(err.contains("unknown metadata type"), "{err}");
-}
-
-#[test]
-fn refuses_malformed_allowed_inflation_metadata() {
-    for (bytes, detail) in malformed_field_values(rgbstd::Amount::from(MINTED)) {
-        let err = edited_mint_refusal(|mint| {
-            mint.metadata
-                .insert(
-                    schemata::MS_ALLOWED_INFLATION,
-                    MetaValue::from(blob(&bytes)),
-                )
-                .unwrap();
-        });
-        assert!(
-            err.contains(&format!("invalid allowedInflation metadata{detail}")),
-            "{} bytes: {err}",
-            bytes.len()
-        );
     }
 }
 
