@@ -3,8 +3,12 @@
 # only through our resolver of bound locks. A mint or refill fascia is read
 # only through rgb-lib's inspect_fascia, which proves the commitment of the
 # transaction to the bundles the fascia discloses.
+#
+# rgb-lib is the only RGB crate the enclave code names (AGENTS.md), so the
+# code reaches rgb-ops only through what rgb-lib re-exports. The phases of validation need
+# `SchemaRules`, and a DBC proof the `dbc::Proof` trait, neither of which
+# rgb-lib re-exports. An anchor is reachable: `rgb_lib::WitnessBundle` has a
+# public one, whose inherent `verify` this list bans.
 disallowed-methods = [
-    { path = "rgbstd::containers::Consignment::validate", reason = "invariant 3: validate through rgb-lib validate_consignment_with_resolver with our resolvers" },
-    { path = "rgbstd::validation::PendingValidation::resolve_claim", reason = "invariant 3: claims are confirmed only inside rgb-lib, through the bound-lock resolver" },
-    { path = "rgbstd::rgbcore::dbc::Proof::verify", reason = "invariant 3: a fascia commitment is verified only inside rgb-lib, through inspect_fascia" },
+    { path = "rgbstd::rgbcore::dbc::Anchor::verify", reason = "invariant 3: a commitment is verified only inside rgb-lib, through inspect_fascia or validation" },
 ]
