@@ -173,19 +173,24 @@ fn route_mint(
     commission: u64,
     edit: impl FnOnce(&mut ValidationContext<'_>),
 ) -> (Minted, Option<MintFacts>) {
-    let keys = fx::km();
+    route_mint_as(&fx::km(), MINTED, destination, cfg, commission, edit)
+}
+
+/// [`route_mint`] by the signer on `keys`, for a mint of `minted` units.
+fn route_mint_as(
+    keys: &KeyManager,
+    minted: u64,
+    destination: &RgbDestination,
+    cfg: &BridgeConfig,
+    commission: u64,
+    edit: impl FnOnce(&mut ValidationContext<'_>),
+) -> (Minted, Option<MintFacts>) {
     let chain = crate::test_support::regtest_header_chain();
     let bound = RefCell::new(None);
-    let key_paths = |psbt: &Psbt| {
-        Ok(fee_key_path_inputs_scoped(
-            psbt,
-            &keys,
-            AccountType::Colored,
-        ))
-    };
-    let own_vout = our_colored_vout(&keys);
+    let key_paths = |psbt: &Psbt| Ok(fee_key_path_inputs_scoped(psbt, keys, AccountType::Colored));
+    let own_vout = our_colored_vout(keys);
     let sats = |psbt: &Psbt, recipient: &MintRecipient| {
-        assert_mint_sats(psbt, &keys, recipient, cfg.mint_witness_sat)
+        assert_mint_sats(psbt, keys, recipient, cfg.mint_witness_sat)
     };
     let binder = |mint: &MintFacts| {
         *bound.borrow_mut() = Some(mint.clone());
@@ -201,7 +206,7 @@ fn route_mint(
         own_colored_vout: Some(&own_vout),
     };
     edit(&mut ctx);
-    let result = validate_destination_anchor(destination, MINTED, commission, &ctx);
+    let result = validate_destination_anchor(destination, minted, commission, &ctx);
     (result, bound.into_inner())
 }
 
@@ -323,6 +328,57 @@ fn blob(bytes: &[u8]) -> SmallBlob {
 }
 
 // ===== the mint =====
+
+/// A mint rgb-lib f4971e01 built on regtest (`mint_begin`, a blinded recipient),
+/// as the connector sends it: the PSBT and the fascia it wrote, by a throwaway
+/// wallet whose seed the fixture carries.
+fn real_mint() -> (KeyManager, RgbDestination, BridgeConfig) {
+    let seed = include_str!("../../../../../tests/fixtures/bfa_mint.seed");
+    let seed: [u8; 64] = hex::decode(seed.trim()).unwrap().try_into().unwrap();
+    let keys = KeyManager::from_seed(seed, bitcoin::Network::Testnet).unwrap();
+    let destination = RgbDestination {
+        psbt_bytes: include_bytes!("../../../../../tests/fixtures/bfa_mint.psbt").to_vec(),
+        asset_id: "rgb:IoaFAdVj-w_9Joes-TgbxiOf-xj0vmRI-~1AkfA5-EZah4D8".into(),
+        fascia: include_bytes!("../../../../../tests/fixtures/bfa_mint.fascia").to_vec(),
+    };
+    let cfg = BridgeConfig {
+        rgb_asset_id: destination.asset_id.clone(),
+        ..Default::default()
+    };
+    (keys, destination, cfg)
+}
+
+const REAL_MINTED: u64 = 666;
+
+/// Every other mint test runs on generated PSBTs. This one is what a real
+/// wallet builds, so a drift between rgb-lib and the enclave shows here first.
+#[test]
+fn binds_a_mint_a_real_rgb_lib_wallet_built() {
+    let (keys, destination, cfg) = real_mint();
+    let (minted, bound) = route_mint_as(&keys, REAL_MINTED, &destination, &cfg, 0, |_| {});
+    assert_eq!(minted.unwrap(), REAL_MINTED);
+    let bound = bound.expect("the binder ran");
+    assert_eq!((bound.issued, bound.before_block), (REAL_MINTED, 100_003));
+    assert_eq!(
+        bound.recipient,
+        MintRecipient::Blinded(
+            "bc:utxob:jftuEmel-zR~3d98-IdinZl0-DGPq4hm-0wfljCx-JykuGDm-BpaV_".into()
+        )
+    );
+}
+
+/// The same mint reaches a signer that does not hold its right: refused.
+#[test]
+fn refuses_a_real_rgb_lib_mint_on_another_signers_right() {
+    let (_, destination, cfg) = real_mint();
+    let (minted, bound) = route_mint_as(&fx::km(), REAL_MINTED, &destination, &cfg, 0, |_| {});
+    let err = minted.unwrap_err().to_string();
+    assert!(
+        err.contains("input 0 is not a Colored key-path input of this enclave"),
+        "{err}"
+    );
+    assert!(bound.is_none());
+}
 
 #[test]
 fn binds_a_valid_mint_to_its_deposit_and_recipient() {
