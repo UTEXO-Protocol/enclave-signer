@@ -324,6 +324,35 @@ fn validate_listed(
     (result, reads.into_inner())
 }
 
+#[test]
+fn genesis_with_two_reject_lists_is_refused_before_reading_either() {
+    use strict_encoding::StrictSerialize;
+
+    // The genesis alone exercises the schema without changing any witness or claim.
+    let mut transfer = listed().as_transfer();
+    let (result, reads) = validate_listed(&gen::save(&transfer), &[], 0);
+    result.unwrap();
+    assert_eq!(reads, 1);
+
+    let field = schemata::GS_REJECT_LIST;
+    let second_list = gen::evm_reject_list(EVM_CHAIN_ID, [0x4f; 20]);
+    let encoded = second_list.to_strict_serialized().unwrap();
+    transfer
+        .genesis
+        .globals
+        .add_state(field, rgbstd::RevealedData::new(encoded))
+        .unwrap();
+
+    let (result, reads) = validate_listed(&gen::save(&transfer), &[], 0);
+    let err = error_of(result);
+    assert!(
+        err.contains(&format!("global state entries of type {field}"))
+            && err.contains("expected from 0 to 1 elements, while 2 were provided"),
+        "{err}"
+    );
+    assert_eq!(reads, 0);
+}
+
 /// [`validate_listed`] with every entry final.
 fn listed_result(bytes: &[u8], entries: &[(rgbstd::Opout, bool)]) -> Result<ValidatedConsignment> {
     validate_listed(bytes, entries, entries.len()).0
@@ -1496,6 +1525,26 @@ fn maps_each_network_to_its_rgb_chain_net() {
         let v = RgbValidator::new(network).unwrap();
         assert_eq!(v.chain_net.prefix(), prefix, "{network}");
     }
+}
+
+#[test]
+fn refuses_genesis_on_another_bitcoin_network() {
+    let bytes = issue().consignment();
+    let chain = mined(&[]);
+    let validate = |network| {
+        RgbValidator::new(network).unwrap().validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &chain,
+            &open_lists(),
+        )
+    };
+    validate("regtest").unwrap();
+    let err = error_of(validate("testnet4"));
+    assert!(
+        err.contains("contract chain-network pair doesn't match"),
+        "{err}"
+    );
 }
 
 /// The rgb-lib report of the transfer we parsed, as it gives it for `bytes`.

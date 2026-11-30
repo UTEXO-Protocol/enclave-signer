@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use amplify::confinement::SmallBlob;
+use amplify::confinement::{NonEmptyOrdSet, SmallBlob};
 use bitcoin::bip32::ChildNumber;
 use bitcoin::psbt::{Psbt, PsbtSighashType};
 use bitcoin::{Amount, ScriptBuf, TxOut};
@@ -615,6 +615,28 @@ fn refuses_non_mint_type() {
 }
 
 #[test]
+fn refuses_an_unknown_transition_type() {
+    let err = edited_mint_refusal(|mint| {
+        mint.transition_type = rgbstd::TransitionType::with(u16::MAX);
+    });
+    assert!(err.contains("unknown transition type"), "{err}");
+}
+
+#[test]
+fn refuses_an_unknown_input_assignment_type() {
+    let unknown = rgbstd::AssignmentType::with(u16::MAX);
+    let err = edited_mint_refusal(|mint| {
+        let mut input = *mint.inputs.iter().next().unwrap();
+        input.ty = unknown;
+        mint.inputs = NonEmptyOrdSet::with(input).into();
+    });
+    assert!(
+        err.contains(&format!("unknown assignment type: {unknown}")),
+        "{err}"
+    );
+}
+
+#[test]
 fn refuses_mint_without_one_mint_right_input() {
     let keys = fx::km();
     let (mut history, rights) = seeded(&keys);
@@ -656,6 +678,35 @@ fn refuses_extra_global() {
     assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
 }
 
+#[test]
+fn refuses_an_unknown_global_type() {
+    let err = edited_mint_refusal(|mint| {
+        let unknown = rgbstd::GlobalStateType::with(u16::MAX);
+        let value = GlobalValues::with(RevealedData::new(blob(&MINTED.to_le_bytes())));
+        mint.globals.insert(unknown, value).unwrap();
+    });
+    assert!(err.contains("unknown global state type"), "{err}");
+}
+
+#[test]
+fn refuses_malformed_transition_globals() {
+    for (field, name) in [
+        (schemata::GS_BURN_REASON, "burnReason"),
+        (schemata::GS_LINKED_TO_CONTRACT, "linkedToContract"),
+        (schemata::GS_BURNED_ASSET, "burnedAsset"),
+        (schemata::GS_BURNED_INFLATION, "burnedInflation"),
+    ] {
+        let err = edited_mint_refusal(|mint| {
+            let truncated = GlobalValues::with(RevealedData::new(blob(&[0])));
+            mint.globals.insert(field, truncated).unwrap();
+        });
+        assert!(
+            err.contains(&format!("invalid {name} global")),
+            "{name}: {err}"
+        );
+    }
+}
+
 /// A metadata type of no schema: rgb-lib's fascia inspection cannot name it,
 /// so it refuses before M4 reads the transition.
 #[test]
@@ -669,17 +720,33 @@ fn refuses_unknown_metadata() {
     assert!(err.contains("unknown metadata type"), "{err}");
 }
 
-/// An amount is 8 bytes. rgb-lib's fascia inspection decodes the global, so
-/// it refuses a short one before M4 reads it.
 #[test]
-fn refuses_issued_supply_not_8_bytes() {
+fn refuses_malformed_allowed_inflation_metadata() {
     let err = edited_mint_refusal(|mint| {
-        let value = GlobalValues::with(RevealedData::new(blob(&[0xa0, 0x86, 0x01, 0, 0, 0, 0])));
-        mint.globals
-            .insert(bfa_schema::GS_ISSUED_SUPPLY, value)
+        mint.metadata
+            .insert(schemata::MS_ALLOWED_INFLATION, MetaValue::from(blob(&[0])))
             .unwrap();
     });
-    assert!(err.contains("invalid issuedSupply global"), "{err}");
+    assert!(err.contains("invalid allowedInflation metadata"), "{err}");
+}
+
+/// rgb-lib must consume the entire amount before M4 reads it.
+#[test]
+fn refuses_issued_supply_not_8_bytes() {
+    let mut padded = MINTED.to_le_bytes().to_vec();
+    padded.push(0);
+    for len in [7, 9] {
+        let err = edited_mint_refusal(|mint| {
+            let value = GlobalValues::with(RevealedData::new(blob(&padded[..len])));
+            mint.globals
+                .insert(bfa_schema::GS_ISSUED_SUPPLY, value)
+                .unwrap();
+        });
+        assert!(
+            err.contains("invalid issuedSupply global"),
+            "{len} bytes: {err}"
+        );
+    }
 }
 
 #[test]
@@ -694,18 +761,25 @@ fn refuses_zero_issued_supply() {
     assert!(err.contains("issuedSupply is 0"), "{err}");
 }
 
-/// A block number is 8 bytes, and rgb-lib's inspection decodes it too.
+/// A valid block number followed by extra data is still invalid metadata.
 #[test]
 fn refuses_before_block_not_8_bytes() {
-    let err = edited_mint_refusal(|mint| {
-        mint.metadata
-            .insert(
-                bfa_schema::MS_BEFORE_BLOCK,
-                MetaValue::from(blob(&[90, 0, 0, 0])),
-            )
-            .unwrap();
-    });
-    assert!(err.contains("invalid beforeBlock metadata"), "{err}");
+    let mut padded = BEFORE_BLOCK.to_le_bytes().to_vec();
+    padded.push(0);
+    for len in [4, 9] {
+        let err = edited_mint_refusal(|mint| {
+            mint.metadata
+                .insert(
+                    bfa_schema::MS_BEFORE_BLOCK,
+                    MetaValue::from(blob(&padded[..len])),
+                )
+                .unwrap();
+        });
+        assert!(
+            err.contains("invalid beforeBlock metadata"),
+            "{len} bytes: {err}"
+        );
+    }
 }
 
 #[test]
