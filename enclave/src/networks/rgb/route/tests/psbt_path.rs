@@ -52,6 +52,16 @@ fn ours(keys: &KeyManager, index: u32, sats: u64) -> TxOut {
 /// An asset with one genesis right, which the issuer seeds to our rights on
 /// vouts 1 and 2 (keys `[0, 1]`, `[0, 2]`). Returns the seed's rights.
 fn seeded(keys: &KeyManager) -> (History, Vec<Utxo>) {
+    seeded_to(keys, &[1, 2])
+}
+
+/// [`seeded`] with both rights on vout 1. A mint spends one input (F7), so
+/// state rgb-lib moves beside it sits on the UTXO of its right.
+fn seeded_on_one_utxo(keys: &KeyManager) -> (History, Vec<Utxo>) {
+    seeded_to(keys, &[1, 1])
+}
+
+fn seeded_to(keys: &KeyManager, vouts: &[u32]) -> (History, Vec<Utxo>) {
     let genesis_right = gen::outpoint(0xA0, 0);
     let mut history = History::issue(Issue::new(
         GENESIS_CHAIN_ID,
@@ -60,8 +70,8 @@ fn seeded(keys: &KeyManager) -> (History, Vec<Utxo>) {
     ));
     let right = history.genesis_right(0, genesis_right);
     let outputs = vec![ours(keys, 1, RIGHT_SATS), ours(keys, 2, RIGHT_SATS)];
-    let seed = history.send_rights(right, &[1, 2], vec![], outputs);
-    let rights = gen::rights_made(&seed, &[1, 2]);
+    let seed = history.send_rights(right, vouts, vec![], outputs);
+    let rights = gen::rights_made(&seed, vouts);
     (history, rights)
 }
 
@@ -143,6 +153,18 @@ fn pinned(history: &History) -> BridgeConfig {
 
 type Minted = Result<u64>;
 
+/// The owned-output resolver the server wires in: a Colored output of `keys`.
+fn our_colored_vout(keys: &KeyManager) -> impl Fn(&Psbt, u32) -> bool + '_ {
+    |psbt, vout| {
+        crate::networks::rgb::btc_ownership::output_is_self_derived(
+            psbt,
+            vout as usize,
+            keys,
+            Some(AccountType::Colored),
+        )
+    }
+}
+
 /// Runs the mint route with the fixture keys, M8 on `cfg`'s witness amount
 /// and a binder that records the mint. `edit` can unwire either.
 fn route_mint(
@@ -161,14 +183,7 @@ fn route_mint(
             AccountType::Colored,
         ))
     };
-    let own_vout = |psbt: &Psbt, vout: u32| {
-        crate::networks::rgb::btc_ownership::output_is_self_derived(
-            psbt,
-            vout as usize,
-            &keys,
-            Some(AccountType::Colored),
-        )
-    };
+    let own_vout = our_colored_vout(&keys);
     let sats = |psbt: &Psbt, recipient: &MintRecipient| {
         assert_mint_sats(psbt, &keys, recipient, cfg.mint_witness_sat)
     };
@@ -231,6 +246,16 @@ fn committed_bundle(history: &mut History, transitions: Vec<Transition>, right: 
 /// spends, to the blinded vout `to`: the shape rgb-lib gives the other
 /// allocations of a spent UTXO.
 fn sibling_transfer(history: &mut History, right: Utxo, amount: u64, to: u32) -> Transition {
+    units_moved_to(
+        history,
+        right,
+        amount,
+        GraphSeal::with_blinded_vout(to, 0x7701),
+    )
+}
+
+/// [`sibling_transfer`] to any seal `to`.
+fn units_moved_to(history: &mut History, right: Utxo, amount: u64, to: GraphSeal) -> Transition {
     let held = GraphSeal::with_blinding(right.outpoint.txid, right.outpoint.vout, 0x7700);
     let units = history
         .transition("transfer")
@@ -245,11 +270,7 @@ fn sibling_transfer(history: &mut History, right: Utxo, amount: u64, to: u32) ->
         .transition("transfer")
         .add_input(opout, AllocatedState::from(RevealedValue::from(amount)))
         .unwrap()
-        .add_fungible_state(
-            "assetOwner",
-            GraphSeal::with_blinded_vout(to, 0x7701),
-            amount,
-        )
+        .add_fungible_state("assetOwner", to, amount)
         .unwrap()
         .complete_transition()
         .unwrap()
@@ -349,68 +370,81 @@ fn a_mint_ignores_rgb_keys_left_in_its_psbt() {
     assert_eq!(bound.unwrap().opid, gen::opid_bytes(mint.opid));
 }
 
+/// A mint on seed right 0 beside the `side` transitions, all in one bundle.
+/// `side` builds on seed right 1, which shares the UTXO the mint spends, as
+/// rgb-lib moves the other allocations of a spent UTXO.
+fn mint_beside(side: impl FnOnce(&mut History, Utxo) -> Vec<Transition>) -> (History, Made) {
+    let keys = fx::km();
+    let (mut history, rights) = seeded_on_one_utxo(&keys);
+    let mint = mint_with(&mut history, rights[0], |mint| mint);
+    let transitions = [side(&mut history, rights[1]), vec![mint]].concat();
+    let made = committed_bundle(&mut history, transitions, rights[0]);
+    (history, made)
+}
+
+/// The mint of `mint_beside` is read and bound.
+fn assert_signs_the_mint(history: &History, made: &Made) {
+    let (minted, bound) = run_mint(&destination(history, made), &pinned(history));
+    assert_eq!(minted.unwrap(), MINTED);
+    assert_eq!(bound.unwrap().opid, gen::opid_bytes(made.opid));
+}
+
+/// The refusal of a mint beside a transition the signer must read too.
+fn assert_refuses_a_second_transition(history: &History, made: &Made) {
+    let err = mint_refusal(&destination(history, made), history);
+    assert!(
+        err.contains("neither a move of state to this enclave's own outputs"),
+        "{err}"
+    );
+}
+
 /// rgb-lib moves the other allocations of a spent UTXO by a transition of its
 /// own in the same bundle. A mint may come beside such a transfer when it pays
 /// this enclave's own output: the signer reads the mint and lets the transfer
 /// be.
 #[test]
 fn accepts_a_mint_beside_a_transfer_of_our_own_units() {
-    let keys = fx::km();
-    let (mut history, rights) = seeded(&keys);
-    let mint = mint_with(&mut history, rights[0], |m| m);
     // vout 1 is the change `committed_bundle` claims at `[0, 99]`.
-    let ours = sibling_transfer(&mut history, rights[1], 5_000, 1);
-    let made = committed_bundle(&mut history, vec![ours, mint], rights[0]);
-    let (_, bound) = run_mint(&destination(&history, &made), &pinned(&history));
-    let mint = bound.expect("the mint is read beside our own transfer");
-    assert_eq!(mint.issued, MINTED);
+    let (history, made) = mint_beside(|h, right| vec![sibling_transfer(h, right, 5_000, 1)]);
+    assert_signs_the_mint(&history, &made);
 }
 
 /// The same bundle, with the transfer paying an output this enclave does not
 /// derive. The signer then has two transitions it must read and refuses.
 #[test]
 fn refuses_a_mint_beside_a_transfer_of_units_to_anyone_else() {
-    let keys = fx::km();
-    let (mut history, rights) = seeded(&keys);
-    let mint = mint_with(&mut history, rights[0], |m| m);
     // vout 2 is no output of this enclave: `committed_bundle` claims vout 1.
-    let theirs = sibling_transfer(&mut history, rights[1], 5_000, 2);
-    let made = committed_bundle(&mut history, vec![theirs, mint], rights[0]);
-    let err = mint_refusal(&destination(&history, &made), &history);
-    assert!(
-        err.contains("neither a move of state to this enclave's own outputs"),
-        "{err}"
-    );
+    let (history, made) = mint_beside(|h, right| vec![sibling_transfer(h, right, 5_000, 2)]);
+    assert_refuses_a_second_transition(&history, &made);
+}
+
+/// rgb-lib puts change on a UTXO the wallet already holds when the new one is
+/// full. That seal is on another tx, whose output the enclave cannot see, so
+/// the transfer is not a move to its own outputs, even onto its own UTXO.
+#[test]
+fn refuses_a_mint_beside_units_moved_to_a_utxo_we_already_hold() {
+    let (history, made) = mint_beside(|h, right| {
+        // Seed vout 2 is our Colored output at `[0, 2]`, still unspent.
+        let held = GraphSeal::with_blinding(right.outpoint.txid, 2u32, 0x7702);
+        vec![units_moved_to(h, right, 5_000, held)]
+    });
+    assert_refuses_a_second_transition(&history, &made);
 }
 
 /// A propagate of another right in the mint's bundle, to our change: the
 /// right stays in the wallet, so the mint is signed.
 #[test]
 fn accepts_a_mint_beside_a_move_of_another_right_to_our_change() {
-    let keys = fx::km();
-    let (mut history, rights) = seeded(&keys);
-    let mint = mint_with(&mut history, rights[0], |mint| mint);
-    let side = history.rights_transition(rights[1], &[1]);
-    let made = committed_bundle(&mut history, vec![side, mint], rights[0]);
-    let (minted, bound) = run_mint(&destination(&history, &made), &pinned(&history));
-    assert_eq!(minted.unwrap(), MINTED);
-    assert_eq!(bound.unwrap().opid, gen::opid_bytes(made.opid));
+    let (history, made) = mint_beside(|h, right| vec![h.rights_transition(right, &[1])]);
+    assert_signs_the_mint(&history, &made);
 }
 
 /// The same propagate making two rights of one: a refill, which a mint does
 /// not carry.
 #[test]
 fn refuses_a_mint_beside_a_propagate_that_makes_two_rights_of_one() {
-    let keys = fx::km();
-    let (mut history, rights) = seeded(&keys);
-    let mint = mint_with(&mut history, rights[0], |mint| mint);
-    let side = history.rights_transition(rights[1], &[1, 1]);
-    let made = committed_bundle(&mut history, vec![side, mint], rights[0]);
-    let err = mint_refusal(&destination(&history, &made), &history);
-    assert!(
-        err.contains("neither a move of state to this enclave's own outputs"),
-        "{err}"
-    );
+    let (history, made) = mint_beside(|h, right| vec![h.rights_transition(right, &[1, 1])]);
+    assert_refuses_a_second_transition(&history, &made);
 }
 
 /// A link right and units beside the right, each moved to the change by its
@@ -418,23 +452,68 @@ fn refuses_a_mint_beside_a_propagate_that_makes_two_rights_of_one() {
 /// UTXO that holds several allocations.
 #[test]
 fn accepts_a_mint_beside_moves_of_a_link_right_and_units_to_our_change() {
-    let keys = fx::km();
-    let (mut history, rights) = seeded(&keys);
-    let units = sibling_transfer(&mut history, rights[1], 5_000, 1);
-    let link = rgbstd::Opout::new(rights[1].opout.op, rgbstd::AssignmentType::with(4012), 0);
-    let linked = history
-        .transition("transferLink")
-        .add_input(link, AllocatedState::Void)
-        .unwrap()
-        .add_rights("linkRight", GraphSeal::with_blinded_vout(1u32, 11))
-        .unwrap()
-        .complete_transition()
-        .unwrap();
-    let mint = mint_with(&mut history, rights[0], |mint| mint);
-    let made = committed_bundle(&mut history, vec![units, linked, mint], rights[0]);
-    let (minted, bound) = run_mint(&destination(&history, &made), &pinned(&history));
-    assert_eq!(minted.unwrap(), MINTED);
-    assert_eq!(bound.unwrap().opid, gen::opid_bytes(made.opid));
+    let (history, made) = mint_beside(|h, right| {
+        let units = sibling_transfer(h, right, 5_000, 1);
+        let link = rgbstd::Opout::new(right.opout.op, rgbstd::AssignmentType::with(4012), 0);
+        let linked = h
+            .transition("transferLink")
+            .add_input(link, AllocatedState::Void)
+            .unwrap()
+            .add_rights("linkRight", GraphSeal::with_blinded_vout(1u32, 11))
+            .unwrap()
+            .complete_transition()
+            .unwrap();
+        vec![units, linked]
+    });
+    assert_signs_the_mint(&history, &made);
+}
+
+/// An inflation right moved to our change. The BFA schema has no inflation,
+/// so the move is built as a transfer of units and then retyped, which is
+/// what rgb-lib's inspection reads: types, not a schema.
+#[test]
+fn accepts_a_mint_beside_a_transfer_inflation_to_our_change() {
+    let (history, made) = mint_beside(|h, right| {
+        let inflation = rgbstd::AssignmentType::with(4010);
+        let allowance = rgbstd::Opout::new(right.opout.op, inflation, 0);
+        let mut moved = h
+            .transition("transfer")
+            .add_input(allowance, AllocatedState::from(RevealedValue::from(500u64)))
+            .unwrap()
+            .add_fungible_state("assetOwner", GraphSeal::with_blinded_vout(1u32, 12), 500u64)
+            .unwrap()
+            .complete_transition()
+            .unwrap();
+        let legs = moved.assignments.remove(&bfa_schema::OS_ASSET).unwrap();
+        moved.assignments.insert(inflation, legs.unwrap()).unwrap();
+        moved.transition_type = rgbstd::TransitionType::with(bfa_schema::TS_TRANSFER_INFLATION);
+        vec![moved]
+    });
+    assert_signs_the_mint(&history, &made);
+}
+
+/// rgb-lib moves state beside a mint only by a move type. The accepted move of
+/// a right to our change, retyped to any other type, is a second transition
+/// the signer must read.
+#[test]
+fn refuses_a_mint_beside_a_burn_an_inflate_a_link_or_a_mint_to_our_change() {
+    for transition_type in [
+        bfa_schema::TS_BURN,
+        bfa_schema::TS_INFLATION,
+        bfa_schema::TS_LINK,
+        bfa_schema::TS_MINT,
+    ] {
+        let (history, made) = mint_beside(|h, right| {
+            let mut side = h.rights_transition(right, &[1]);
+            side.transition_type = rgbstd::TransitionType::with(transition_type);
+            vec![side]
+        });
+        let err = mint_refusal(&destination(&history, &made), &history);
+        assert!(
+            err.contains("neither a move of state to this enclave's own outputs"),
+            "type {transition_type}: {err}"
+        );
+    }
 }
 
 /// A mint of `MINTED` to `to` on seed right 0 beside a transfer of units to
@@ -445,7 +524,7 @@ fn mint_beside_transfer(
     moved_to: u32,
 ) -> (History, Made) {
     let keys = fx::km();
-    let (mut history, rights) = seeded(&keys);
+    let (mut history, rights) = seeded_on_one_utxo(&keys);
     let moved = sibling_transfer(&mut history, rights[1], 5_000, moved_to);
     let mint = mint_builder(&mut history, rights[0], MINTED)
         .add_fungible_state("assetOwner", to, MINTED)
@@ -1046,6 +1125,63 @@ fn a_refill_takes_another_assets_state_wherever_it_moves() {
         let read = validate_rights_refill(&request, &made.psbt, &pinned(&history), &|_, _| true);
         assert_eq!(read.unwrap(), vec![1, 2, 3], "moved to vout {moved_to}");
     }
+}
+
+/// A refill of seed right 0 whose fee input (RR0) holds seed right 1, which
+/// its own propagate moves to `side_output` on vout 4. The new rights are on
+/// vouts 1..=3. Read with the owned-output resolver the server wires in.
+fn refill_beside_a_second_right(side_output: TxOut, is_claimed: bool) -> Result<Vec<u32>> {
+    let keys = fx::km();
+    let (mut history, rights) = seeded(&keys);
+    let refill = history.rights_transition(rights[0], &[1, 2, 3]);
+    let side = history.rights_transition(rights[1], &[4]);
+    let new_rights = (3..=5).map(|i| ours(&keys, i, 1_000)).collect();
+    let outputs = [new_rights, vec![side_output]].concat();
+    let inputs = vec![rights[0].outpoint, rights[1].outpoint];
+    let mut made = history.commit_psbt(vec![side, refill], inputs, outputs);
+    our_input(&mut made.psbt, &keys, 1);
+    fx::anchor_input(
+        &mut made.psbt,
+        1,
+        &keys,
+        AccountType::Colored,
+        0,
+        2,
+        RIGHT_SATS,
+    );
+    if is_claimed {
+        claim_change(&mut made.psbt, &keys, 4);
+    }
+    let request = SignRightsRefillRequest {
+        psbt_bytes: made.psbt.serialize(),
+        asset_id: history.contract_id.to_string(),
+        fascia: made.fascia_bytes(),
+    };
+    let own_vout = our_colored_vout(&keys);
+    validate_rights_refill(&request, &made.psbt, &pinned(&history), &own_vout)
+}
+
+/// RR7 refuses a propagate that closes two rights, so a second right moves by
+/// a propagate of its own. On our funded Colored change it stays ours, and the
+/// signer reads the refill beside it.
+#[test]
+fn accepts_a_refill_beside_a_second_right_moved_to_our_change() {
+    let change = ours(&fx::km(), 99, CHANGE_SATS);
+    let read = refill_beside_a_second_right(change, true);
+    assert_eq!(read.unwrap(), vec![1, 2, 3]);
+}
+
+/// The same move to an output this enclave does not derive gives the right
+/// away, so the signer has two transitions to read and refuses.
+#[test]
+fn refuses_a_refill_beside_a_second_right_moved_to_a_foreign_output() {
+    let err = refill_beside_a_second_right(depositor(CHANGE_SATS), false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("neither a move of state to this enclave's own outputs"),
+        "{err}"
+    );
 }
 
 #[test]

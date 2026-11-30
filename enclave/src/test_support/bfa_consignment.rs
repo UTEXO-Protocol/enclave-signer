@@ -379,9 +379,9 @@ impl History {
     }
 
     #[cfg(evm_to_rgb)]
-    /// A [`Self::mint`] whose bundle also moves the right `beside` to `vout`, as
-    /// rgb-lib moves other state of the UTXO it spends. A fixture of the mint
-    /// wire test only.
+    /// A [`Self::mint`] whose bundle also moves the right `beside`, on the
+    /// UTXO of `right`, to `vout`, as rgb-lib moves other state of the UTXO it
+    /// spends. A fixture of the mint wire test only.
     #[allow(dead_code, clippy::too_many_arguments)]
     pub fn mint_moving_right(
         &mut self,
@@ -393,6 +393,10 @@ impl History {
         vout: u32,
         outputs: Vec<TxOut>,
     ) -> Committed {
+        assert_eq!(
+            beside.outpoint, right.outpoint,
+            "the mint tx spends only its right"
+        );
         let moved = self.rights_transition(beside, &[vout]);
         let mint = self
             .mint_transition(right, amount, before_block, to)
