@@ -451,7 +451,6 @@ fn test_sign_evm_rejects_consignment_valid_with_empty_bytes() {
         source.consignment_valid = true;
         source.consignment = vec![];
         source.consignment_hash = vec![];
-        source.asset_id = "rgb:fake-asset-no-real-backing".into();
     }
 
     let sign_req = EnclaveRequest {
@@ -477,8 +476,9 @@ fn test_sign_evm_rejects_consignment_valid_with_empty_bytes() {
 #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
 #[test]
 fn test_sign_evm_rejects_funds_out_without_validator() {
-    // The pinned config passes the fail-closed gate and the pinned cross-check.
-    // Only the "validator did not run" check can fail.
+    // The pinned config passes the fail-closed gate, and a burn signer refuses
+    // an unpinned burn before this check. Only the "validator did not run"
+    // check can fail.
     let port = common::start_test_server_with_config(|_| {}, pinned_bridge_config());
 
     let init_req = EnclaveRequest {

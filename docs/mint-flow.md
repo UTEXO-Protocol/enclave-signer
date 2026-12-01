@@ -177,7 +177,8 @@ that made the spent right.
 ### Stage 1 - Is this a repeat?
 
 - **S1.1** The mint signer makes a replay key from `chain_id`, the proxy
-  contract, `evm_tx_hash`, `funds_in_operation_id` and the asset id.
+  contract, `evm_tx_hash`, `funds_in_operation_id` and the pinned
+  `RGB_ASSET_ID`.
 - **S1.2** If the replay guard still holds this key, the signer refuses the
   request. This check records nothing. It runs before any network call. A
   retry of the same request normally does not reach the enclave: the parent
@@ -235,9 +236,9 @@ rules around it are the enclave's.
   as rgb-lib reads its fascia file: strict encoding, nothing after it. Its
   witness txid must be the PSBT's unsigned txid, which rgb-lib's inspection
   binds. The transition that the signer reads (F6) is of the contract that
-  `RGB_ASSET_ID` names. The request's `asset_id` decides nothing. A bundle of another contract is read past (F6): rgb-lib moves the
-  state of every asset on the UTXO that it spends, each asset in its own
-  bundle.
+  `RGB_ASSET_ID` names. The request's `asset_id` decides nothing. A bundle
+  of another contract is read past (F6): rgb-lib moves the state of every
+  asset on the UTXO that it spends, each asset in its own bundle.
   The size limit bounds the bytes that the inspection reads. The operator
   cannot raise it: the rules here set how large a valid fascia is, and the
   widest is a refill of `MAX_REFILL_RIGHTS` rights. It does not bound the

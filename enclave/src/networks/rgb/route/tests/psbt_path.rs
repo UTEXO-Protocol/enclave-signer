@@ -1096,6 +1096,17 @@ fn the_asset_id_of_the_request_is_ignored() {
     }
 }
 
+/// A mint signer without `RGB_ASSET_ID` refuses; the request's asset id does
+/// not stand in for the pin.
+#[test]
+fn an_unpinned_signer_refuses_a_mint() {
+    let (history, mint) = valid_mint();
+    let (minted, bound) = run_mint(&destination(&history, &mint), &BridgeConfig::default());
+    let err = minted.unwrap_err().to_string();
+    assert!(err.contains("asset-identity pin missing"), "{err}");
+    assert!(bound.is_none());
+}
+
 #[test]
 fn refuses_a_mint_without_a_deposit_binder() {
     let (history, mint) = valid_mint();
@@ -1397,6 +1408,34 @@ fn accepts_a_refill_of_an_issuer_seed_right() {
         run_refill(&refill, &request, &history).unwrap(),
         vec![1, 2, 3]
     );
+}
+
+#[test]
+fn a_refill_ignores_the_asset_id_of_the_request() {
+    let keys = fx::km();
+    let (mut history, rights) = seeded(&keys);
+    let (refill, request) = refill_request(&mut history, rights[0]);
+    for carried in ["", "rgb:listener-lied"] {
+        let request = SignRightsRefillRequest {
+            asset_id: carried.into(),
+            ..request.clone()
+        };
+        let read = run_refill(&refill, &request, &history);
+        assert_eq!(read.unwrap(), vec![1, 2, 3], "{carried:?}");
+    }
+}
+
+#[test]
+fn an_unpinned_signer_refuses_a_refill() {
+    let keys = fx::km();
+    let (mut history, rights) = seeded(&keys);
+    let (refill, request) = refill_request(&mut history, rights[0]);
+    let err = validate_rights_refill(&request, &refill.psbt, &BridgeConfig::default(), &|_, _| {
+        false
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("asset-identity pin missing"), "{err}");
 }
 
 #[test]

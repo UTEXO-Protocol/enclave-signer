@@ -82,6 +82,15 @@ impl Pin {
                 cfg.rgb_asset_id
             ))
         })?;
+        // The burn signer compares the pin as written with the canonical id
+        // rgb-lib reports, so a pin in another form would mint what no burn
+        // could release.
+        if contract.to_string() != cfg.rgb_asset_id {
+            return Err(EnclaveError::CrossCheck(format!(
+                "RGB_ASSET_ID {} is not in canonical form, expected {contract}",
+                cfg.rgb_asset_id
+            )));
+        }
         Ok(Self {
             contract,
             network: rgb_lib_network(cfg),

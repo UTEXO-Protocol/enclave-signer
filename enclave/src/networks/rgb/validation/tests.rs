@@ -2138,7 +2138,7 @@ mod pinned_asset_rule {
     }
 
     #[test]
-    fn an_enclave_without_a_pin_expects_no_asset() {
+    fn an_enclave_without_a_pin_refuses() {
         for configured in [true, false] {
             let err = pinned_asset(&cfg("", configured)).unwrap_err().to_string();
             assert!(

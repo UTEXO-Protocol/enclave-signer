@@ -27,7 +27,7 @@ All of the first three are required for a `Production` policy.
 |----------|---------|-------------|
 | `EVM_CHAIN_ID` | `0` | Pinned chain id. It must match the destination chain and the `destinationChainId` of the direct route. |
 | `EVM_PROXY_CONTRACT_ADDRESS` | zero | The `MultisigProxy` address: the EIP-712 `verifyingContract`, and the `to` of the payable `lzFundsOutCall`. Attested as `bridge_contract`. |
-| `RGB_ASSET_ID` | empty | Pinned RGB contract id. There is no default asset. |
+| `RGB_ASSET_ID` | empty | Pinned RGB contract id, written as rgb-lib writes it (`rgb:` and hyphenated groups, no mnemonic). The mint signer refuses a pin in another form. There is no default asset. |
 | `FUNDS_IN_CONTRACT` | the proxy address | The emitter of `FundsIn` and `BridgeFundsIn`. Unset uses the proxy address; a set value that is not an address stops the boot. Attested. It must be non-zero in production. |
 | `TOKEN_CONTRACT` | zero | The ERC-20 that the Bridge releases. An input of `burnId` and of the deposit id. Attested. It must be non-zero in production. |
 | `BTC_RELAY_MODE` | `required` | `required` checks both BtcRelay words of a release against the enclave's own records. `none` requires both words to be zero. A production policy refuses to boot on `none`. A public-Signet image runs with `none`. Any other value acts as `required`, with a warning at boot. |

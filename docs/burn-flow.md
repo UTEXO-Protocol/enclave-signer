@@ -189,9 +189,9 @@ checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
   it signed the mint.
 - **B2.6** The result is the list of the deposit `operationId`s of the
   history. Stage 5 uses it.
-- **B2.7** The contract id must equal the pinned `RGB_ASSET_ID`. A contract id is the genesis commitment, so this pin admits
-  one genesis: its schema, its `chain_net` and its `bridgeLocation` need no
-  check of their own. The witness resolver refuses a `chain_net` other than
+- **B2.7** The contract id must equal the pinned `RGB_ASSET_ID`. A contract
+  id is the genesis commitment, so this pin admits one genesis: its schema,
+  its `chain_net` and its `bridgeLocation` need no check of their own. The witness resolver refuses a `chain_net` other than
   the enclave's before it resolves any witness, so a wrong-network consignment
   fails consensus.
 - **B2.8** The settling transition must be a `TS_BURN`, and the consignment
