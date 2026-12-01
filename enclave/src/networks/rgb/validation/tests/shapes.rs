@@ -242,8 +242,13 @@ fn refuses_two_burns_in_separate_witnesses() {
 
 /// A mint, a transfer and a burn of 60_000 of its units, with the transfer
 /// and the burn mined in one block, transfer first. Returns the consignment,
-/// its chain and the burn.
-pub(super) fn burn_in_a_shared_block() -> (Vec<u8>, MinedBlocks, gen::Committed) {
+/// its chain, the burn and the witness txids of each block.
+pub(super) fn burn_in_a_shared_block() -> (
+    Vec<u8>,
+    MinedBlocks,
+    gen::Committed,
+    Vec<Vec<bitcoin::Txid>>,
+) {
     let (mut history, units) = minted();
     let moved = history.transfer(units, MINTED);
     let reason = Some(gen::burn_reason_for(PAYEE));
@@ -254,25 +259,39 @@ pub(super) fn burn_in_a_shared_block() -> (Vec<u8>, MinedBlocks, gen::Committed)
     ];
     let mut transfer = history.as_transfer();
     gen::prove_in_blocks(&mut transfer, &blocks);
-    (gen::save(&transfer), MinedBlocks::of_blocks(&blocks), burn)
+    (
+        gen::save(&transfer),
+        MinedBlocks::of_blocks(&blocks),
+        burn,
+        blocks,
+    )
 }
 
 /// Each witness of a block with two txs proves its place by a real merkle
 /// path, and both witness blocks name that one block.
 #[test]
 fn accepts_a_burn_whose_witnesses_share_a_block() {
-    let (bytes, chain, burn) = burn_in_a_shared_block();
+    let (bytes, chain, burn, blocks) = burn_in_a_shared_block();
     let validated = validator()
         .validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists())
         .expect("witnesses may share a block");
-    let shared = chain.headers[&2].block_hash().to_byte_array();
-    let in_shared = validated
+    let mut expected: Vec<_> = (1..)
+        .zip(&blocks)
+        .flat_map(|(height, txids)| {
+            let hash = chain.headers[&height].block_hash().to_byte_array();
+            txids
+                .iter()
+                .map(move |txid| (display_bytes(*txid), height, hash))
+        })
+        .collect();
+    let mut reported: Vec<_> = validated
         .witness_blocks
         .iter()
-        .filter(|block| block.height == 2 && block.hash == shared)
-        .count();
-    assert_eq!(validated.witness_blocks.len(), 3);
-    assert_eq!(in_shared, 2);
+        .map(|block| (block.txid, block.height, block.hash))
+        .collect();
+    expected.sort();
+    reported.sort();
+    assert_eq!(reported, expected);
     assert_eq!(validated.settling_op_id, Some(gen::opid_bytes(burn.opid)));
 }
 

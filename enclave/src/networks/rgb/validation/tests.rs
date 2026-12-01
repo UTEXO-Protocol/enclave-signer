@@ -1811,7 +1811,6 @@ fn validate_without(bytes: &[u8], unproven: bitcoin::Txid) -> Result<ValidatedCo
     validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists())
 }
 
-#[cfg(rgb_to_evm)]
 fn display_bytes(txid: bitcoin::Txid) -> [u8; 32] {
     let mut bytes = bitcoin::hashes::Hash::to_byte_array(txid);
     bytes.reverse();

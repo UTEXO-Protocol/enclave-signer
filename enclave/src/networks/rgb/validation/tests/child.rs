@@ -108,7 +108,7 @@ fn a_burn_validated_in_the_child_reads_as_in_process() {
 /// child's verdict, and read as in process.
 #[test]
 fn a_burn_whose_witnesses_share_a_block_reads_the_same_in_the_child() {
-    let (bytes, chain, _) = super::shapes::burn_in_a_shared_block();
+    let (bytes, chain, ..) = super::shapes::burn_in_a_shared_block();
     let (here, there) = here_and_in_child(&bytes, &chain, &open_lists());
     let (here, there) = (here.unwrap(), there.expect("the verdict passes"));
     assert_same(&there, &here);
