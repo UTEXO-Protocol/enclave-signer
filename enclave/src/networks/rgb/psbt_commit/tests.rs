@@ -587,6 +587,39 @@ fn refuses_a_fascia_whose_entropy_does_not_give_the_op_return() {
     assert!(err.contains("doesn't commit to"), "{err}");
 }
 
+#[test]
+fn fascia_inspection_refuses_an_input_the_witness_does_not_spend() {
+    let (mut history, rights) = issued(0xB1, &[0xA0]);
+    let units = history.mint_owned(rights[0], 300, 90);
+    // The split in a burn with change reveals the seal of the input the burn spends.
+    let transitions = history.burn_transitions(units, 300, Some(100), None);
+    let burn_id = transitions.last().unwrap().id().to_string();
+    let pin = Pin::for_test(history.contract_id);
+    let inspect_with_input = |input| {
+        let (tx, fascia) = crafted(vec![input], |psbt| {
+            for transition in &transitions {
+                psbt.push_rgb_transition(transition.clone()).unwrap();
+            }
+        });
+        let psbt = Psbt::from_unsigned_tx(tx).unwrap();
+        inspect(&psbt, &gen::fascia_bytes(&fascia), "fascia", pin)
+    };
+
+    let inspection = inspect_with_input(units.outpoint).unwrap();
+    let burn = inspection.operations[0]
+        .transitions
+        .iter()
+        .find(|transition| transition.opid == burn_id)
+        .unwrap();
+    assert_eq!(burn.inputs[0].vin, Some(0));
+
+    let err = inspect_with_input(right_outpoint(0xA1)).unwrap_err();
+    assert!(
+        matches!(&err, EnclaveError::CrossCheck(text) if text.contains("not spent by witness")),
+        "{err}"
+    );
+}
+
 // ===== F6: one transition to read, moves beside it, exactly the input maps =====
 
 #[test]

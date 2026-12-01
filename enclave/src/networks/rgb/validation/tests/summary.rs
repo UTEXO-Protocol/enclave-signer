@@ -461,6 +461,17 @@ fn the_summary_matches_the_rgbstd_reading_on_every_generated_shape() {
     }
 }
 
+#[test]
+fn regtest_consignments_pass_validation_and_terminal_inspection() {
+    for (name, bytes) in generated_shapes() {
+        let transfer = Transfer::load(std::io::Cursor::new(&bytes)).unwrap();
+        // The fixture validator supplies mined headers for regtest.
+        if transfer.genesis.chain_net == ChainNet::BitcoinRegtest {
+            validate(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+    }
+}
+
 /// The bridge reads the same summary from every shape as the enclave.
 #[test]
 fn the_bridge_parser_reads_the_same_summary_on_every_generated_shape() {
