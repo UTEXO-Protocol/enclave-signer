@@ -138,10 +138,9 @@ fn valid_witness_mint() -> (History, Made) {
 }
 
 /// The mint destination of `mint`.
-fn destination(history: &History, mint: &Made) -> RgbDestination {
+fn destination(mint: &Made) -> RgbDestination {
     RgbDestination {
         psbt_bytes: mint.psbt.serialize(),
-        asset_id: history.contract_id.to_string(),
         fascia: mint.fascia_bytes(),
     }
 }
@@ -318,7 +317,7 @@ fn mint_refusal_of(
     let mut mint = mint_with(&mut history, rights[0], build);
     edit(&mut mint);
     let mint = committed_mint(&mut history, mint, rights[0]);
-    mint_refusal(&destination(&history, &mint), &history)
+    mint_refusal(&destination(&mint), &history)
 }
 
 fn edited_mint_refusal(edit: impl FnOnce(&mut Transition)) -> String {
@@ -347,11 +346,10 @@ fn real_mint() -> (KeyManager, RgbDestination, BridgeConfig) {
     let keys = KeyManager::from_seed(seed, bitcoin::Network::Testnet).unwrap();
     let destination = RgbDestination {
         psbt_bytes: include_bytes!("../../../../../tests/fixtures/bfa_mint.psbt").to_vec(),
-        asset_id: "rgb:IoaFAdVj-w_9Joes-TgbxiOf-xj0vmRI-~1AkfA5-EZah4D8".into(),
         fascia: include_bytes!("../../../../../tests/fixtures/bfa_mint.fascia").to_vec(),
     };
     let cfg = BridgeConfig {
-        rgb_asset_id: destination.asset_id.clone(),
+        rgb_asset_id: "rgb:IoaFAdVj-w_9Joes-TgbxiOf-xj0vmRI-~1AkfA5-EZah4D8".into(),
         ..Default::default()
     };
     (keys, destination, cfg)
@@ -392,7 +390,7 @@ fn refuses_a_real_rgb_lib_mint_on_another_signers_right() {
 #[test]
 fn binds_a_valid_mint_to_its_deposit_and_recipient() {
     let (history, mint) = valid_mint();
-    let (minted, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
     assert_eq!(minted.unwrap(), MINTED);
     let bound = bound.expect("the binder ran");
     assert_eq!(bound.opid, gen::opid_bytes(mint.opid));
@@ -413,7 +411,7 @@ fn refuses_a_mint_without_its_fascia() {
     let (history, mint) = valid_mint();
     let destination = RgbDestination {
         fascia: vec![],
-        ..destination(&history, &mint)
+        ..destination(&mint)
     };
     let (result, bound) = run_mint(&destination, &pinned(&history));
     let err = result.unwrap_err().to_string();
@@ -430,7 +428,7 @@ fn a_mint_ignores_rgb_keys_left_in_its_psbt() {
     let other = history.rights_transition(rights[1], &[1]);
     mint.psbt.push_rgb_transition(other).unwrap();
     assert!(!mint.psbt.rgb_bundles().unwrap().is_empty());
-    let (minted, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
     assert_eq!(minted.unwrap(), MINTED);
     assert_eq!(bound.unwrap().opid, gen::opid_bytes(mint.opid));
 }
@@ -449,14 +447,14 @@ fn mint_beside(side: impl FnOnce(&mut History, Utxo) -> Vec<Transition>) -> (His
 
 /// The mint of `mint_beside` is read and bound.
 fn assert_signs_the_mint(history: &History, made: &Made) {
-    let (minted, bound) = run_mint(&destination(history, made), &pinned(history));
+    let (minted, bound) = run_mint(&destination(made), &pinned(history));
     assert_eq!(minted.unwrap(), MINTED);
     assert_eq!(bound.unwrap().opid, gen::opid_bytes(made.opid));
 }
 
 /// The refusal of a mint beside a transition the signer must read too.
 fn assert_refuses_a_second_transition(history: &History, made: &Made) {
-    let err = mint_refusal(&destination(history, made), history);
+    let err = mint_refusal(&destination(made), history);
     assert!(
         err.contains("neither a move of state to this enclave's own outputs"),
         "{err}"
@@ -573,7 +571,7 @@ fn refuses_a_mint_beside_a_burn_an_inflate_a_link_or_a_mint_to_our_change() {
             side.transition_type = rgbstd::TransitionType::with(transition_type);
             vec![side]
         });
-        let err = mint_refusal(&destination(&history, &made), &history);
+        let err = mint_refusal(&destination(&made), &history);
         assert!(
             err.contains("neither a move of state to this enclave's own outputs"),
             "type {transition_type}: {err}"
@@ -632,7 +630,7 @@ fn m9_refuses_a_mint_that_moves_units_off_our_funded_colored_outputs() {
             let child = [ChildNumber::from(0), ChildNumber::from(index)];
             fx::claim_output(&mut mint.psbt, 1, &keys, account, &child);
         }
-        let (result, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+        let (result, bound) = run_mint(&destination(&mint), &pinned(&history));
         let err = result.unwrap_err().to_string();
         assert!(
             err.contains("neither a move of state to this enclave's own outputs"),
@@ -647,7 +645,7 @@ fn m9_refuses_a_mint_that_moves_units_off_our_funded_colored_outputs() {
 fn accepts_a_witness_mint_beside_a_transfer_of_our_own_units() {
     let witness = BuilderSeal::from(GraphSeal::with_blinded_vout(1u32, 5));
     let (history, mint) = mint_beside_transfer(witness, vec![depositor(WITNESS_SATS)], 2);
-    let (minted, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
     assert_eq!(minted.unwrap(), MINTED);
     assert_eq!(bound.unwrap().opid, gen::opid_bytes(mint.opid));
 }
@@ -715,7 +713,7 @@ fn accepts_a_mint_beside_another_assets_state_moved_to_our_change() {
     for (to, paid, change) in cases {
         let (history, mint) = mint_beside_another_asset(to, paid, change);
         assert_eq!(mint.fascia.bundles().len(), 2);
-        let (minted, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+        let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
         assert_eq!(minted.unwrap(), MINTED);
         assert_eq!(bound.unwrap().opid, gen::opid_bytes(mint.opid));
     }
@@ -727,7 +725,7 @@ fn accepts_a_mint_beside_another_assets_state_moved_to_our_change() {
 fn signs_a_mint_that_moves_another_assets_state_to_the_depositor() {
     let witness = BuilderSeal::from(GraphSeal::with_blinded_vout(1u32, 5));
     let (history, mint) = mint_beside_another_asset(witness, vec![depositor(WITNESS_SATS)], 1);
-    let (minted, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
     assert_eq!(minted.unwrap(), MINTED);
     assert_eq!(bound.unwrap().opid, gen::opid_bytes(mint.opid));
 }
@@ -754,7 +752,7 @@ fn refuses_non_mint_type() {
     let outputs = vec![ours(&keys, 3, 1_000), ours(&keys, 4, 1_000)];
     let mut send = history.send_rights(rights[0], &[1, 2], vec![], outputs);
     our_input(&mut send.psbt, &keys, 1);
-    let err = mint_refusal(&destination(&history, &send), &history);
+    let err = mint_refusal(&destination(&send), &history);
     assert!(err.contains("not a mint"), "{err}");
 }
 
@@ -792,7 +790,7 @@ fn refuses_mint_without_one_mint_right_input() {
         .complete_transition()
         .unwrap();
     let mint = committed_mint(&mut history, mint, rights[0]);
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(err.contains("exactly one mintRight"), "{err}");
 }
 
@@ -956,7 +954,7 @@ fn refuses_zero_issued_supply() {
     let change = ours(&keys, 99, CHANGE_SATS);
     let mut mint = history.mint(rights[0], 0, BEFORE_BLOCK, to, vec![], vec![change]);
     our_input(&mut mint.psbt, &keys, 1);
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(err.contains("issuedSupply is 0"), "{err}");
 }
 
@@ -995,7 +993,7 @@ fn refuses_asset_sum_not_issued_supply() {
         .complete_transition()
         .unwrap();
     let mint = committed_mint(&mut history, mint, rights[0]);
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(err.contains("declares issuedSupply"), "{err}");
 }
 
@@ -1022,7 +1020,7 @@ fn refuses_two_asset_legs() {
         .complete_transition()
         .unwrap();
     let mint = committed_mint(&mut history, mint, rights[0]);
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(err.contains("pays 2 asset legs"), "{err}");
 }
 
@@ -1030,7 +1028,7 @@ fn refuses_two_asset_legs() {
 #[test]
 fn refuses_a_mint_above_the_net_deposit() {
     let (history, mint) = valid_mint();
-    let destination = destination(&history, &mint);
+    let destination = destination(&mint);
     let (result, _) = route_mint(&destination, &pinned(&history), 1, |_| {});
     let err = result.unwrap_err();
     assert!(err.to_string().contains("amount mismatch"), "{err}");
@@ -1040,7 +1038,7 @@ fn refuses_a_mint_above_the_net_deposit() {
 fn refuses_non_all_sighash() {
     let (history, mut mint) = valid_mint();
     mint.psbt.inputs[0].sighash_type = Some(PsbtSighashType::from_u32(0x83));
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(err.contains("non-ALL sighash 0x83"), "{err}");
 }
 
@@ -1051,7 +1049,7 @@ fn refuses_foreign_input() {
     input.witness_utxo.as_mut().unwrap().script_pubkey = fx::foreign_address(0xB1);
     input.tap_internal_key = None;
     input.tap_key_origins.clear();
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(
         err.contains("input 0 is not a Colored key-path input"),
         "{err}"
@@ -1077,31 +1075,15 @@ fn refuses_a_mint_with_a_fee_input() {
         2,
         RIGHT_SATS,
     );
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(err.contains("spends 2 inputs"), "{err}");
 }
 
-/// The request's `asset_id` decides nothing: the mint is read under the pin
-/// whatever the request carries there.
-#[test]
-fn the_asset_id_of_the_request_is_ignored() {
-    let (history, mint) = valid_mint();
-    for carried in ["", "rgb:listener-lied"] {
-        let destination = RgbDestination {
-            asset_id: carried.into(),
-            ..destination(&history, &mint)
-        };
-        let (minted, _) = run_mint(&destination, &pinned(&history));
-        assert_eq!(minted.unwrap(), MINTED, "{carried:?}");
-    }
-}
-
-/// A mint signer without `RGB_ASSET_ID` refuses; the request's asset id does
-/// not stand in for the pin.
+/// A mint signer without `RGB_ASSET_ID` refuses.
 #[test]
 fn an_unpinned_signer_refuses_a_mint() {
-    let (history, mint) = valid_mint();
-    let (minted, bound) = run_mint(&destination(&history, &mint), &BridgeConfig::default());
+    let (_, mint) = valid_mint();
+    let (minted, bound) = run_mint(&destination(&mint), &BridgeConfig::default());
     let err = minted.unwrap_err().to_string();
     assert!(err.contains("asset-identity pin missing"), "{err}");
     assert!(bound.is_none());
@@ -1110,7 +1092,7 @@ fn an_unpinned_signer_refuses_a_mint() {
 #[test]
 fn refuses_a_mint_without_a_deposit_binder() {
     let (history, mint) = valid_mint();
-    let destination = destination(&history, &mint);
+    let destination = destination(&mint);
     let (result, _) = route_mint(&destination, &pinned(&history), 0, |ctx| {
         ctx.mint_binder = None;
     });
@@ -1122,7 +1104,7 @@ fn refuses_a_mint_without_a_deposit_binder() {
 #[test]
 fn refuses_a_mint_without_a_sats_check() {
     for (history, mint) in [valid_mint(), valid_witness_mint()] {
-        let destination = destination(&history, &mint);
+        let destination = destination(&mint);
         let (result, bound) = route_mint(&destination, &pinned(&history), 0, |ctx| {
             ctx.mint_sats = None;
         });
@@ -1137,7 +1119,7 @@ fn refuses_a_mint_without_a_sats_check() {
 fn refuses_a_blinded_mint_paying_sats_out() {
     let (history, mut mint) = valid_mint();
     mint.psbt.outputs[1] = Default::default();
-    let (result, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (result, bound) = run_mint(&destination(&mint), &pinned(&history));
     let err = result.unwrap_err().to_string();
     assert!(err.contains("mint PSBT pays 2000 sat"), "{err}");
     assert!(bound.is_none(), "no deposit is read for a refused mint");
@@ -1148,7 +1130,7 @@ fn refuses_a_blinded_mint_paying_sats_out() {
 #[test]
 fn binds_a_valid_witness_mint() {
     let (history, mint) = valid_witness_mint();
-    let (minted, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
     assert_eq!(minted.unwrap(), MINTED);
     let bound = bound.expect("the binder ran");
     assert_eq!(bound.opid, gen::opid_bytes(mint.opid));
@@ -1165,7 +1147,7 @@ fn binds_a_witness_mint_without_change() {
     let outputs = vec![depositor(WITNESS_SATS)];
     let mut mint = history.mint(rights[0], MINTED, BEFORE_BLOCK, to, vec![], outputs);
     our_input(&mut mint.psbt, &keys, 1);
-    let (minted, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
     assert_eq!(minted.unwrap(), MINTED);
     assert_eq!(
         bound.expect("the binder ran").recipient,
@@ -1181,7 +1163,7 @@ fn refuses_a_witness_mint_whose_seal_names_another_vout() {
         (3, "vout 3, but its tx has 3 outputs"),
     ] {
         let (history, mint) = witness_mint_paying(vout, vec![depositor(WITNESS_SATS)]);
-        let (result, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+        let (result, bound) = run_mint(&destination(&mint), &pinned(&history));
         let err = result.unwrap_err().to_string();
         assert!(err.contains(refusal), "{vout}: {err}");
         assert!(bound.is_none(), "no deposit is read for a refused mint");
@@ -1202,7 +1184,7 @@ fn refuses_a_witness_seal_on_another_tx() {
     let mut mint = history.mint(rights[0], MINTED, BEFORE_BLOCK, to, vec![], outputs);
     our_input(&mut mint.psbt, &keys, 1);
     claim_change(&mut mint.psbt, &keys, 2);
-    let err = mint_refusal(&destination(&history, &mint), &history);
+    let err = mint_refusal(&destination(&mint), &history);
     assert!(err.contains("the transaction that makes it"), "{err}");
 }
 
@@ -1254,7 +1236,7 @@ fn witness_mint_lock_id_binds_the_recipient_script() {
 fn m6_against(locked: [u8; 32], history: &History, made: &Made) -> Result<()> {
     let bridge = [0xB1; 20];
     let deposit = crate::test_support::mint_deposit(bridge, locked, MINTED, [0xd0; 32]);
-    let (minted, bound) = run_mint(&destination(history, made), &pinned(history));
+    let (minted, bound) = run_mint(&destination(made), &pinned(history));
     assert_eq!(minted.unwrap(), MINTED);
     let bound = bound.expect("the binder ran");
     crate::networks::evm::events::verify_rgb_funds_in(
@@ -1307,7 +1289,6 @@ fn refill_request(history: &mut History, right: Utxo) -> (Made, SignRightsRefill
     our_input(&mut refill.psbt, &keys, 1);
     let request = SignRightsRefillRequest {
         psbt_bytes: refill.psbt.serialize(),
-        asset_id: history.contract_id.to_string(),
         fascia: refill.fascia_bytes(),
     };
     (refill, request)
@@ -1334,7 +1315,6 @@ fn a_refill_takes_another_assets_state_wherever_it_moves() {
         let made = beside_another_asset(rights[0], refill, moved_to, outputs);
         let request = SignRightsRefillRequest {
             psbt_bytes: made.psbt.serialize(),
-            asset_id: history.contract_id.to_string(),
             fascia: made.fascia_bytes(),
         };
         let read = validate_rights_refill(&request, &made.psbt, &pinned(&history), &|_, _| true);
@@ -1369,7 +1349,6 @@ fn refill_beside_a_second_right(side_output: TxOut, is_claimed: bool) -> Result<
     }
     let request = SignRightsRefillRequest {
         psbt_bytes: made.psbt.serialize(),
-        asset_id: history.contract_id.to_string(),
         fascia: made.fascia_bytes(),
     };
     let own_vout = our_colored_vout(&keys);
@@ -1408,21 +1387,6 @@ fn accepts_a_refill_of_an_issuer_seed_right() {
         run_refill(&refill, &request, &history).unwrap(),
         vec![1, 2, 3]
     );
-}
-
-#[test]
-fn a_refill_ignores_the_asset_id_of_the_request() {
-    let keys = fx::km();
-    let (mut history, rights) = seeded(&keys);
-    let (refill, request) = refill_request(&mut history, rights[0]);
-    for carried in ["", "rgb:listener-lied"] {
-        let request = SignRightsRefillRequest {
-            asset_id: carried.into(),
-            ..request.clone()
-        };
-        let read = run_refill(&refill, &request, &history);
-        assert_eq!(read.unwrap(), vec![1, 2, 3], "{carried:?}");
-    }
 }
 
 #[test]
@@ -1476,7 +1440,6 @@ fn real_refill() -> (KeyManager, SignRightsRefillRequest, Psbt) {
     let keys = KeyManager::from_seed(seed, bitcoin::Network::Testnet).unwrap();
     let request = SignRightsRefillRequest {
         psbt_bytes: include_bytes!("../../../../../tests/fixtures/bfa_refill.psbt").to_vec(),
-        asset_id: "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk".into(),
         fascia: include_bytes!("../../../../../tests/fixtures/bfa_refill.fascia").to_vec(),
     };
     let psbt = Psbt::deserialize(&request.psbt_bytes).unwrap();
@@ -1489,7 +1452,7 @@ fn real_refill() -> (KeyManager, SignRightsRefillRequest, Psbt) {
 fn reads_a_refill_a_real_rgb_lib_wallet_built() {
     let (keys, request, psbt) = real_refill();
     let cfg = BridgeConfig {
-        rgb_asset_id: request.asset_id.clone(),
+        rgb_asset_id: "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk".into(),
         ..Default::default()
     };
     let own_vout = our_colored_vout(&keys);
@@ -1502,11 +1465,7 @@ fn reads_a_refill_a_real_rgb_lib_wallet_built() {
 #[test]
 fn refuses_a_real_rgb_lib_refill_under_another_pin() {
     let (keys, request, psbt) = real_refill();
-    let (_, mint, other) = real_mint();
-    let request = SignRightsRefillRequest {
-        asset_id: mint.asset_id,
-        ..request
-    };
+    let (_, _, other) = real_mint();
     let err = validate_rights_refill(&request, &psbt, &other, &our_colored_vout(&keys))
         .unwrap_err()
         .to_string();
@@ -1587,7 +1546,7 @@ fn consensus(
 #[test]
 fn a_mint_reads_the_same_from_the_fascia_as_from_consensus() {
     let (history, mint) = valid_mint();
-    let (_, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (_, bound) = run_mint(&destination(&mint), &pinned(&history));
     let from_fascia = bound.expect("the mint is valid");
 
     let (validated, anchors) = consensus(&history.consignment());
@@ -1612,7 +1571,7 @@ fn a_mint_reads_the_same_from_the_fascia_as_from_consensus() {
 #[test]
 fn a_witness_mint_reads_the_same_from_the_fascia_as_from_consensus() {
     let (history, mint) = valid_witness_mint();
-    let (_, bound) = run_mint(&destination(&history, &mint), &pinned(&history));
+    let (_, bound) = run_mint(&destination(&mint), &pinned(&history));
     let from_fascia = bound.expect("the mint is valid");
     assert_eq!(from_fascia.recipient, MintRecipient::Witness { vout: 1 });
 

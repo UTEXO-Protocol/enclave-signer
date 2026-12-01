@@ -187,7 +187,6 @@ fn the_largest_burn_request_passes_the_shape_check() {
             amount: 1,
             source_network: Some(SourceNetwork::RgbSource(RgbSource {
                 consignment_valid: true,
-                asset_id: "rgb:test".into(),
                 // Bytes that look like protobuf keys. The walk skips them
                 // without counting them.
                 consignment: vec![0x32; DEFAULT_MAX_CONSIGNMENT_BYTES],
@@ -256,12 +255,10 @@ fn a_reserved_rgb_field_is_skipped() {
 
     let destination = RgbDestination {
         psbt_bytes: vec![0xFF; 32],
-        asset_id: "rgb:asset".into(),
         fascia: vec![0x05; 6],
     };
     let refill = SignRightsRefillRequest {
         psbt_bytes: vec![0xFF; 32],
-        asset_id: "rgb:asset".into(),
         fascia: vec![0x05; 6],
     };
     let mut rgb = destination.encode_to_vec();

@@ -79,7 +79,6 @@ fn framed_burn(history: &History) -> (Vec<u8>, ServerContext) {
             source_network: Some(SourceNetwork::RgbSource(RgbSource {
                 consignment_hash: Keccak256::digest(&consignment).to_vec(),
                 consignment,
-                asset_id: history.contract_id.to_string(),
                 ..Default::default()
             })),
             destination_network: Some(

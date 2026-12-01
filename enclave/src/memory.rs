@@ -82,8 +82,8 @@
 //! The other byte fields are fixed-size, refused before use, never read, or
 //! read once into a buffer of their own size (the encrypted clone seed). The
 //! cloning secret has no upper limit, and no parser reads it: it is only
-//! compared, hashed or stored. No build reads the `asset_id` of a request,
-//! `EvmSource.token` or `EvmSource.recipient`. They take memory only in the
+//! compared, hashed or stored. No build reads `EvmSource.token` or
+//! `EvmSource.recipient`. They take memory only in the
 //! decode, which the frame term covers. An error text can quote request
 //! data, so dispatch cuts it to `MAX_ERROR_TEXT_BYTES` before it logs or
 //! returns it. The log formatter keeps a buffer as large as the longest line

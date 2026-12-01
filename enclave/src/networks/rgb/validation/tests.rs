@@ -2159,11 +2159,10 @@ fn keccak(bytes: &[u8]) -> Vec<u8> {
 /// A well-formed `RgbSource` around a generated burn. `consignment_valid` is
 /// `false` on purpose: a pass proves the flag cannot override the bytes.
 #[cfg(rgb_to_evm)]
-fn burn_source(asset_id: &str) -> crate::proto::RgbSource {
+fn burn_source() -> crate::proto::RgbSource {
     let consignment = burn_bytes();
     crate::proto::RgbSource {
         consignment_valid: false,
-        asset_id: asset_id.into(),
         consignment_hash: keccak(&consignment),
         consignment,
         commission: 0,
@@ -2177,13 +2176,13 @@ mod source_payload {
 
     #[test]
     fn accepts_valid_consignment_hash() {
-        assert!(validate_source_payload(&burn_source("rgb:any"), &BridgeConfig::default()).is_ok());
+        assert!(validate_source_payload(&burn_source(), &BridgeConfig::default()).is_ok());
     }
 
     /// The cap is checked before the rgbstd parse.
     #[test]
     fn rejects_oversized_consignment_before_parse() {
-        let mut source = burn_source("rgb:any");
+        let mut source = burn_source();
         source.consignment = vec![0u8; DEFAULT_MAX_CONSIGNMENT_BYTES + 1];
         source.consignment_hash = keccak(&source.consignment);
         let err = validate_source_payload(&source, &BridgeConfig::default())
@@ -2194,7 +2193,7 @@ mod source_payload {
 
     #[test]
     fn accepts_consignment_at_size_cap() {
-        let mut source = burn_source("rgb:any");
+        let mut source = burn_source();
         source.consignment = vec![0u8; DEFAULT_MAX_CONSIGNMENT_BYTES];
         source.consignment_hash = keccak(&source.consignment);
         assert!(validate_source_payload(&source, &BridgeConfig::default()).is_ok());
@@ -2202,7 +2201,7 @@ mod source_payload {
 
     #[test]
     fn honors_configured_consignment_cap() {
-        let mut source = burn_source("rgb:any");
+        let mut source = burn_source();
         source.consignment = vec![0u8; 200];
         source.consignment_hash = keccak(&source.consignment);
         assert!(validate_source_payload(&source, &BridgeConfig::default()).is_ok());
@@ -2218,7 +2217,7 @@ mod source_payload {
 
     #[test]
     fn rejects_empty_consignment_even_with_valid_flag() {
-        let mut source = burn_source("rgb:any");
+        let mut source = burn_source();
         source.consignment = vec![];
         source.consignment_hash = vec![];
         source.consignment_valid = true;
@@ -2228,7 +2227,7 @@ mod source_payload {
 
     #[test]
     fn rejects_consignment_hash_mismatch_even_with_valid_flag() {
-        let mut source = burn_source("rgb:any");
+        let mut source = burn_source();
         source.consignment_hash = vec![0xDE; 32];
         source.consignment_valid = true;
         let err = validate_source_payload(&source, &BridgeConfig::default()).unwrap_err();
@@ -2349,7 +2348,7 @@ mod source_path {
     #[test]
     fn binds_when_contract_id_matches_pin() {
         let id = asset_id();
-        let validated = run(&burn_source(&id), &pinned_config(&id)).unwrap();
+        let validated = run(&burn_source(), &pinned_config(&id)).unwrap();
         assert_eq!(validated.contract_id, id);
         assert_eq!(
             validated.witness_blocks.len(),
@@ -2362,7 +2361,7 @@ mod source_path {
     #[test]
     fn refuses_a_history_witness_without_a_proof() {
         let id = asset_id();
-        let source = burn_source(&id);
+        let source = burn_source();
         let ids = witness_ids(&source.consignment);
         let err = run_without_proof(&source, &pinned_config(&id), ids[0])
             .unwrap_err()
@@ -2379,7 +2378,7 @@ mod source_path {
         let source = crate::proto::RgbSource {
             consignment_hash: keccak(&bytes),
             consignment: bytes.clone(),
-            ..burn_source(&id)
+            ..burn_source()
         };
         let ids = witness_ids(&bytes);
         let err = run_without_proof(&source, &pinned_config(&id), ids[1])
@@ -2389,23 +2388,12 @@ mod source_path {
         assert!(err.contains(&ids[1].to_string()), "{err}");
     }
 
-    /// The request's `asset_id` decides nothing: the burn of the pinned asset
-    /// passes whatever the request carries there.
-    #[test]
-    fn the_asset_id_of_the_request_is_ignored() {
-        let id = asset_id();
-        for carried in ["", "rgb:listener-lied"] {
-            let validated = run(&burn_source(carried), &pinned_config(&id)).unwrap();
-            assert_eq!(validated.contract_id, id, "{carried:?}");
-        }
-    }
-
     /// The depth comes from `BridgeConfig::spv_min_confirmations`. The last
     /// witness is 2 deep: a config of 2 passes, 3 refuses.
     #[test]
     fn confirmation_depth_comes_from_the_config() {
         let id = asset_id();
-        let source = burn_source(&id);
+        let source = burn_source();
         let witnesses = validate(&source.consignment).unwrap().witness_txids;
         let chain = crate::test_support::chain_with_witnesses(&witnesses, 1);
 
@@ -2421,8 +2409,7 @@ mod source_path {
     /// An enclave with no pin refuses a burn before a child starts.
     #[test]
     fn an_unpinned_enclave_refuses_a_burn() {
-        let id = asset_id();
-        let err = run(&burn_source(&id), &BridgeConfig::default())
+        let err = run(&burn_source(), &BridgeConfig::default())
             .unwrap_err()
             .to_string();
         assert!(err.contains("asset-identity pin missing"), "{err}");
@@ -2438,7 +2425,7 @@ mod source_path {
         let source = crate::proto::RgbSource {
             consignment_hash: keccak(&bytes),
             consignment: bytes.clone(),
-            ..burn_source(&id)
+            ..burn_source()
         };
         let config = pinned_config(&id);
         let here = validator()
@@ -2470,7 +2457,7 @@ mod source_path {
         let source = crate::proto::RgbSource {
             consignment_hash: keccak(&bytes),
             consignment: bytes.clone(),
-            ..burn_source(&id)
+            ..burn_source()
         };
         let chain = chain_of(&bytes);
         (source, chain, id)
@@ -2981,7 +2968,7 @@ fn a_history_of_10_000_transfers_fits_the_default_limits() {
     let source = crate::proto::RgbSource {
         consignment_hash: keccak(&consignment),
         consignment: consignment.clone(),
-        ..burn_source("rgb:any")
+        ..burn_source()
     };
     validate_source_payload(&source, &cfg).expect("the source passes the default caps");
 

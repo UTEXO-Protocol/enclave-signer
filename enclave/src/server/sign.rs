@@ -628,10 +628,9 @@ mod early_bridge_checks {
             })),
             // Invalid RGB data on purpose. The early checks must refuse before
             // the PSBT and fascia parsing.
-            destination_network: Some(DestinationNetwork::RgbDestination(RgbDestination {
-                asset_id: "rgb:test".into(),
-                ..Default::default()
-            })),
+            destination_network: Some(
+                DestinationNetwork::RgbDestination(RgbDestination::default()),
+            ),
         }
     }
 
@@ -660,8 +659,7 @@ mod early_bridge_checks {
         }
     }
 
-    /// The replay key takes the asset from the pin, not from the request,
-    /// which carries another one.
+    /// The replay key takes the asset from the pin.
     #[test]
     fn duplicate_rejects_before_deposit_rpc_and_rgb() {
         let calls = Arc::new(AtomicUsize::new(0));

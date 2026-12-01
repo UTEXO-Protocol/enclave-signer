@@ -120,7 +120,6 @@ fn valid_sign_evm_request(amount: u64, commission: u64) -> SignRequest {
         amount: amount + commission + 100, // plenty of headroom
         source_network: Some(SourceNetwork::RgbSource(RgbSource {
             consignment_valid: true,
-            asset_id: "rgb:test".into(),
             consignment: PLACEHOLDER_CONSIGNMENT.to_vec(),
             consignment_hash: placeholder_consignment_hash(),
             commission,
@@ -393,7 +392,6 @@ fn sign_psbt_request(
         })),
         destination_network: Some(DestinationNetwork::RgbDestination(RgbDestination {
             psbt_bytes,
-            asset_id: String::new(),
             fascia: vec![],
         })),
     }

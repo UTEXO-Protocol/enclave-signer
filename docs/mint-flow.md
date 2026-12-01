@@ -236,7 +236,7 @@ rules around it are the enclave's.
   as rgb-lib reads its fascia file: strict encoding, nothing after it. Its
   witness txid must be the PSBT's unsigned txid, which rgb-lib's inspection
   binds. The transition that the signer reads (F6) is of the contract that
-  `RGB_ASSET_ID` names. The request's `asset_id` decides nothing. A bundle
+  `RGB_ASSET_ID` names. A request carries no asset id. A bundle
   of another contract is read past (F6): rgb-lib moves the state of every
   asset on the UTXO that it spends, each asset in its own bundle.
   The size limit bounds the bytes that the inspection reads. The operator
@@ -484,7 +484,7 @@ shape only: every new right and every sat stays on the enclave's own outputs,
 and no units move.
 
 The parent maps `data_type` `RGB_RIGHTS_REFILL` to `SignRightsRefill`
-(`psbt_bytes`, `asset_id`, `fascia`). It refuses a request
+(`psbt_bytes`, `fascia`). It refuses a request
 with a source proof or without `RgbData`. The reply is `SignedPsbtResponse`.
 Like every signing request it waits for `SetEndpoints`, but it reads no
 network.

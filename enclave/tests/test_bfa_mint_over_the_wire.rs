@@ -585,7 +585,6 @@ fn sign_request(built: &Built) -> SignRequest {
         })),
         destination_network: Some(DestinationNetwork::RgbDestination(RgbDestination {
             psbt_bytes: built.psbt.serialize(),
-            asset_id: built.deposit.contract_id.to_string(),
             fascia: built.deposit.mint.fascia_bytes(),
         })),
     }

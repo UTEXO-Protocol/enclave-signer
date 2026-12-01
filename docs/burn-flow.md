@@ -155,10 +155,10 @@ checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
   burn signer does not decode it itself. Its genesis is the one the
   `RGB_ASSET_ID` pin names (B2.7), so its schema is BFA.
 - **B2.2** The asset is the pinned `RGB_ASSET_ID` (B2.7). A burn signer
-  without the pin refuses before the validator child starts. The request's
-  `asset_id` decides nothing. The burn signer sends the pin to the child,
-  and rgb-lib refuses a consignment of another asset right after it loads
-  the file, before it asks any resolver. rgb-lib reads
+  without the pin refuses before the validator child starts. A request
+  carries no asset id. The burn signer sends the pin to the child, and
+  rgb-lib refuses a consignment of another asset right after it loads the
+  file, before it asks any resolver. rgb-lib reads
   where the genesis publishes its reject list (`GS_REJECT_LIST`) and names it
   to the reject-list resolver (Stage 3b). The enclave reaches that address
   over the network, so a foreign genesis must not choose it.

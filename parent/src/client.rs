@@ -27,7 +27,6 @@ pub struct SignEvmRequest {
     pub deadline: u64,
     pub consignment_valid: bool,
     pub rgb_amount: u64,
-    pub rgb_asset_id: String,
     pub chain_id: u64,
     pub proxy_contract: Vec<u8>,
     pub calldata_amount: u64,
@@ -52,7 +51,6 @@ pub struct SignPsbtRequest {
     pub evm_recipient: Vec<u8>,
     pub evm_commission: u64,
     pub psbt_bytes: Vec<u8>,
-    pub rgb_asset_id: String,
     /// rgb-lib fascia of the PSBT's tx: rgb-lib keeps its RGB data there.
     pub fascia: Vec<u8>,
 }
@@ -350,7 +348,6 @@ impl EnclaveClient {
                         crate::enclave_proto::sign_request::SourceNetwork::RgbSource(
                             crate::enclave_proto::RgbSource {
                                 consignment_valid: req.consignment_valid,
-                                asset_id: req.rgb_asset_id,
                                 consignment: req.consignment,
                                 consignment_hash: req.consignment_hash,
                                 commission: req.calldata_commission,
@@ -412,7 +409,6 @@ impl EnclaveClient {
                         crate::enclave_proto::sign_request::DestinationNetwork::RgbDestination(
                             crate::enclave_proto::RgbDestination {
                                 psbt_bytes: req.psbt_bytes,
-                                asset_id: req.rgb_asset_id,
                                 fascia: req.fascia,
                             },
                         ),

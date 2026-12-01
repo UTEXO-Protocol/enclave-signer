@@ -94,8 +94,7 @@ fn start_mock_enclave() -> u16 {
                 Some(enclave_request::Request::SignRightsRefill(req)) => EnclaveResponse {
                     response: Some(enclave_response::Response::SignedPsbt(
                         enclave_proto::SignedPsbtResponse {
-                            signed_psbt: [req.psbt_bytes, req.fascia, req.asset_id.into_bytes()]
-                                .concat(),
+                            signed_psbt: [req.psbt_bytes, req.fascia].concat(),
                             inputs_signed: 1,
                         },
                     )),
@@ -247,7 +246,6 @@ fn rgb_source(
     commission: u64,
     consignment: Vec<u8>,
     consignment_hash: Vec<u8>,
-    rgb_asset_id: impl Into<String>,
 ) -> SourceProof {
     SourceProof {
         source_network_id: 0,
@@ -260,7 +258,6 @@ fn rgb_source(
             consignment,
             consignment_hash,
             rgb_amount: amount,
-            rgb_asset_id: rgb_asset_id.into(),
         })),
     }
 }
@@ -393,7 +390,7 @@ async fn grpc_sign_evm_roundtrip() {
         burn_destination: None,
     };
 
-    let req = sign_evm_request(rgb_source(0, 0, vec![], vec![], String::new()), payload);
+    let req = sign_evm_request(rgb_source(0, 0, vec![], vec![]), payload);
 
     let resp = client.sign(req).await.unwrap().into_inner();
     assert_eq!(resp.signature.len(), 65, "EVM signature must be 65 bytes");
@@ -505,7 +502,6 @@ async fn grpc_rgb_destination_forwards_the_psbt_and_its_fascia() {
 
     let payload = enriched::EnrichedRgbPayload {
         psbt_bytes: vec![0xFF; 32],
-        rgb_asset_id: "rgb:asset".into(),
         fascia: vec![0x05; 6],
     };
     client
@@ -516,7 +512,6 @@ async fn grpc_rgb_destination_forwards_the_psbt_and_its_fascia() {
     let destination = received_rgb_destination(&received);
     assert_eq!(destination.psbt_bytes, vec![0xFF; 32]);
     assert_eq!(destination.fascia, vec![0x05; 6]);
-    assert_eq!(destination.asset_id, "rgb:asset");
 }
 
 /// The CLI's sign-psbt path: the client puts the fascia in its own field.
@@ -535,7 +530,6 @@ fn client_sign_psbt_forwards_its_fascia() {
             evm_recipient: vec![],
             evm_commission: 0,
             psbt_bytes: vec![0xFF; 32],
-            rgb_asset_id: "rgb:asset".into(),
             fascia: vec![0x05; 6],
         })
         .unwrap();
@@ -560,7 +554,6 @@ async fn grpc_sign_refuses_crossed_reply_type() {
     };
     let rgb_payload = enriched::EnrichedRgbPayload {
         psbt_bytes: vec![0xFF; 32],
-        rgb_asset_id: String::new(),
         fascia: vec![],
     };
 
@@ -574,7 +567,7 @@ async fn grpc_sign_refuses_crossed_reply_type() {
                     },
                 )),
             },
-            sign_evm_request(rgb_source(0, 0, vec![], vec![], String::new()), evm_payload),
+            sign_evm_request(rgb_source(0, 0, vec![], vec![]), evm_payload),
             "enclave reply type mismatch for Sign: expected EvmSignature, got SignedPsbt",
         ),
         (
@@ -660,7 +653,6 @@ fn rights_refill_request() -> SignRequest {
         source: None,
         data: Some(sign_request::Data::RgbData(enriched::EnrichedRgbPayload {
             psbt_bytes: vec![0x01; 3],
-            rgb_asset_id: "rgb:asset".into(),
             // The enclave reads no consignment for a refill.
             fascia: vec![0x05; 6],
         })),
@@ -680,7 +672,7 @@ async fn grpc_rights_refill_forwards_its_payload_and_returns_the_signed_psbt() {
         .await
         .unwrap()
         .into_inner();
-    let echoed = [vec![0x01; 3], vec![0x05; 6], b"rgb:asset".to_vec()].concat();
+    let echoed = [vec![0x01; 3], vec![0x05; 6]].concat();
     assert_eq!(resp.signature, echoed);
     assert!(resp.public_key.is_empty() && resp.call_data.is_empty());
 }
@@ -771,13 +763,7 @@ async fn grpc_evm_passes_enriched_fields_through() {
     };
 
     let req = sign_evm_request(
-        rgb_source(
-            100,
-            5,
-            consignment_bytes.clone(),
-            consignment_hash.clone(),
-            "asset-id",
-        ),
+        rgb_source(100, 5, consignment_bytes.clone(), consignment_hash.clone()),
         payload,
     );
 
@@ -788,7 +774,6 @@ async fn grpc_evm_passes_enriched_fields_through() {
     match received.source_network {
         Some(enclave_proto::sign_request::SourceNetwork::RgbSource(source)) => {
             assert!(source.consignment_valid);
-            assert_eq!(source.asset_id, "asset-id");
             assert_eq!(source.commission, 5);
             assert_eq!(source.consignment, consignment_bytes);
             assert_eq!(source.consignment_hash, consignment_hash);
@@ -837,7 +822,7 @@ async fn grpc_sign_rejects_unknown_data_type() {
         };
 
         // Change only the type so missing payload fields cannot cause the rejection.
-        let mut req = sign_evm_request(rgb_source(0, 0, vec![], vec![], String::new()), payload);
+        let mut req = sign_evm_request(rgb_source(0, 0, vec![], vec![]), payload);
         req.common.as_mut().unwrap().data_type = data_type;
 
         let err = client.sign(req).await.unwrap_err();
@@ -858,7 +843,7 @@ async fn grpc_missing_transaction_payload_returns_error() {
     // Transaction signing requires one destination payload.
     let req = SignRequest {
         common: Some(common(0, 84, DataType::Transaction)),
-        source: Some(rgb_source(0, 0, vec![], vec![], String::new())),
+        source: Some(rgb_source(0, 0, vec![], vec![])),
         data: None,
     };
 

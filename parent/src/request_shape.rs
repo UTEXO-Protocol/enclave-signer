@@ -296,7 +296,6 @@ mod tests {
     fn a_reserved_rgb_field_is_skipped() {
         let payload = EnrichedRgbPayload {
             psbt_bytes: vec![0xFF; 32],
-            rgb_asset_id: "rgb:asset".into(),
             fascia: vec![0x05; 6],
         };
         let mut rgb = payload.encode_to_vec();

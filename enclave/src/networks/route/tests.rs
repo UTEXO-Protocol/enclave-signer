@@ -16,7 +16,6 @@ fn evm_source(commission: u64) -> SourceNetwork {
 fn rgb_destination() -> DestinationNetwork {
     DestinationNetwork::RgbDestination(RgbDestination {
         psbt_bytes: vec![0x70, 0x73, 0x62, 0x74, 0xff],
-        asset_id: "rgb:test-asset".into(),
         fascia: vec![],
     })
 }
@@ -24,7 +23,6 @@ fn rgb_destination() -> DestinationNetwork {
 fn rgb_source() -> SourceNetwork {
     SourceNetwork::RgbSource(RgbSource {
         consignment_valid: true,
-        asset_id: "rgb:test-asset".into(),
         consignment: vec![0x01],
         consignment_hash: vec![0x02; 32],
         commission: 20,

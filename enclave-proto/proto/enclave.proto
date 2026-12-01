@@ -151,7 +151,9 @@ message EvmSource {
 
 message RgbSource {
   bool consignment_valid = 1; // Listener result. The enclave ignores it and validates the consignment itself.
-  string asset_id = 3; // RGB asset identifier derived from the consignment.
+  // 3 is reserved. Do not use it. The enclave takes the asset from its RGB_ASSET_ID pin.
+  reserved 3;
+  reserved "asset_id";
   bytes consignment = 4; // Raw RGB consignment bytes.
   bytes consignment_hash = 5; // keccak256(consignment).
   // 6 is reserved. Do not use it. The SPV proofs travel inside the consignment.
@@ -213,7 +215,9 @@ message RgbDestination {
   reserved 1, 3, 5, 6;
   reserved "operation_idx", "psbt_output_amount", "consignment", "consignment_hash";
   bytes psbt_bytes = 2; // Serialized PSBT to sign.
-  string asset_id = 4; // RGB asset identifier associated with the transfer.
+  // 4 is reserved. Do not use it. The enclave takes the asset from its RGB_ASSET_ID pin.
+  reserved 4;
+  reserved "asset_id";
   // 7 is reserved. Do not use it.
   reserved 7;
   reserved "mint_ancestors";
@@ -263,7 +267,9 @@ message SignRightsRefillRequest {
   reserved 2, 3;
   reserved "consignment", "consignment_hash";
   bytes psbt_bytes = 1;
-  string asset_id = 4;
+  // 4 is reserved. Do not use it. The enclave takes the asset from its RGB_ASSET_ID pin.
+  reserved 4;
+  reserved "asset_id";
   // 5 is reserved. Do not use it.
   reserved 5;
   reserved "parent_psbt";

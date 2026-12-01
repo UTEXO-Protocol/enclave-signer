@@ -409,7 +409,6 @@ impl Fixture {
         let consignment = bfa_consignment::save(&transfer);
         let source = RgbSource {
             consignment_valid: false, // The host flag cannot authorize this burn.
-            asset_id: history.contract_id.to_string(),
             consignment_hash: keccak256(&consignment).to_vec(),
             consignment,
             commission: 0,
@@ -433,7 +432,7 @@ impl Fixture {
             bridge_contract: PROXY,
             funds_in_contract: BRIDGE,
             token_contract: TOKEN,
-            rgb_asset_id: source.asset_id.clone(),
+            rgb_asset_id: history.contract_id.to_string(),
             bitcoin_network: utexo_bridge_enclave::policy::BitcoinNetwork::Regtest,
             ..Default::default()
         };
