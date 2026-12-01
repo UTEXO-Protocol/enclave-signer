@@ -1279,6 +1279,56 @@ fn refuses_a_refill_of_another_asset() {
     );
 }
 
+/// A refill rgb-lib f4971e01 built on regtest as the connector builds one
+/// (`send_begin` of one mint right to three of the wallet's own witness
+/// invoices, 3000 sat each), by a throwaway wallet whose seed the fixture
+/// carries.
+fn real_refill() -> (KeyManager, SignRightsRefillRequest, Psbt) {
+    let seed = include_str!("../../../../../tests/fixtures/bfa_refill.seed");
+    let seed: [u8; 64] = hex::decode(seed.trim()).unwrap().try_into().unwrap();
+    let keys = KeyManager::from_seed(seed, bitcoin::Network::Testnet).unwrap();
+    let request = SignRightsRefillRequest {
+        psbt_bytes: include_bytes!("../../../../../tests/fixtures/bfa_refill.psbt").to_vec(),
+        asset_id: "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk".into(),
+        fascia: include_bytes!("../../../../../tests/fixtures/bfa_refill.fascia").to_vec(),
+    };
+    let psbt = Psbt::deserialize(&request.psbt_bytes).unwrap();
+    (keys, request, psbt)
+}
+
+/// Every other refill test runs on generated PSBTs. This one is what a real
+/// wallet builds: the three new rights land on the wallet's own outputs.
+#[test]
+fn reads_a_refill_a_real_rgb_lib_wallet_built() {
+    let (keys, request, psbt) = real_refill();
+    let cfg = BridgeConfig {
+        rgb_asset_id: request.asset_id.clone(),
+        ..Default::default()
+    };
+    let own_vout = our_colored_vout(&keys);
+    let rights = validate_rights_refill(&request, &psbt, &cfg, &own_vout).unwrap();
+    assert_eq!(rights, vec![1, 2, 3]);
+    assert!(rights.iter().all(|&vout| own_vout(&psbt, vout)));
+}
+
+/// The same refill under another asset's pin is refused.
+#[test]
+fn refuses_a_real_rgb_lib_refill_under_another_pin() {
+    let (keys, request, psbt) = real_refill();
+    let (_, mint, other) = real_mint();
+    let request = SignRightsRefillRequest {
+        asset_id: mint.asset_id,
+        ..request
+    };
+    let err = validate_rights_refill(&request, &psbt, &other, &our_colored_vout(&keys))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("no transition of the pinned RGB_ASSET_ID"),
+        "{err}"
+    );
+}
+
 /// A second asset, so its contract id differs.
 fn seeded_other() -> (History, Utxo) {
     let right = gen::outpoint(0xA9, 0);
