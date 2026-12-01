@@ -39,8 +39,6 @@ alloy-sol-types = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# Byte views of RGB ids. The version rgb-ops pins.
-amplify = { version = "=4.8.1", optional = true }
 # RGB-Tools rgb-lib after 0.3.0-beta.7, without the wallet. It validates a consignment
 # and reads its flat summary (`inspect_consignment`), and it inspects the
 # fascia of a mint or refill transaction (`inspect_fascia`).
@@ -129,7 +127,7 @@ allow-seed-import = []
 #
 # Every witness txid is checked against the enclave's SPV header chain before
 # EVM signing. Builds without RGB validation refuse RGB sources.
-rgb-validation = ["rgb-lib", "dep:amplify", "dep:alloy", "dep:tokio", "dep:rustls", "dep:rustls-pki-types", "dep:webpki"]
+rgb-validation = ["rgb-lib", "dep:alloy", "dep:tokio", "dep:rustls", "dep:rustls-pki-types", "dep:webpki"]
 # Mock attestation: skip NSM / COSE / cert-chain checks and use raw CBOR docs.
 # Testing only. Never enable in production builds.
 mock-attestation = ["attestation-verify/mock"]
@@ -164,6 +162,8 @@ rgb-ops = { version = "=0.11.2-rc.2", default-features = false }
 # Pins the BFA ids of `networks/rgb/bfa_schema.rs` to the compiled schema, and
 # builds its rules, which panic if the schema definition is inconsistent.
 rgb-schemas = { version = "=0.11.2-rc.2", default-features = false }
+# The tests build RGB ids and confined collections. The version rgb-ops pins.
+amplify = "=4.8.1"
 # Canned KMS HTTP exchanges for the `kms` unit tests.
 aws-smithy-http-client = { version = "1.4", default-features = false, features = ["rustls-aws-lc", "test-util"] }
 http = "1"

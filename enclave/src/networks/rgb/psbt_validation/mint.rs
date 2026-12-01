@@ -3,7 +3,6 @@
 //! enforce, and the shape of the mint), and the sats rule of its PSBT. The
 //! rule ids (M1-M8) are those of `docs/mint-flow.md` section 5.
 
-use amplify::ByteArray;
 use bitcoin::psbt::Psbt;
 use rgb_lib::no_wallet::{RgbOutputInfo, RgbTransitionInfo, TransitionGlobal, TransitionMetadata};
 use rgb_lib::Assignment;
