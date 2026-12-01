@@ -201,12 +201,11 @@ impl RgbValidator {
         let program = self.program.as_ref().ok_or_else(|| {
             EnclaveError::Internal("this RGB validator has no child program".into())
         })?;
-        // The asset id goes in the start frame. Without a pin the request sets
-        // it, so its length is bounded here, before any work.
+        // The asset id goes in the start frame, whose size is bounded.
         if lists.asset_id.len() > ipc::MAX_CONTRACT_ID_BYTES {
             return Err(EnclaveError::CrossCheck(format!(
-                "the RGB source declares an asset id of {} bytes, longer than any contract id \
-                 - refusing to validate",
+                "the expected asset id is {} bytes, longer than any contract id - refusing to \
+                 validate",
                 lists.asset_id.len()
             )));
         }
@@ -671,12 +670,12 @@ fn outcome(
 /// settling transition stay empty.
 fn into_validated(
     v: ipc::Validated,
-    bound: &str,
+    asset_id: &str,
     answered_locks: &[u8],
     chain_net: ChainNet,
     safe: Option<NonZeroU32>,
 ) -> std::result::Result<ValidatedConsignment, String> {
-    if v.contract_id.as_ref() != bound.as_bytes() {
+    if v.contract_id.as_ref() != asset_id.as_bytes() {
         return Err("a verdict on another asset than the one the enclave sent".into());
     }
     if v.chain_net.as_ref() != chain_net.prefix().as_bytes() {
@@ -716,7 +715,7 @@ fn into_validated(
     }
     let mint_locks = ipc::unpack_locks(&v.mint_locks)?;
     Ok(ValidatedConsignment {
-        contract_id: bound.to_owned(),
+        contract_id: asset_id.to_owned(),
         chain_net: chain_net.prefix().to_owned(),
         witness_txids,
         settling_witness_txid,

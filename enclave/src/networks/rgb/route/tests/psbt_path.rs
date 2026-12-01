@@ -25,6 +25,7 @@ use crate::networks::rgb::psbt_validation::{
     assert_mint_sats, fee_key_path_inputs_scoped, MintFacts, MintRecipient,
 };
 use crate::networks::rgb::spv_crosscheck::ChainPins;
+use crate::networks::rgb::validation;
 use crate::proto::SignRightsRefillRequest;
 use crate::test_support::bfa_consignment::{self as gen, Committed as Made, History, Issue, Utxo};
 
@@ -1080,15 +1081,19 @@ fn refuses_a_mint_with_a_fee_input() {
     assert!(err.contains("spends 2 inputs"), "{err}");
 }
 
+/// The request's `asset_id` decides nothing: the mint is read under the pin
+/// whatever the request carries there.
 #[test]
-fn refuses_a_declared_asset_that_is_not_the_pin() {
+fn the_asset_id_of_the_request_is_ignored() {
     let (history, mint) = valid_mint();
-    let destination = RgbDestination {
-        asset_id: "rgb:listener-lied".into(),
-        ..destination(&history, &mint)
-    };
-    let err = mint_refusal(&destination, &history);
-    assert!(err.contains("contract_id mismatch"), "{err}");
+    for carried in ["", "rgb:listener-lied"] {
+        let destination = RgbDestination {
+            asset_id: carried.into(),
+            ..destination(&history, &mint)
+        };
+        let (minted, _) = run_mint(&destination, &pinned(&history));
+        assert_eq!(minted.unwrap(), MINTED, "{carried:?}");
+    }
 }
 
 #[test]

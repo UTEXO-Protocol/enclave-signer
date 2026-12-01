@@ -235,8 +235,7 @@ rules around it are the enclave's.
   as rgb-lib reads its fascia file: strict encoding, nothing after it. Its
   witness txid must be the PSBT's unsigned txid, which rgb-lib's inspection
   binds. The transition that the signer reads (F6) is of the contract that
-  `RGB_ASSET_ID` names, and the request's `asset_id` must name that contract
-  too. A bundle of another contract is read past (F6): rgb-lib moves the
+  `RGB_ASSET_ID` names. The request's `asset_id` decides nothing. A bundle of another contract is read past (F6): rgb-lib moves the
   state of every asset on the UTXO that it spends, each asset in its own
   bundle.
   The size limit bounds the bytes that the inspection reads. The operator

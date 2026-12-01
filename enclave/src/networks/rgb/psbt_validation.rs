@@ -16,8 +16,9 @@ pub use refill::*;
 /// Soft-dedup key for an EVM->RGB bridge PSBT operation.
 ///
 /// 32-byte keccak over `(chain_id, bridge_contract, evm_tx_hash,
-/// funds_in_operation_id, rgb_asset_id)`. `chain_id` and `bridge_contract` come
-/// from the pinned [`crate::config::BridgeConfig`], not the request.
+/// funds_in_operation_id, rgb_asset_id)`. `chain_id`, `bridge_contract` and
+/// `rgb_asset_id` come from the pinned [`crate::config::BridgeConfig`], not the
+/// request.
 /// `funds_in_operation_id` is the on-chain `BridgeFundsIn.operationId`, verified
 /// by [`crate::networks::evm::events::verify_funds_in_event`].
 /// A domain tag and length prefixes on variable-length fields prevent

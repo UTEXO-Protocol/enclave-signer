@@ -2,7 +2,7 @@
 //! shape to the SPV cross-check of its witness transactions.
 
 #[cfg(rgb_to_evm)]
-use super::asset_bind::{assert_asset_binding, expected_asset, AssetBindMode};
+use super::asset_bind::pinned_asset;
 #[cfg(rgb_to_evm)]
 use super::reject_list::ListAccess;
 #[cfg(rgb_to_evm)]
@@ -41,11 +41,10 @@ pub fn validate_source(
     ctx: &ValidationContext<'_>,
 ) -> Result<ValidatedConsignment> {
     validate_source_payload(source, ctx.bridge_config)?;
-    // The asset is fixed before validation starts, from the pin when there is
-    // one: rgb-lib refuses a consignment of another asset before it reads
-    // anything the consignment selects, such as the reject-list address of
-    // its genesis.
-    let asset_id = expected_asset(&source.asset_id, ctx.bridge_config, AssetBindMode::Source)?;
+    // The asset is the pin, fixed before validation starts: rgb-lib refuses a
+    // consignment of another asset before it reads anything the consignment
+    // selects, such as the reject-list address of its genesis.
+    let asset_id = pinned_asset(ctx.bridge_config)?;
 
     let validator = ctx.rgb_validator.ok_or_else(|| {
         EnclaveError::CrossCheck(
@@ -73,12 +72,6 @@ pub fn validate_source(
         &lists,
         &crate::limits::in_force(ctx.bridge_config),
         ctx.deadline,
-    )?;
-    assert_asset_binding(
-        &validated.contract_id,
-        &source.asset_id,
-        ctx.bridge_config,
-        AssetBindMode::Source,
     )?;
 
     {
@@ -173,11 +166,5 @@ pub(super) fn validate_source_payload(source: &RgbSource, cfg: &BridgeConfig) ->
             "consignment hash mismatch: keccak256(consignment) != consignment_hash".into(),
         ));
     }
-    if source.asset_id.is_empty() {
-        return Err(EnclaveError::CrossCheck(
-            "RGB source asset_id is empty".into(),
-        ));
-    }
-
     Ok(())
 }

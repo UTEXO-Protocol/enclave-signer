@@ -2107,14 +2107,12 @@ fn burn_path_reads_a_header_for_every_witness() {
     assert_eq!(asked, all);
 }
 
-// ===== asset binding rule =====
+// ===== the asset a burn expects =====
 
-/// Rule tests for the asset binding. The end-to-end `asset_bind` suites prove
-/// that the binding is in the request path. These need no consignment.
-mod asset_binding_rule {
+mod pinned_asset_rule {
     use super::*;
 
-    const VALIDATED: &str = "rgb:the-real-asset";
+    const PINNED: &str = "rgb:the-real-asset";
 
     fn cfg(rgb_asset_id: &str, configured: bool) -> BridgeConfig {
         BridgeConfig {
@@ -2126,127 +2124,28 @@ mod asset_binding_rule {
         }
     }
 
-    fn bind(validated: &str, declared: &str, c: &BridgeConfig, m: AssetBindMode) -> String {
-        match assert_asset_binding(validated, declared, c, m) {
-            Ok(()) => String::new(),
-            Err(e) => e.to_string(),
-        }
-    }
-
+    /// The validation expects the pin's own string, whatever else is set.
     #[test]
-    fn binds_when_validated_declared_and_pin_all_agree() {
-        for mode in [AssetBindMode::Source, AssetBindMode::Destination] {
-            let err = bind(VALIDATED, VALIDATED, &cfg(VALIDATED, true), mode);
-            assert!(err.is_empty(), "{mode:?} should bind, got: {err}");
-        }
-    }
-
-    #[test]
-    fn rejects_empty_validated_contract_id() {
-        for mode in [AssetBindMode::Source, AssetBindMode::Destination] {
-            let err = bind("", "", &cfg("", true), mode);
-            assert!(err.contains("empty contract_id"), "{mode:?}: {err}");
-        }
-    }
-
-    #[test]
-    fn rejects_when_declared_disagrees_with_validated() {
-        let err = bind(
-            VALIDATED,
-            "rgb:listener-lied",
-            &cfg(VALIDATED, true),
-            AssetBindMode::Source,
-        );
-        assert!(err.contains("contract_id mismatch") && err.contains("RGB source declares"));
-        let err = bind(
-            VALIDATED,
-            "rgb:listener-lied",
-            &cfg(VALIDATED, true),
-            AssetBindMode::Destination,
-        );
-        assert!(err.contains("contract_id mismatch") && err.contains("RGB destination declares"));
-    }
-
-    /// Theft path: a colluding listener declares the foreign asset of the
-    /// consignment. The pin must still reject it.
-    #[test]
-    fn rejects_foreign_asset_even_when_declared_agrees() {
-        for mode in [AssetBindMode::Source, AssetBindMode::Destination] {
-            let err = bind(
-                VALIDATED,
-                VALIDATED,
-                &cfg("rgb:some-other-pinned-asset", true),
-                mode,
-            );
+    fn the_expected_asset_is_the_pin() {
+        for configured in [true, false] {
+            let c = cfg(PINNED, configured);
+            let expected = pinned_asset(&c).unwrap();
             assert!(
-                err.contains("contract_id mismatch") && err.contains("pinned RGB_ASSET_ID"),
-                "{mode:?}: {err}"
+                std::ptr::eq(expected, c.rgb_asset_id.as_str()),
+                "{configured}"
             );
         }
     }
 
-    /// The direction asymmetry, both sides.
     #[test]
-    fn missing_pin_is_fatal_only_on_the_destination_side() {
-        let err = bind(
-            VALIDATED,
-            VALIDATED,
-            &cfg("", false),
-            AssetBindMode::Destination,
-        );
-        assert!(err.contains("asset-identity pin missing"), "{err}");
-
-        let err = bind(VALIDATED, VALIDATED, &cfg("", false), AssetBindMode::Source);
-        assert!(
-            err.is_empty(),
-            "unconfigured source should bind, got: {err}"
-        );
-        assert!(!cfg("", true).is_configured());
-    }
-
-    /// With a pin, validation expects the pin's own string, not the one the
-    /// request carries, even when the two are equal.
-    #[test]
-    fn the_expected_asset_is_the_pin_where_one_applies() {
-        let declared = String::from(VALIDATED);
-        for mode in [AssetBindMode::Source, AssetBindMode::Destination] {
-            let c = cfg(VALIDATED, true);
-            let expected = expected_asset(&declared, &c, mode).unwrap();
-            assert!(std::ptr::eq(expected, c.rgb_asset_id.as_str()), "{mode:?}");
-        }
-    }
-
-    #[test]
-    fn the_expected_asset_refuses_a_declaration_other_than_the_pin() {
-        for mode in [AssetBindMode::Source, AssetBindMode::Destination] {
-            let err = expected_asset("rgb:listener-lied", &cfg(VALIDATED, true), mode)
-                .unwrap_err()
-                .to_string();
+    fn an_enclave_without_a_pin_expects_no_asset() {
+        for configured in [true, false] {
+            let err = pinned_asset(&cfg("", configured)).unwrap_err().to_string();
             assert!(
-                err.contains("but the pinned RGB_ASSET_ID is"),
-                "{mode:?}: {err}"
-            );
-            let err = expected_asset("", &cfg(VALIDATED, true), mode)
-                .unwrap_err()
-                .to_string();
-            assert!(
-                err.contains("declares an empty asset_id"),
-                "{mode:?}: {err}"
+                err.contains("asset-identity pin missing"),
+                "{configured}: {err}"
             );
         }
-    }
-
-    /// Only the source side of an unconfigured bridge has no pin to expect.
-    #[test]
-    fn without_a_pin_only_an_unconfigured_source_expects_the_declared_asset() {
-        let declared = String::from(VALIDATED);
-        let c = cfg("", false);
-        let expected = expected_asset(&declared, &c, AssetBindMode::Source).unwrap();
-        assert!(std::ptr::eq(expected, declared.as_str()));
-        let err = expected_asset(&declared, &c, AssetBindMode::Destination)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("asset-identity pin missing"), "{err}");
     }
 }
 
@@ -2490,32 +2389,15 @@ mod source_path {
         assert!(err.contains(&ids[1].to_string()), "{err}");
     }
 
+    /// The request's `asset_id` decides nothing: the burn of the pinned asset
+    /// passes whatever the request carries there.
     #[test]
-    fn rejects_when_declared_is_empty() {
-        let err = run(&burn_source(""), &pinned_config(&asset_id()))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("RGB source asset_id is empty"), "{err}");
-    }
-
-    #[test]
-    fn rejects_foreign_asset_even_when_declared_agrees() {
+    fn the_asset_id_of_the_request_is_ignored() {
         let id = asset_id();
-        let err = run(&burn_source(&id), &pinned_config("rgb:some-other"))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("pinned RGB_ASSET_ID"), "{err}");
-    }
-
-    #[test]
-    fn rejects_when_declared_disagrees_with_validated() {
-        let err = run(
-            &burn_source("rgb:listener-lied"),
-            &pinned_config(&asset_id()),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("RGB source declares"), "{err}");
+        for carried in ["", "rgb:listener-lied"] {
+            let validated = run(&burn_source(carried), &pinned_config(&id)).unwrap();
+            assert_eq!(validated.contract_id, id, "{carried:?}");
+        }
     }
 
     /// The depth comes from `BridgeConfig::spv_min_confirmations`. The last
@@ -2536,10 +2418,14 @@ mod source_path {
         assert!(err.contains("insufficient confirmations"), "{err}");
     }
 
+    /// An enclave with no pin refuses a burn before a child starts.
     #[test]
-    fn pin_check_skipped_when_config_unconfigured() {
+    fn an_unpinned_enclave_refuses_a_burn() {
         let id = asset_id();
-        run(&burn_source(&id), &BridgeConfig::default()).unwrap();
+        let err = run(&burn_source(&id), &BridgeConfig::default())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("asset-identity pin missing"), "{err}");
     }
 
     /// A transfer of the genesis alone validates in a validator child as in
@@ -2592,10 +2478,7 @@ mod source_path {
 
     /// Runs the listed burn, 6 deep, with a reader of `entries`, all
     /// finalized. Returns the result and how often the list was read.
-    fn run_listed(
-        config_asset: Option<&str>,
-        entries: &[(rgbstd::Opout, bool)],
-    ) -> (Result<ValidatedConsignment>, usize) {
+    fn run_listed(entries: &[(rgbstd::Opout, bool)]) -> (Result<ValidatedConsignment>, usize) {
         let (source, chain, id) = listed_source();
         let entries: Vec<RejectListEntry> = entries
             .iter()
@@ -2613,7 +2496,7 @@ mod source_path {
                 finalized: entries.len(),
             })
         };
-        let config = pinned_config(config_asset.unwrap_or(&id));
+        let config = pinned_config(&id);
         let result = run_reading(&source, &config, &chain, Some(&reader));
         (result, reads.into_inner())
     }
@@ -2629,39 +2512,26 @@ mod source_path {
     #[test]
     fn burn_with_rejected_ancestry_is_refused() {
         let (_, right, ..) = listed_burn();
-        let (result, reads) = run_listed(None, &[(right.opout, true)]);
+        let (result, reads) = run_listed(&[(right.opout, true)]);
         assert_rejected(result);
         assert_eq!(reads, 1);
     }
 
     #[test]
     fn burn_with_unrelated_entries_is_signed() {
-        let (result, reads) = run_listed(None, &[(unrelated(), true)]);
+        let (result, reads) = run_listed(&[(unrelated(), true)]);
         result.unwrap();
         assert_eq!(reads, 1);
     }
 
-    /// The pin is checked first, so a foreign genesis cannot make the
-    /// enclave read a contract of its choice.
+    /// A listed burn of another asset than the pin: rgb-lib refuses it as soon
+    /// as it loads the file, before it names the list of that genesis, so a
+    /// foreign genesis cannot make the enclave read a contract of its choice.
     #[test]
-    fn foreign_asset_list_is_never_read() {
-        let (result, reads) = run_listed(Some("rgb:some-other"), &[]);
-        assert!(error_of(result).contains("pinned RGB_ASSET_ID"));
-        assert_eq!(reads, 0);
-    }
-
-    /// The listener declares the pinned asset and sends a listed burn of
-    /// another asset: rgb-lib refuses it as soon as it loads the file, before
-    /// it names the list of that genesis.
-    #[test]
-    fn a_consignment_of_another_asset_than_the_declared_pin_is_never_read() {
-        let (listed, chain, listed_id) = listed_source();
+    fn a_consignment_of_another_asset_than_the_pin_is_never_read() {
+        let (source, chain, listed_id) = listed_source();
         let pinned = asset_id();
         assert_ne!(listed_id, pinned);
-        let source = crate::proto::RgbSource {
-            asset_id: pinned.clone(),
-            ..listed
-        };
         let reads = RefCell::new(0);
         let reader = |_: &RejectListContract| {
             *reads.borrow_mut() += 1;

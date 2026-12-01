@@ -15,7 +15,7 @@ use super::flow;
 use super::psbt_commit;
 #[cfg(evm_to_rgb)]
 use super::psbt_validation;
-#[cfg(feature = "rgb-validation")]
+#[cfg(all(feature = "rgb-validation", rgb_to_evm))]
 use super::validation;
 #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
 use crate::config::BridgeConfig;
@@ -116,13 +116,7 @@ pub fn validate_destination_anchor(
                 .into(),
         )
     })?;
-    let committed = pinned_commitment(
-        &psbt,
-        &destination.fascia,
-        &destination.asset_id,
-        ctx.bridge_config,
-        own_vout,
-    )?;
+    let committed = pinned_commitment(&psbt, &destination.fascia, ctx.bridge_config, own_vout)?;
     let mint = psbt_validation::mint_facts(&committed)?;
     psbt_validation::assert_mints_net_deposit(&mint, source_amount, source_commission)?;
     let colored = mint_inputs(&psbt, ctx)?;
@@ -145,25 +139,17 @@ pub fn validate_destination_anchor(
     Ok(mint.issued)
 }
 
-/// F3-F6 on the PSBT's tx and its `fascia` under the `RGB_ASSET_ID` pin, which
-/// `asset_id` must name too. Returns the committed transition.
+/// F3-F6 on the PSBT's tx and its `fascia` under the `RGB_ASSET_ID` pin.
+/// Returns the committed transition.
 #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
 fn pinned_commitment(
     psbt: &bitcoin::psbt::Psbt,
     fascia: &[u8],
-    asset_id: &str,
     cfg: &BridgeConfig,
     own_vout: psbt_commit::OwnVout<'_>,
 ) -> Result<psbt_commit::Committed> {
     let pin = psbt_commit::Pin::of(cfg)?;
-    let committed = psbt_commit::committed_transition(psbt, fascia, "fascia", pin, own_vout)?;
-    validation::assert_asset_binding(
-        &pin.contract.to_string(),
-        asset_id,
-        cfg,
-        validation::AssetBindMode::Destination,
-    )?;
-    Ok(committed)
+    psbt_commit::committed_transition(psbt, fascia, "fascia", pin, own_vout)
 }
 
 /// F7: the mint spends [`psbt_validation::MINT_INPUTS`] inputs, all Colored
@@ -201,7 +187,7 @@ pub fn validate_rights_refill(
     own_vout: psbt_commit::OwnVout<'_>,
 ) -> Result<Vec<u32>> {
     psbt_validation::assert_txid_and_sighash_fixed(psbt)?;
-    let committed = pinned_commitment(psbt, &req.fascia, &req.asset_id, cfg, own_vout)?;
+    let committed = pinned_commitment(psbt, &req.fascia, cfg, own_vout)?;
     psbt_validation::refill_rights(&committed)
 }
 
