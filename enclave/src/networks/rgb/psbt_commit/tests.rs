@@ -6,6 +6,7 @@ use bitcoin::psbt::raw::ProprietaryKey;
 use bitcoin::psbt::Psbt;
 use bitcoin::{Amount, OutPoint, ScriptBuf, TxOut};
 use psrgbt::{OpoutAndOpids, RgbPropKeyExt, RgbPsbtExt};
+use rgb_lib::no_wallet::Opout;
 use rgb_lib::TypeOfTransition;
 use rgbstd::containers::{Fascia, SealWitness};
 use rgbstd::contract::AllocatedState;
@@ -119,6 +120,32 @@ fn reads_the_one_propagate_a_rights_send_commits() {
     assert_eq!(committed.txid, sent.tx.compute_txid());
     assert_eq!(committed.transition.opid, sent.opid.to_string());
     assert_eq!(committed.transition.r#type, TypeOfTransition::Propagate);
+}
+
+#[test]
+fn refuses_a_link_or_inflation_right_in_place_of_a_mint_right() {
+    let mut inputs = [RgbInputInfo {
+        opout: Opout {
+            opid: OpId::from([1; 32]).to_string(),
+            assignment_type: TypeOfAssignment::MintRight,
+            index: 0,
+        },
+        vin: None,
+        assignment: None,
+    }];
+    assert_single_right_input(&inputs, "a mint").unwrap();
+
+    for right in [
+        TypeOfAssignment::LinkRight,
+        TypeOfAssignment::InflationRight,
+    ] {
+        inputs[0].opout.assignment_type = right;
+        let err = assert_single_right_input(&inputs, "a mint").unwrap_err();
+        assert!(
+            matches!(err, EnclaveError::CrossCheck(_)),
+            "{right:?}: {err}"
+        );
+    }
 }
 
 /// rgb-lib strips every RGB key; the fascia alone carries the mint.

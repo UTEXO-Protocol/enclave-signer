@@ -221,6 +221,121 @@ fn a_start_frame_without_its_job_or_limits_is_refused() {
     assert_eq!(refused, (ipc::REFUSAL_INTERNAL, text.into()));
 }
 
+fn assert_answer_refused<T: std::fmt::Debug>(
+    answer: &impl Message,
+    resolve: impl FnOnce(&EnclaveLink<'_>) -> Result<T>,
+    expected: &str,
+) {
+    let (child, mut enclave) = UnixStream::pair().unwrap();
+    framing::write_message(&mut enclave, answer).unwrap();
+    // A second read fails immediately because the fixture sends one answer.
+    enclave.shutdown(std::net::Shutdown::Write).unwrap();
+    let link = EnclaveLink {
+        io: &child,
+        refused: Cell::new(false),
+    };
+    let error = resolve(&link).unwrap_err();
+    assert!(
+        matches!(error, EnclaveError::Internal(ref text) if text.contains(expected)),
+        "expected {expected:?}, got {error}"
+    );
+}
+
+#[test]
+fn each_request_refuses_an_answer_of_another_kind() {
+    let asset_bound = ipc::ToChild {
+        body: Some(to_child::Body::AssetBound(ipc::Empty {})),
+    };
+    let entries = ipc::ToChild {
+        body: Some(to_child::Body::Entries(ipc::Entries::default())),
+    };
+    let list = RejectListContract {
+        chain_id: 42161,
+        address: [0x11; 20],
+    };
+
+    assert_answer_refused(
+        &asset_bound,
+        |link| link.header(1),
+        "a header with an asset bind",
+    );
+    assert_answer_refused(
+        &entries,
+        |link| link.bind_asset("rgb:test-asset"),
+        "an asset bind with a reject list",
+    );
+    assert_answer_refused(
+        &asset_bound,
+        |link| link.bind(&[]),
+        "a lock bind with an asset bind",
+    );
+    assert_answer_refused(
+        &asset_bound,
+        |link| link.reject_list(&list),
+        "a reject list with an asset bind",
+    );
+}
+
+#[test]
+fn a_header_request_refuses_an_answer_without_a_body() {
+    // A zero-length payload fails in framing. An unknown protobuf field
+    // leaves the answer's body unset while preserving a nonempty frame.
+    #[derive(prost::Message)]
+    struct AnswerWithoutBody {
+        #[prost(bool, tag = "7")]
+        unknown: bool,
+    }
+
+    assert_answer_refused(
+        &AnswerWithoutBody { unknown: true },
+        |link| link.header(1),
+        "empty answer",
+    );
+}
+
+#[test]
+fn a_header_request_refuses_a_truncated_header() {
+    let header = bitcoin::constants::genesis_block(bitcoin::Network::Regtest).header;
+    let mut bytes = bitcoin::consensus::serialize(&header);
+    bytes.truncate(bytes.len() - 1);
+    let answer = ipc::ToChild {
+        body: Some(to_child::Body::Header(bytes)),
+    };
+    assert_answer_refused(
+        &answer,
+        |link| link.header(1),
+        "header that does not decode",
+    );
+}
+
+#[test]
+fn a_lock_bind_request_refuses_a_truncated_lock_record() {
+    let answer = ipc::ToChild {
+        body: Some(to_child::Body::Bound(ipc::Bound {
+            evm_chain_id: 42161,
+            locks: vec![0; ipc::LOCK_RECORD_BYTES - 1],
+        })),
+    };
+    assert_answer_refused(&answer, |link| link.bind(&[]), "bytes of lock records");
+}
+
+#[test]
+fn a_reject_list_request_refuses_an_invalid_decision() {
+    let mut entries = vec![0; ipc::ENTRY_RECORD_BYTES];
+    entries[ipc::ENTRY_RECORD_BYTES - 1] = 2;
+    let answer = ipc::ToChild {
+        body: Some(to_child::Body::Entries(ipc::Entries {
+            entries,
+            finalized: 1,
+        })),
+    };
+    let list = RejectListContract {
+        chain_id: 42161,
+        address: [0x11; 20],
+    };
+    assert_answer_refused(&answer, |link| link.reject_list(&list), "the flag 2");
+}
+
 /// The fields of `/proc/self/status` read in bytes.
 #[cfg(target_os = "linux")]
 #[test]

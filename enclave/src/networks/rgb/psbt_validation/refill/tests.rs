@@ -4,7 +4,9 @@ use bitcoin::blockdata::script::Builder;
 use bitcoin::hashes::Hash;
 use bitcoin::{Amount, OutPoint, ScriptBuf};
 use rgbstd::contract::AllocatedState;
-use rgbstd::{GlobalValues, GraphSeal, OpId, Opout, RevealedData, RevealedValue, Transition};
+use rgbstd::{
+    GlobalValues, GraphSeal, MetaValue, OpId, Opout, RevealedData, RevealedValue, Transition,
+};
 
 use rgb_lib::no_wallet::RgbOutputInfo;
 use rgb_lib::Assignment;
@@ -475,4 +477,20 @@ fn refuses_a_global_on_the_propagate() {
         .unwrap();
     let err = refusal_of(history, send);
     assert!(err.contains("moves rights only"), "{err}");
+}
+
+#[test]
+fn refuses_metadata_on_the_propagate() {
+    let (mut history, mut send) = rights_send(&[1, 2]);
+    let before_block =
+        amplify::confinement::SmallBlob::try_from(90u64.to_le_bytes().to_vec()).unwrap();
+    send.metadata
+        .insert(bfa_schema::MS_BEFORE_BLOCK, MetaValue::from(before_block))
+        .unwrap();
+    let committed = committed(&mut history, send).unwrap();
+    let err = refill_rights(&committed).unwrap_err();
+    assert!(
+        matches!(&err, EnclaveError::CrossCheck(text) if text.contains("moves rights only")),
+        "{err}"
+    );
 }
