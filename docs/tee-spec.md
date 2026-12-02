@@ -386,6 +386,8 @@ a build with a missing pin resolve to `Development`.
 
 **Boot gate.** A release bridge build that does not resolve to a valid
 `Production` policy, or to `Development { PublicSignet }`, refuses to boot.
+A mint or burn signer of any build does not start without `RGB_ASSET_ID`, or
+with one that is not a contract id in canonical form.
 `SetEndpoints` runs the gate again with the launch values and refuses the set
 on an error. The `Production` gate requires:
 

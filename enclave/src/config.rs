@@ -8,7 +8,8 @@
 //!   2. a `fundsOut` `Sign` rejects request fields that do not match this config.
 //!
 //! Production sets all three env vars. A release bridge build without them does
-//! not boot ([`crate::policy`]). Dev and mock builds can leave them unset. Then
+//! not boot ([`crate::policy`]), and no `rgb-validation` build starts without
+//! `RGB_ASSET_ID`. A build without `rgb-validation` can leave them unset. Then
 //! the bundle commits empty values.
 
 use crate::error::{EnclaveError, Result};
@@ -461,7 +462,8 @@ impl BridgeConfig {
     /// AND, not OR: a zero `bridge_contract` must not match a request for the
     /// zero address.
     ///
-    /// An empty config (dev, mock) uses the dev path. For a partial config, see
+    /// An empty config uses the dev path, which only a build without
+    /// `rgb-validation` starts with. For a partial config, see
     /// [`is_partially_configured`](Self::is_partially_configured).
     pub fn is_configured(&self) -> bool {
         self.chain_id != 0 && self.bridge_contract != [0u8; 20] && !self.rgb_asset_id.is_empty()

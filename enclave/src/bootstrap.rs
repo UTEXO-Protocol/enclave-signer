@@ -144,8 +144,10 @@ pub fn check_asset_pin(bridge_config: &BridgeConfig) -> Result<(), String> {
 
 /// Log the pinned bridge config, as an error when it is partially set.
 ///
-/// An `rgb-validation` build refuses a `fundsOut` `Sign` without a full config,
-/// and the boot gate in `main` stops a release bridge build on it.
+/// An `rgb-validation` build does not start without `RGB_ASSET_ID`
+/// (`check_asset_pin`) and refuses a `fundsOut` `Sign` without a full config.
+/// The boot gate in `main` stops a release bridge build on a config that is
+/// not full.
 pub fn log_bridge_config(bridge_config: &BridgeConfig) {
     if bridge_config.btc_relay_mode == crate::config::BtcRelayMode::None {
         tracing::warn!(
@@ -171,13 +173,14 @@ pub fn log_bridge_config(bridge_config: &BridgeConfig) {
             bridge_contract = %hex::encode(bridge_config.bridge_contract),
             rgb_asset_id = %bridge_config.rgb_asset_id,
             "bridge config PARTIALLY set - EVM_CHAIN_ID / EVM_PROXY_CONTRACT_ADDRESS / RGB_ASSET_ID must all \
-             be set (non-zero) or all unset; an rgb-validation build refuses fundsOut signing"
+             be set (non-zero); only a build without rgb-validation may leave all three unset. An \
+             rgb-validation build does not start without RGB_ASSET_ID and refuses fundsOut signing"
         );
     } else {
         tracing::warn!(
         "bridge config unconfigured (EVM_CHAIN_ID / EVM_PROXY_CONTRACT_ADDRESS / RGB_ASSET_ID unset) - \
-         fundsOut pin checks are skipped (an rgb-validation build refuses to sign) and the \
-         attestation bundle will commit to empty values"
+         an rgb-validation build does not start without RGB_ASSET_ID; another build skips the \
+         fundsOut pin checks, and its attestation bundle commits to empty values"
     );
     }
 }
