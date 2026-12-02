@@ -840,34 +840,6 @@ fn a_stalled_list_read_ends_at_the_kill_time() {
     assert_eq!(err.error_code(), 10);
 }
 
-/// The asset id goes in the start frame, so an id longer than any contract id
-/// is refused before a child starts. At the limit the enclave starts one.
-#[test]
-fn an_asset_id_longer_than_any_contract_id_starts_no_validator() {
-    let missing = validator().with_program(ChildProgram::binary("/no/such/validator"));
-    let start = |asset_id: &str| {
-        missing
-            .validate_in_child(
-                b"any file",
-                None,
-                &MinedBlocks::of(&[]),
-                &open_lists(asset_id),
-                &in_force(),
-                far_deadline(),
-            )
-            .unwrap_err()
-    };
-    let longest = "a".repeat(ipc::MAX_CONTRACT_ID_BYTES);
-    let err = start(&format!("{longest}a"));
-    assert!(
-        err.to_string().contains("longer than any contract id"),
-        "{err}"
-    );
-    assert_eq!(err.error_code(), 3, "{err}");
-    let err = start(&longest).to_string();
-    assert!(err.contains("cannot start the RGB validator"), "{err}");
-}
-
 /// With no time left for a child, the validation times out before a spawn.
 #[test]
 fn no_time_left_starts_no_validator() {

@@ -154,14 +154,13 @@ checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
 - **B2.1** The bytes must be a V1 transfer file. rgb-lib loads it; the
   burn signer does not decode it itself. Its genesis is the one the
   `RGB_ASSET_ID` pin names (B2.7), so its schema is BFA.
-- **B2.2** The asset is the pinned `RGB_ASSET_ID` (B2.7). A burn signer
-  without the pin refuses before the validator child starts. A request
-  carries no asset id. The burn signer sends the pin to the child, and
-  rgb-lib refuses a consignment of another asset right after it loads the
-  file, before it asks any resolver. rgb-lib reads
-  where the genesis publishes its reject list (`GS_REJECT_LIST`) and names it
-  to the reject-list resolver (Stage 3b). The enclave reaches that address
-  over the network, so a foreign genesis must not choose it.
+- **B2.2** The asset is the pinned `RGB_ASSET_ID` (B2.7). A burn signer does
+  not start without the pin. A request carries no asset id. The burn signer
+  sends the pin to the child, and rgb-lib refuses a consignment of another
+  asset right after it loads the file, before it asks any resolver. rgb-lib
+  reads where the genesis publishes its reject list (`GS_REJECT_LIST`) and
+  names it to the reject-list resolver (Stage 3b). The enclave reaches that
+  address over the network, so a foreign genesis must not choose it.
 - **B2.3** One call of rgb-lib's `validate_consignment_with_resolver` runs
   RGB consensus over the whole history, under the BFA rules that rgb-lib's
   pinned `rgb-schemas` compiles. rgb-lib asks three resolvers, and the burn

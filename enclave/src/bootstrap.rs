@@ -126,6 +126,22 @@ pub fn resolve_network(bitcoin_network_str: &str) -> Network {
     network
 }
 
+/// Refuses to start a signer without the `RGB_ASSET_ID` pin: it signs every
+/// RGB request for the pinned asset. `main` panics on the refusal. The
+/// environment read already refused an id it could not take
+/// ([`crate::config::AssetPin`]).
+#[cfg(feature = "rgb-validation")]
+pub fn check_asset_pin(bridge_config: &BridgeConfig) -> Result<(), String> {
+    if bridge_config.rgb_asset_id.is_empty() {
+        return Err(
+            "RGB_ASSET_ID is not set: a mint or burn signer does not start without \
+                    the asset pin"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Log the pinned bridge config, as an error when it is partially set.
 ///
 /// An `rgb-validation` build refuses a `fundsOut` `Sign` without a full config,
@@ -640,5 +656,27 @@ mod tests {
         pin_host(&path, ADDR, HOST).unwrap();
         let after = std::fs::read_to_string(&path).unwrap();
         assert_eq!(after.matches(&format!("{ADDR} {HOST}")).count(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "rgb-validation"))]
+mod asset_pin_tests {
+    use super::check_asset_pin;
+    use crate::config::{AssetPin, BridgeConfig};
+
+    #[test]
+    fn a_signer_without_the_asset_pin_does_not_start() {
+        let err = check_asset_pin(&BridgeConfig::default()).unwrap_err();
+        assert!(err.contains("RGB_ASSET_ID is not set"), "{err}");
+    }
+
+    #[test]
+    fn a_signer_with_the_asset_pin_starts() {
+        let pinned = BridgeConfig {
+            rgb_asset_id: AssetPin::parse("rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk")
+                .unwrap(),
+            ..BridgeConfig::default()
+        };
+        check_asset_pin(&pinned).unwrap();
     }
 }

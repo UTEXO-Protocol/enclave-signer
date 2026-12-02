@@ -31,6 +31,11 @@ fn main() {
     // every signing request.
     let bridge_config = BridgeConfig::from_env();
     bootstrap::log_bridge_config(&bridge_config);
+    // Fail closed: a signer without the asset pin does not start.
+    #[cfg(feature = "rgb-validation")]
+    if let Err(msg) = bootstrap::check_asset_pin(&bridge_config) {
+        panic!("{msg}");
+    }
 
     // Validate the build policy before starting the server. SetEndpoints
     // checks endpoint-dependent invariants later.

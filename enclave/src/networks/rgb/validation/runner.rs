@@ -201,14 +201,6 @@ impl RgbValidator {
         let program = self.program.as_ref().ok_or_else(|| {
             EnclaveError::Internal("this RGB validator has no child program".into())
         })?;
-        // The asset id goes in the start frame, whose size is bounded.
-        if lists.asset_id.len() > ipc::MAX_CONTRACT_ID_BYTES {
-            return Err(EnclaveError::CrossCheck(format!(
-                "the expected asset id is {} bytes, longer than any contract id - refusing to \
-                 validate",
-                lists.asset_id.len()
-            )));
-        }
         let kill_at = kill_time(deadline)?;
         let safe = headers.safe_height();
         let services = Services {

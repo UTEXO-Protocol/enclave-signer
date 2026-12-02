@@ -169,10 +169,9 @@ not in `enclave-proto`.
 - The enclave sends a start frame: the limits in force, the path of the
   file, the network, the safe height that it read once for this validation,
   the asset id to expect, and whether it binds mint anchors and reads a
-  reject list. The asset id to expect is the pinned `RGB_ASSET_ID`; an
-  enclave without it refuses before it starts the child. A request carries
-  no asset id. rgb-lib refuses a consignment of another asset before it
-  asks any question.
+  reject list. The asset id to expect is the pinned `RGB_ASSET_ID`; a burn
+  signer does not start without it. A request carries no asset id. rgb-lib
+  refuses a consignment of another asset before it asks any question.
 - The child asks, one question at a time, and the enclave gives each answer
   itself: the lock of each mint anchor, as B2.4 derives it; the
   header at a height, from its own chain, at least `SPV_MIN_CONFIRMATIONS`
