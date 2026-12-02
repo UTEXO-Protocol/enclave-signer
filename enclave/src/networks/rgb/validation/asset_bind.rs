@@ -56,11 +56,51 @@ pub fn assert_asset_binding(
             declared_asset_id
         )));
     }
+    match pin(cfg, mode)? {
+        Some(pinned) if validated_contract_id != pinned => Err(EnclaveError::CrossCheck(format!(
+            "contract_id mismatch: consignment asset {validated_contract_id} != pinned \
+                 RGB_ASSET_ID {pinned}"
+        ))),
+        _ => Ok(()),
+    }
+}
 
+/// The asset id a validation must find, chosen before any validation with
+/// the pin rules of [`assert_asset_binding`]. It is the operator-pinned
+/// `RGB_ASSET_ID` when a pin applies, so the request does not choose it; the
+/// declared asset must then equal the pin. Only the source side of an
+/// unconfigured bridge, which has no pin, validates the declared asset.
+/// rgb-lib refuses a consignment of another asset than the returned one
+/// before it reads anything the consignment selects.
+pub fn expected_asset<'a>(
+    declared_asset_id: &'a str,
+    cfg: &'a BridgeConfig,
+    mode: AssetBindMode,
+) -> Result<&'a str> {
+    if declared_asset_id.is_empty() {
+        return Err(EnclaveError::CrossCheck(format!(
+            "{} declares an empty asset_id - cannot bind asset identity",
+            mode.declarer()
+        )));
+    }
+    match pin(cfg, mode)? {
+        Some(pinned) if declared_asset_id != pinned => Err(EnclaveError::CrossCheck(format!(
+            "contract_id mismatch: {} declares {declared_asset_id} but the pinned RGB_ASSET_ID \
+             is {pinned}",
+            mode.declarer()
+        ))),
+        Some(pinned) => Ok(pinned),
+        None => Ok(declared_asset_id),
+    }
+}
+
+/// The `RGB_ASSET_ID` pin that applies in `mode`: `None` only for the source
+/// side of an unconfigured bridge. A missing pin that applies refuses.
+fn pin(cfg: &BridgeConfig, mode: AssetBindMode) -> Result<Option<&str>> {
     match mode {
         AssetBindMode::Source => {
             if !cfg.is_configured() {
-                return Ok(());
+                return Ok(None);
             }
             if cfg.rgb_asset_id.is_empty() {
                 return Err(EnclaveError::CrossCheck(
@@ -80,12 +120,5 @@ pub fn assert_asset_binding(
             }
         }
     }
-
-    if validated_contract_id != cfg.rgb_asset_id {
-        return Err(EnclaveError::CrossCheck(format!(
-            "contract_id mismatch: consignment asset {} != pinned RGB_ASSET_ID {}",
-            validated_contract_id, cfg.rgb_asset_id
-        )));
-    }
-    Ok(())
+    Ok(Some(&cfg.rgb_asset_id))
 }

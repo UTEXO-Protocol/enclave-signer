@@ -7,7 +7,6 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::config::DEFAULT_SPV_MIN_CONFIRMATIONS;
-use crate::error::EnclaveError;
 use crate::networks::rgb::spv::{Checkpoint, HeaderChain, Network};
 use crate::networks::rgb::spv_crosscheck::{buried_header_within, safe_height};
 use crate::test_support::{chain_with_witnesses, far_deadline};
@@ -81,20 +80,21 @@ fn a_burn_validated_in_the_child_reads_as_in_process() {
             finalized: unrelated.len(),
         })
     };
-    let reading = ListAccess {
-        bind_asset: &any_asset,
-        read: Some(&read),
-    };
-    let cases = [
-        ("a plain burn", burn_bytes(), open_lists()),
+    let cases: [(&str, Vec<u8>, RejectListReader<'_>); 3] = [
+        ("a plain burn", burn_bytes(), &empty_list),
         (
             "a burn of two mints",
             burn_of_two_mints().consignment(),
-            open_lists(),
+            &empty_list,
         ),
-        ("a listed burn", listed_burn().0.consignment(), reading),
+        ("a listed burn", listed_burn().0.consignment(), &read),
     ];
-    for (case, bytes, lists) in cases {
+    for (case, bytes, read) in cases {
+        let asset = asset_of(&bytes);
+        let lists = ListAccess {
+            asset_id: &asset,
+            read: Some(read),
+        };
         let chain = mined(&witness_ids(&bytes));
         let (here, there) = here_and_in_child(&bytes, &chain, &lists);
         let (here, there) = (here.expect(case), there.expect(case));
@@ -109,7 +109,7 @@ fn a_burn_validated_in_the_child_reads_as_in_process() {
 #[test]
 fn a_burn_whose_witnesses_share_a_block_reads_the_same_in_the_child() {
     let (bytes, chain, ..) = super::shapes::burn_in_a_shared_block();
-    let (here, there) = here_and_in_child(&bytes, &chain, &open_lists());
+    let (here, there) = here_and_in_child(&bytes, &chain, &open_lists(&asset_of(&bytes)));
     let (here, there) = (here.unwrap(), there.expect("the verdict passes"));
     assert_same(&there, &here);
 }
@@ -130,23 +130,22 @@ fn a_refusal_through_the_child_matches_the_refusal_in_process() {
         assert_eq!(codes, (code, code), "{case}: {there}");
     };
     let unmined = MinedBlocks::of(&[]);
+    let invalid = b"not-a-consignment";
     check(
         "invalid bytes",
-        b"not-a-consignment",
+        invalid,
         &unmined,
-        &open_lists(),
+        &open_lists(&asset_of(invalid)),
         3,
     );
     let v0 = include_bytes!("../../../../../tests/fixtures/v0_bfa_burn.rgbc");
-    check("a V0 file", v0, &unmined, &open_lists(), 3);
+    check("a V0 file", v0, &unmined, &open_lists(&asset_of(v0)), 3);
 
     let bytes = burn_bytes();
     let ids = witness_ids(&bytes);
     let burn = *ids.last().unwrap();
-    let foreign =
-        |_: &str| -> Result<()> { Err(EnclaveError::CrossCheck("not the pinned asset".into())) };
     let foreign = ListAccess {
-        bind_asset: &foreign,
+        asset_id: &asset_of(&listed_burn().0.consignment()),
         read: None,
     };
     check("a foreign asset", &bytes, &mined(&ids), &foreign, 3);
@@ -159,7 +158,7 @@ fn a_refusal_through_the_child_matches_the_refusal_in_process() {
         "an unproven witness",
         &unproven,
         &mined(&ids),
-        &open_lists(),
+        &open_lists(&asset_of(&bytes)),
         3,
     );
 
@@ -172,7 +171,13 @@ fn a_refusal_through_the_child_matches_the_refusal_in_process() {
         }
     });
     let served = Served::new(&enclave);
-    check("a header above the tip", &above, &served, &open_lists(), 9);
+    check(
+        "a header above the tip",
+        &above,
+        &served,
+        &open_lists(&asset_of(&above)),
+        9,
+    );
     // The checkpoint is above every proof, so the chain has no such header.
     let checkpoint = Mutex::new(HeaderChain::new(
         Network::Regtest,
@@ -190,7 +195,7 @@ fn a_refusal_through_the_child_matches_the_refusal_in_process() {
         "a header below the checkpoint",
         &bytes,
         &served,
-        &open_lists(),
+        &open_lists(&asset_of(&bytes)),
         3,
     );
 
@@ -205,11 +210,11 @@ fn a_refusal_through_the_child_matches_the_refusal_in_process() {
             finalized: rejected.len(),
         })
     };
+    let listed = history.consignment();
     let lists = ListAccess {
-        bind_asset: &any_asset,
+        asset_id: &asset_of(&listed),
         read: Some(&read),
     };
-    let listed = history.consignment();
     let chain = mined(&witness_ids(&listed));
     check("a burn the list rejects", &listed, &chain, &lists, 3);
 }
@@ -244,11 +249,11 @@ fn a_reject_list_longer_than_a_request_frame_reaches_the_child() {
         entries: unrelated,
     };
     let read = |_: &RejectListContract| Ok(log.clone());
+    let bytes = listed_burn().0.consignment();
     let lists = ListAccess {
-        bind_asset: &any_asset,
+        asset_id: &asset_of(&bytes),
         read: Some(&read),
     };
-    let bytes = listed_burn().0.consignment();
     let chain = mined(&witness_ids(&bytes));
     let (here, there) = here_and_in_child(&bytes, &chain, &lists);
     assert_same(&there.unwrap(), &here.unwrap());

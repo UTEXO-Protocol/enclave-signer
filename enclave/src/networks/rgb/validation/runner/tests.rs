@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::os::unix::process::ExitStatusExt;
 use std::thread;
 
@@ -8,8 +8,8 @@ use super::super::child::OOM_SCORE_ADJ_MAX;
 use super::super::child::{lib_test_entry, FAULT_ENV};
 use super::super::reject_list::{RejectListLog, RejectListReader};
 use super::super::tests::{
-    assert_same, bind_all, burn_bytes, burn_history, listed_burn, mined, open_lists, validator,
-    witness_ids, PAYEE,
+    assert_same, asset_of, bind_all, burn_bytes, burn_history, listed_burn, mined, open_lists,
+    validator, witness_ids, PAYEE,
 };
 use super::super::types::WitnessBlock;
 use super::*;
@@ -17,7 +17,7 @@ use crate::memory::peak;
 use crate::test_support::bfa_consignment::burn_reason_for;
 use crate::test_support::{far_deadline, MinedBlocks};
 
-/// The contract id of the scripted asset binds.
+/// The asset id the enclave sends a scripted child.
 const CONTRACT: &str = "rgb:scripted-asset";
 /// The safe height of the scripted header source.
 const SAFE: u32 = 10;
@@ -66,7 +66,6 @@ type Failure = (&'static str, fn() -> EnclaveError);
 /// request, and fails the service that `fail` names with its error.
 #[derive(Default)]
 struct Side {
-    binds: Cell<u32>,
     anchor_binds: Cell<u32>,
     headers: Cell<u32>,
     reads: Cell<u32>,
@@ -88,7 +87,7 @@ impl Side {
     }
 
     fn calls(&self) -> u32 {
-        self.binds.get() + self.anchor_binds.get() + self.headers.get() + self.reads.get()
+        self.anchor_binds.get() + self.headers.get() + self.reads.get()
     }
 }
 
@@ -126,26 +125,12 @@ impl Peer {
         self.recv()
     }
 
-    fn bind(&mut self) {
-        let answer = self.ask(bind_asset(CONTRACT));
-        assert!(
-            matches!(answer, Some(to_child::Body::AssetBound(_))),
-            "{answer:?}"
-        );
-    }
-
     fn verdict(&mut self, outcome: verdict::Outcome) {
         self.send(to_enclave::Body::Verdict(ipc::Verdict {
             outcome: Some(outcome),
             peak_rss_bytes: 0,
         }));
     }
-}
-
-fn bind_asset(contract_id: &str) -> to_enclave::Body {
-    to_enclave::Body::BindAsset(ipc::BindAsset {
-        contract_id: Bytes::copy_from_slice(contract_id.as_bytes()),
-    })
 }
 
 /// A request to bind `n` anchors.
@@ -179,10 +164,6 @@ fn scripted(
     kill_at: Instant,
     script: impl FnOnce(Peer) + Send + 'static,
 ) -> Exchange {
-    let bind_asset = |_: &str| {
-        bump(&side.binds);
-        side.error("asset").map_or(Ok(()), Err)
-    };
     let bind = |anchors: &[MintAnchor]| {
         bump(&side.anchor_binds);
         match side.error("anchors") {
@@ -198,7 +179,7 @@ fn scripted(
         }
     };
     let lists = ListAccess {
-        bind_asset: &bind_asset,
+        asset_id: CONTRACT,
         read: (!without.contains(&"list")).then_some(&read as RejectListReader<'_>),
     };
     let services = Services {
@@ -239,12 +220,11 @@ fn assert_protocol(ex: &Exchange, what: &str) {
     );
 }
 
-/// The result of an exchange that ended so, after an asset bind.
-fn bound(ended: Ended) -> Exchange {
+/// The result of an exchange that ended so.
+fn ended(ended: Ended) -> Exchange {
     Exchange {
         ended,
         kept: None,
-        bound: Some(CONTRACT.into()),
         locks: Sha256::new(),
         requests: 0,
     }
@@ -278,35 +258,17 @@ fn outcome_of(ex: Exchange, status: ExitStatus) -> Result<ValidatedConsignment> 
     outcome(
         ex,
         Ok(status),
+        CONTRACT,
         ChainNet::BitcoinRegtest,
         NonZeroU32::new(SAFE),
     )
 }
 
-/// A request before the asset bind breaks the protocol, and the enclave
-/// serves nothing for it.
+/// The enclave reads the list once, and only when it has a reader.
 #[test]
-fn the_enclave_refuses_a_request_before_the_asset_bind() {
+fn the_reject_list_is_read_once_and_only_with_a_reader() {
     let side = Side::default();
-    for request in [to_enclave::Body::Header(1), anchors(1), list_request()] {
-        let ex = scripted(&side, &[], later(), move |mut peer| peer.send(request));
-        assert_protocol(&ex, "a request before the asset bind");
-        assert!(ex.kept.is_none());
-    }
-    assert_eq!(side.calls(), 0);
-}
-
-/// The enclave reads the list once, only after the asset bind, and only when
-/// it has a reader.
-#[test]
-fn the_reject_list_is_read_once_and_only_after_the_bind() {
-    let side = Side::default();
-    let ex = scripted(&side, &[], later(), |mut peer| peer.send(list_request()));
-    assert_protocol(&ex, "a request before the asset bind");
-    assert_eq!(side.reads.get(), 0);
-
     let ex = scripted(&side, &[], later(), |mut peer| {
-        peer.bind();
         let answer = peer.ask(list_request());
         assert!(
             matches!(answer, Some(to_child::Body::Entries(_))),
@@ -318,7 +280,6 @@ fn the_reject_list_is_read_once_and_only_after_the_bind() {
     assert_eq!(side.reads.get(), 1);
 
     let ex = scripted(&side, &["list"], later(), |mut peer| {
-        peer.bind();
         peer.send(list_request());
     });
     assert_protocol(&ex, "the enclave reads no list");
@@ -326,7 +287,7 @@ fn the_reject_list_is_read_once_and_only_after_the_bind() {
 }
 
 /// A request that the enclave cannot take as it is breaks the protocol, and
-/// the enclave serves nothing for it. The longest contract id binds.
+/// the enclave serves nothing for it.
 #[test]
 fn a_malformed_request_breaks_the_protocol() {
     let list = |len: usize| {
@@ -335,50 +296,19 @@ fn a_malformed_request_breaks_the_protocol() {
             address: Bytes::from(vec![0x11; len]),
         })
     };
-    let long = "a".repeat(ipc::MAX_CONTRACT_ID_BYTES + 1);
-    let not_utf8 = to_enclave::Body::BindAsset(ipc::BindAsset {
-        contract_id: Bytes::from_static(&[0xff, 0xfe]),
-    });
     let ready = to_enclave::Body::Ready(ipc::Ready::default());
     let cases = [
-        (
-            false,
-            bind_asset(&long),
-            format!("a contract id of {} bytes", long.len()),
-        ),
-        (false, not_utf8, "a contract id that is not UTF-8".into()),
-        (true, bind_asset(CONTRACT), "a second asset bind".into()),
-        (
-            true,
-            to_enclave::Body::Header(0),
-            "a header at height 0".into(),
-        ),
-        (true, list(19), "a list address of 19 bytes".into()),
-        (true, list(21), "a list address of 21 bytes".into()),
-        (true, ready, "a frame that is not a request".into()),
+        (to_enclave::Body::Header(0), "a header at height 0"),
+        (list(19), "a list address of 19 bytes"),
+        (list(21), "a list address of 21 bytes"),
+        (ready, "a frame that is not a request"),
     ];
-    for (after_bind, request, what) in cases {
+    for (request, what) in cases {
         let side = Side::default();
-        let ex = scripted(&side, &[], later(), move |mut peer| {
-            if after_bind {
-                peer.bind();
-            }
-            peer.send(request);
-        });
-        assert_protocol(&ex, &what);
-        assert_eq!(side.calls(), u32::from(after_bind), "{what}");
+        let ex = scripted(&side, &[], later(), move |mut peer| peer.send(request));
+        assert_protocol(&ex, what);
+        assert_eq!(side.calls(), 0, "{what}");
     }
-
-    let side = Side::default();
-    let ex = scripted(&side, &[], later(), |mut peer| {
-        let longest = "a".repeat(ipc::MAX_CONTRACT_ID_BYTES);
-        let answer = peer.ask(bind_asset(&longest));
-        assert!(
-            matches!(answer, Some(to_child::Body::AssetBound(_))),
-            "{answer:?}"
-        );
-    });
-    assert!(matches!(ex.ended, Ended::Closed), "{:?}", ex.ended);
 }
 
 /// After the enclave refused a request, it serves no other: the next one
@@ -387,7 +317,6 @@ fn a_malformed_request_breaks_the_protocol() {
 fn a_request_after_a_refusal_breaks_the_protocol() {
     let side = Side::failing("headers", header_wait);
     let ex = scripted(&side, &[], later(), |mut peer| {
-        peer.bind();
         let answer = peer.ask(to_enclave::Body::Header(1));
         assert!(
             matches!(answer, Some(to_child::Body::Refused(_))),
@@ -406,17 +335,14 @@ fn a_request_after_a_refusal_breaks_the_protocol() {
 fn anchors_without_a_binder_or_with_two_records_are_refused() {
     let side = Side::default();
     let ex = scripted(&side, &["anchors"], later(), |mut peer| {
-        peer.bind();
         peer.send(anchors(1));
     });
     assert_protocol(&ex, "the enclave binds no anchor");
     let ex = scripted(&side, &[], later(), |mut peer| {
-        peer.bind();
         peer.send(anchors(2));
     });
     assert_protocol(&ex, "bytes of mint anchors in one request, over one record");
     let ex = scripted(&side, &[], later(), |mut peer| {
-        peer.bind();
         peer.send(to_enclave::Body::Anchors(ipc::Anchors {
             records: Bytes::from(vec![0; ipc::ANCHOR_RECORD_BYTES - 1]),
         }));
@@ -426,7 +352,6 @@ fn anchors_without_a_binder_or_with_two_records_are_refused() {
 
     // No record asks for the chain id. One record gets its lock.
     let ex = scripted(&side, &[], later(), |mut peer| {
-        peer.bind();
         for n in [0, 1] {
             let answer = peer.ask(anchors(n));
             let Some(to_child::Body::Bound(bound)) = answer else {
@@ -438,7 +363,7 @@ fn anchors_without_a_binder_or_with_two_records_are_refused() {
         }
     });
     assert!(matches!(ex.ended, Ended::Closed), "{:?}", ex.ended);
-    assert_eq!((side.anchor_binds.get(), ex.requests), (2, 3));
+    assert_eq!((side.anchor_binds.get(), ex.requests), (2, 2));
     // The enclave keeps the digest of the one lock it bound.
     let to_child::Body::Bound(one) = answer_of(anchors(1)) else {
         unreachable!()
@@ -481,7 +406,6 @@ fn the_enclave_error_wins_whatever_the_child_ends_with() {
     for (end, act) in ends {
         let kill_at = Instant::now() + Duration::from_secs(2);
         let ex = scripted(&side, &[], kill_at, move |mut peer| {
-            peer.bind();
             let answer = peer.ask(to_enclave::Body::Header(1));
             assert!(
                 matches!(answer, Some(to_child::Body::Refused(_))),
@@ -505,26 +429,19 @@ fn the_enclave_error_wins_whatever_the_child_ends_with() {
     }
 }
 
-/// A failing asset bind, binder, header source or list reader refuses with
-/// its own error, not with a text of the child.
+/// A failing binder, header source or list reader refuses with its own
+/// error, not with a text of the child.
 #[test]
 fn a_failing_callback_refuses_with_its_own_error_through_the_child() {
     let cases = [
-        ("asset", None),
-        ("anchors", Some(anchors(1))),
-        ("headers", Some(to_enclave::Body::Header(1))),
-        ("list", Some(list_request())),
+        ("anchors", anchors(1)),
+        ("headers", to_enclave::Body::Header(1)),
+        ("list", list_request()),
     ];
     for (service, request) in cases {
         let side = Side::failing(service, not_ready);
         let ex = scripted(&side, &[], later(), move |mut peer| {
-            let answer = match request {
-                None => peer.ask(bind_asset(CONTRACT)),
-                Some(request) => {
-                    peer.bind();
-                    peer.ask(request)
-                }
-            };
+            let answer = peer.ask(request);
             assert!(
                 matches!(answer, Some(to_child::Body::Refused(_))),
                 "{answer:?}"
@@ -547,7 +464,12 @@ fn a_verdict_the_enclave_cannot_accept_is_refused() {
     let bytes = burn_bytes();
     let chain = mined(&witness_ids(&bytes));
     let validated = validator()
-        .validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists())
+        .validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset_of(&bytes)),
+        )
         .unwrap();
     let safe = chain.safe_height();
     let good = ipc::validated(&validated).unwrap();
@@ -558,11 +480,16 @@ fn a_verdict_the_enclave_cannot_accept_is_refused() {
         let ex = Exchange {
             ended: verdict_of(verdict::Outcome::Validated(Box::new(v))),
             kept: None,
-            bound: Some(validated.contract_id.clone()),
             locks: answered.clone(),
             requests: 0,
         };
-        outcome(ex, Ok(exited(0)), ChainNet::BitcoinRegtest, safe)
+        outcome(
+            ex,
+            Ok(exited(0)),
+            &validated.contract_id,
+            ChainNet::BitcoinRegtest,
+            safe,
+        )
     };
     assert_same(&accept(good.clone()).unwrap(), &validated);
     let genesis_alone = ipc::Validated {
@@ -596,7 +523,7 @@ fn a_verdict_the_enclave_cannot_accept_is_refused() {
         (
             "another contract",
             &|v| v.contract_id = Bytes::from_static(b"rgb:another-asset"),
-            "a verdict on another contract than the bound one",
+            "a verdict on another asset than the one the enclave sent",
         ),
         (
             "another chain",
@@ -695,12 +622,12 @@ fn each_outcome_maps_to_its_wire_code() {
     // The enclave's kept error first.
     let kept = Exchange {
         kept: Some(header_wait()),
-        ..bound(Ended::Closed)
+        ..ended(Ended::Closed)
     };
     assert_eq!(code(kept, signaled(6)), 9);
     // A verdict that passes its checks.
     let validated = verdict_of(verdict::Outcome::Validated(Box::new(valid())));
-    assert_eq!(code(bound(validated), exited(0)), 0);
+    assert_eq!(code(ended(validated), exited(0)), 0);
     // A refusal of the child keeps its kind.
     for (kind, wire) in [
         (ipc::REFUSAL_CROSS_CHECK, 3),
@@ -711,16 +638,16 @@ fn each_outcome_maps_to_its_wire_code() {
             kind,
             text: Bytes::from_static(b"refused"),
         }));
-        assert_eq!(code(bound(refused), exited(0)), wire, "kind {kind}");
+        assert_eq!(code(ended(refused), exited(0)), wire, "kind {kind}");
     }
     // The kill time.
-    let err = outcome_of(bound(Ended::Deadline), signaled(9)).unwrap_err();
+    let err = outcome_of(ended(Ended::Deadline), signaled(9)).unwrap_err();
     assert!(matches!(err, EnclaveError::RgbValidationTimedOut), "{err}");
     assert_eq!(err.error_code(), 10);
     // A child that ended before its verdict.
     #[cfg(target_os = "linux")]
     for (signal, name) in CRASH_SIGNALS {
-        let err = outcome_of(bound(Ended::Closed), signaled(signal)).unwrap_err();
+        let err = outcome_of(ended(Ended::Closed), signaled(signal)).unwrap_err();
         assert_eq!(err.error_code(), 3, "{err}");
         assert!(err
             .to_string()
@@ -728,35 +655,31 @@ fn each_outcome_maps_to_its_wire_code() {
     }
     #[cfg(target_os = "linux")]
     {
-        let oom = text(bound(Ended::Closed), signaled(nix::libc::SIGKILL));
+        let oom = text(ended(Ended::Closed), signaled(nix::libc::SIGKILL));
         assert!(oom.contains("runs out of memory"), "{oom}");
     }
     #[cfg(not(target_os = "linux"))]
-    assert!(text(bound(Ended::Closed), signaled(6)).contains("ended with signal: 6"));
-    assert_eq!(code(bound(Ended::Closed), signaled(9)), 1);
-    assert_eq!(code(bound(Ended::Closed), signaled(15)), 1);
-    let early = text(bound(Ended::Closed), exited(3));
+    assert!(text(ended(Ended::Closed), signaled(6)).contains("ended with signal: 6"));
+    assert_eq!(code(ended(Ended::Closed), signaled(9)), 1);
+    assert_eq!(code(ended(Ended::Closed), signaled(15)), 1);
+    let early = text(ended(Ended::Closed), exited(3));
     assert!(
         early.contains("ended with exit status: 3 before its verdict"),
         "{early}"
     );
     let unreaped = outcome(
-        bound(Ended::Closed),
+        ended(Ended::Closed),
         Err(io::Error::other("no child")),
+        CONTRACT,
         ChainNet::BitcoinRegtest,
         NonZeroU32::new(SAFE),
     );
     assert_eq!(unreaped.unwrap_err().error_code(), 1);
     // A broken protocol.
-    let unbound = Exchange {
-        bound: None,
-        ..bound(verdict_of(verdict::Outcome::Validated(Box::new(valid()))))
-    };
     for broken in [
-        bound(Ended::Protocol("a frame with no message".into())),
-        bound(verdict_of(ipc::held())),
-        bound(Ended::Verdict(ipc::Verdict::default())),
-        unbound,
+        ended(Ended::Protocol("a frame with no message".into())),
+        ended(verdict_of(ipc::held())),
+        ended(Ended::Verdict(ipc::Verdict::default())),
     ] {
         let err = text(broken, exited(0));
         assert!(
@@ -791,34 +714,38 @@ fn deadline_in(budget: Duration) -> Instant {
     Instant::now() + RESPONSE_MARGIN + budget
 }
 
+/// The header source of a faulty child that reports its pid as the height of
+/// a header. It records the pid and serves the regtest genesis header.
+#[derive(Default)]
+struct PidHeaders {
+    pid: Cell<Option<u32>>,
+}
+
+impl BuriedHeaders for PidHeaders {
+    fn buried_header(&self, height: u32) -> Result<bitcoin::block::Header> {
+        self.pid.set(Some(height));
+        Ok(bitcoin::constants::genesis_block(bitcoin::Network::Regtest).header)
+    }
+
+    fn safe_height(&self) -> Option<NonZeroU32> {
+        None
+    }
+}
+
 /// The enclave ends a child at the kill time and reaps it, and the reply
 /// still has time before the deadline.
 #[test]
 fn a_validator_past_the_deadline_is_ended_and_reaped() {
-    let pid = RefCell::new(None);
-    let record = |id: &str| {
-        *pid.borrow_mut() = id.parse::<u32>().ok();
-        Ok(())
-    };
-    let lists = ListAccess {
-        bind_asset: &record,
-        read: None,
-    };
+    let headers = PidHeaders::default();
+    let lists = open_lists(CONTRACT);
     let bytes = b"the file of a validator that hangs".to_vec();
     let deadline = deadline_in(Duration::from_secs(2));
     let err = faulty("hang")
-        .validate_in_child(
-            &bytes,
-            None,
-            &MinedBlocks::of(&[]),
-            &lists,
-            &in_force(),
-            deadline,
-        )
+        .validate_in_child(&bytes, None, &headers, &lists, &in_force(), deadline)
         .unwrap_err();
     assert!(Instant::now() < deadline);
     assert!(matches!(err, EnclaveError::RgbValidationTimedOut), "{err}");
-    let pid = pid.into_inner().expect("the child sent its pid");
+    let pid = headers.pid.get().expect("the child sent its pid");
     assert_ne!(pid, std::process::id());
     #[cfg(target_os = "linux")]
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
@@ -844,29 +771,25 @@ fn process_state(pid: u32) -> Option<char> {
 /// deadline.
 #[test]
 fn the_kill_timer_ends_a_child_while_the_worker_answers_it() {
-    let pid = Cell::new(None);
-    let record = |id: &str| {
-        pid.set(id.parse::<u32>().ok());
-        Ok(())
-    };
+    let headers = PidHeaders::default();
     let deadline = deadline_in(Duration::from_millis(1_500));
     let kill_at = deadline - RESPONSE_MARGIN;
     let slow = |_: &RejectListContract| {
         sleep_until(kill_at + RESPONSE_MARGIN / 4);
         // Killed, and not reaped while the worker is here.
-        assert_eq!(process_state(pid.get().unwrap()), Some('Z'));
+        assert_eq!(process_state(headers.pid.get().unwrap()), Some('Z'));
         sleep_until(kill_at + RESPONSE_MARGIN / 2);
         Ok(RejectListLog::default())
     };
     let lists = ListAccess {
-        bind_asset: &record,
+        asset_id: CONTRACT,
         read: Some(&slow),
     };
     let err = faulty("list")
         .validate_in_child(
             b"the file of a validator that asks for its list",
             None,
-            &MinedBlocks::of(&[]),
+            &headers,
             &lists,
             &in_force(),
             deadline,
@@ -874,7 +797,7 @@ fn the_kill_timer_ends_a_child_while_the_worker_answers_it() {
         .unwrap_err();
     assert!(Instant::now() < deadline);
     assert!(matches!(err, EnclaveError::RgbValidationTimedOut), "{err}");
-    let pid = pid.get().expect("the child sent its pid");
+    let pid = headers.pid.get().expect("the child sent its pid");
     assert_ne!(pid, std::process::id());
     assert_eq!(process_state(pid), None);
 }
@@ -892,12 +815,11 @@ fn a_stalled_list_read_ends_at_the_kill_time() {
         crate::networks::evm::events::check_node_chain_id(&client, 42161)
             .map(|_| RejectListLog::default())
     };
-    let any_asset = |_: &str| Ok(());
+    let bytes = listed_burn().0.consignment();
     let lists = ListAccess {
-        bind_asset: &any_asset,
+        asset_id: &asset_of(&bytes),
         read: Some(&read),
     };
-    let bytes = listed_burn().0.consignment();
     let chain = mined(&witness_ids(&bytes));
     let budget = Duration::from_secs(3);
     let rpc_timeout = Duration::from_secs(in_force().evm_rpc_timeout_secs);
@@ -918,6 +840,34 @@ fn a_stalled_list_read_ends_at_the_kill_time() {
     assert_eq!(err.error_code(), 10);
 }
 
+/// The asset id goes in the start frame, so an id longer than any contract id
+/// is refused before a child starts. At the limit the enclave starts one.
+#[test]
+fn an_asset_id_longer_than_any_contract_id_starts_no_validator() {
+    let missing = validator().with_program(ChildProgram::binary("/no/such/validator"));
+    let start = |asset_id: &str| {
+        missing
+            .validate_in_child(
+                b"any file",
+                None,
+                &MinedBlocks::of(&[]),
+                &open_lists(asset_id),
+                &in_force(),
+                far_deadline(),
+            )
+            .unwrap_err()
+    };
+    let longest = "a".repeat(ipc::MAX_CONTRACT_ID_BYTES);
+    let err = start(&format!("{longest}a"));
+    assert!(
+        err.to_string().contains("longer than any contract id"),
+        "{err}"
+    );
+    assert_eq!(err.error_code(), 3, "{err}");
+    let err = start(&longest).to_string();
+    assert!(err.contains("cannot start the RGB validator"), "{err}");
+}
+
 /// With no time left for a child, the validation times out before a spawn.
 #[test]
 fn no_time_left_starts_no_validator() {
@@ -927,7 +877,7 @@ fn no_time_left_starts_no_validator() {
             b"no time",
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             Instant::now() + RESPONSE_MARGIN / 2,
         )
@@ -951,7 +901,7 @@ fn a_validator_that_cannot_start_is_an_enclave_fault() {
             b"no child",
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             far_deadline(),
         )
@@ -965,7 +915,7 @@ fn a_validator_that_cannot_start_is_an_enclave_fault() {
             b"no program",
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             far_deadline(),
         )
@@ -982,7 +932,7 @@ fn a_panicking_validator_refuses_the_burn() {
             b"the file of a validator that panics",
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             far_deadline(),
         )
@@ -1008,7 +958,7 @@ fn a_validator_that_exits_early_is_an_enclave_fault() {
             b"the file of a validator that exits",
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             far_deadline(),
         )
@@ -1029,7 +979,7 @@ fn a_validator_that_breaks_the_protocol_is_ended() {
             &bytes,
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             far_deadline(),
         )
@@ -1057,7 +1007,7 @@ fn a_header_wait_wins_over_a_validator_that_then_aborts() {
             b"the file of a validator that aborts",
             None,
             &side,
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             far_deadline(),
         )
@@ -1086,7 +1036,7 @@ fn the_validator_child_gets_only_the_log_filter_of_the_enclave() {
             &bytes,
             Some(&bind_all),
             &chain,
-            &open_lists(),
+            &open_lists(&asset_of(&bytes)),
             &in_force(),
             far_deadline(),
         )
@@ -1100,27 +1050,38 @@ fn the_scratch_file_is_gone_after_every_outcome() {
     let pass = burn_history(Some(54_321), Some(burn_reason_for(PAYEE)))
         .0
         .consignment();
-    let chain = mined(&witness_ids(&pass));
-    let held = Cell::new(0);
-    let bind_asset = |_: &str| {
-        held.set(scratch_files_holding(&pass));
-        Ok(())
-    };
-    let lists = ListAccess {
-        bind_asset: &bind_asset,
-        read: None,
+    // Counts the scratch files that hold the burn when the child asks for a
+    // header, while it runs.
+    struct Holding<'a> {
+        chain: MinedBlocks,
+        pass: &'a [u8],
+        held: Cell<usize>,
+    }
+    impl BuriedHeaders for Holding<'_> {
+        fn buried_header(&self, height: u32) -> Result<bitcoin::block::Header> {
+            self.held.set(scratch_files_holding(self.pass));
+            self.chain.buried_header(height)
+        }
+        fn safe_height(&self) -> Option<NonZeroU32> {
+            self.chain.safe_height()
+        }
+    }
+    let holding = Holding {
+        chain: mined(&witness_ids(&pass)),
+        pass: &pass,
+        held: Cell::new(0),
     };
     validator()
         .validate_in_child(
             &pass,
             Some(&bind_all),
-            &chain,
-            &lists,
+            &holding,
+            &open_lists(&asset_of(&pass)),
             &in_force(),
             far_deadline(),
         )
         .expect("a valid burn");
-    assert_eq!(held.get(), 1);
+    assert_eq!(holding.held.get(), 1);
     assert_eq!(scratch_files_holding(&pass), 0);
 
     let cases: [(&str, &[u8], Duration); 3] = [
@@ -1149,7 +1110,7 @@ fn the_scratch_file_is_gone_after_every_outcome() {
             bytes,
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(&asset_of(bytes)),
             &in_force(),
             deadline_in(budget),
         );
@@ -1170,7 +1131,7 @@ fn a_validator_child_holds_no_inherited_descriptor() {
         &bytes,
         Some(&bind_all),
         &chain,
-        &open_lists(),
+        &open_lists(&asset_of(&bytes)),
         &in_force(),
         far_deadline(),
     );
@@ -1189,7 +1150,7 @@ fn a_validator_child_sets_its_core_and_stack_limits() {
             &bytes,
             Some(&bind_all),
             &chain,
-            &open_lists(),
+            &open_lists(&asset_of(&bytes)),
             &in_force(),
             far_deadline(),
         )
@@ -1239,7 +1200,7 @@ fn the_kernel_ends_a_child_out_of_memory_and_the_key_still_signs() {
             b"the file of a validator that grows",
             None,
             &MinedBlocks::of(&[]),
-            &open_lists(),
+            &open_lists(CONTRACT),
             &in_force(),
             Instant::now() + Duration::from_secs(120),
         )

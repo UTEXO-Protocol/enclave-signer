@@ -29,14 +29,12 @@ sequenceDiagram
     Note over Srv,Bind: 1 - validate_source (RGB), no network call but the reject list
     Srv->>Rgb: validate_source(RgbSource)
     Rgb->>Rgb: cheap payload gate first:<br/>consignment bytes present, size caps,<br/>keccak256(consignment) == consignment_hash (integrity),<br/>asset_id declared
+    Rgb->>Rgb: asset bind: declared asset_id == pinned RGB_ASSET_ID<br/>(when configured), else REFUSE, no child
     Rgb->>Rgb: one safe height read, kill time = deadline - RESPONSE_MARGIN<br/>(passed => REFUSE, no child), consignment to a scratch file
-    Rgb->>Child: spawn this binary --rgb-validator: only RUST_LOG,<br/>fd 0 = socket pair, Start{limits in force, file path, chain, safe height}
+    Rgb->>Child: spawn this binary --rgb-validator: only RUST_LOG,<br/>fd 0 = socket pair, Start{limits in force, file path, chain, safe height,<br/>asset id = pinned RGB_ASSET_ID}
     Note over Rgb,Child: every read and write on the socket stops at the kill time.<br/>A refused question: the enclave keeps its error, the child ends held.
-    Child->>Child: Transfer::load (V1 TFR only),<br/>genesis schema BFA
-    Child->>Rgb: BindAsset(contract_id), the first question
-    Rgb->>Rgb: asset bind: contract_id == declared asset_id<br/>(== pinned RGB_ASSET_ID when configured)
-    Rgb-->>Child: AssetBound
-    Child->>Child: one rgb-lib validate_consignment_with_resolver:<br/>phase 1 under the BFA rules, phase 2 through three resolvers
+    Child->>Child: one rgb-lib validate_consignment_with_resolver:<br/>loads the file (V1 TFR only), refuses another asset than<br/>the asset id sent, before any resolver question
+    Child->>Child: phase 1 under the BFA rules, phase 2 through three resolvers
     Child->>Rgb: anchor resolver: Anchors once with no anchor,<br/>then once per mint anchor
     Rgb->>Bind: AnchorBinder
     Bind->>Bind: per anchor: derived lock = rgb_mint_deposit_id<br/>(lockId(mint OpId, witness txid), minted units, no EVM RPC read)
@@ -50,7 +48,7 @@ sequenceDiagram
     Child->>Child: no transaction lookup: a witness is Mined(height) only when<br/>the SPV proof in the consignment holds against that header
     opt genesis names a reject list
         Child->>Child: reject-list resolver: the list rgb-lib names must be an EVM contract
-        Child->>Rgb: RejectList(chain id, address), once, after the asset bind
+        Child->>Rgb: RejectList(chain id, address), once
         Rgb->>Srv: reject-list resolver: list on EVM_CHAIN_ID, eth_chainId == EVM_CHAIN_ID,<br/>length() at finalized and latest, entries pages at latest
         Rgb-->>Child: Entries (as read, and the finalized count)
         Child->>Child: rgb-lib decides from the entries which opouts are rejected and allowed
@@ -61,7 +59,7 @@ sequenceDiagram
     Child->>Child: settling transition (their one burn):<br/>burnedAsset, burnReason, OpId
     Child-->>Rgb: Verdict: Validated, Refused or held
     Rgb->>Child: SIGKILL and reap after the verdict, the end of the socket,<br/>the kill time or a broken protocol, then remove the scratch file
-    Rgb->>Rgb: the kept enclave error first, else the verdict:<br/>bound contract, chain, mint locks the enclave bound,<br/>witness blocks sorted and not above the safe height,<br/>witness txids sorted, settling witness among them (else REFUSE)
+    Rgb->>Rgb: the kept enclave error first, else the verdict:<br/>the asset id sent, chain, mint locks the enclave bound,<br/>witness blocks sorted and not above the safe height,<br/>witness txids sorted, settling witness among them (else REFUSE)
     Rgb-->>Srv: ValidatedConsignment
 
     Note over Srv,Chain: SPV gate (inside validate_source)

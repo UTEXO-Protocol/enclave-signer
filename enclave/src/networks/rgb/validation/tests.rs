@@ -147,20 +147,27 @@ pub(super) fn bind_all(anchors: &[MintAnchor]) -> Result<BoundAnchors> {
     })
 }
 
-fn any_asset(_: &str) -> Result<()> {
-    Ok(())
-}
-
 fn empty_list(_: &RejectListContract) -> Result<RejectListLog> {
     Ok(RejectListLog::default())
 }
 
-/// Any asset binds, and a listed one reads an empty list.
-pub(super) fn open_lists() -> ListAccess<'static> {
+/// Expects `asset_id`, and a listed asset reads an empty list.
+pub(super) fn open_lists(asset_id: &str) -> ListAccess<'_> {
     ListAccess {
-        bind_asset: &any_asset,
+        asset_id,
         read: Some(&empty_list),
     }
+}
+
+/// The contract id of the genesis of `bytes`, read by rgbstd as a test
+/// oracle. For bytes that do not load, a well-formed id of no fixture, so that
+/// rgb-lib refuses the file for what it is.
+pub(super) fn asset_of(bytes: &[u8]) -> String {
+    use rgbstd::containers::ConsignmentExt;
+    rgbstd::containers::Transfer::load(std::io::Cursor::new(bytes))
+        .map(|t| t.contract_id())
+        .unwrap_or_else(|_| rgb_lib::ContractId::from_byte_array([0x11; 32]))
+        .to_string()
 }
 
 fn validate(bytes: &[u8]) -> Result<ValidatedConsignment> {
@@ -170,7 +177,7 @@ fn validate(bytes: &[u8]) -> Result<ValidatedConsignment> {
 /// Validates on the burn path's terms, with every witness of `bytes` mined.
 fn validate_bound(bytes: &[u8], bind: Option<AnchorBinder<'_>>) -> Result<ValidatedConsignment> {
     let chain = mined(&witness_ids(bytes));
-    validator().validate_consignment(bytes, bind, &chain, &open_lists())
+    validator().validate_consignment(bytes, bind, &chain, &open_lists(&asset_of(bytes)))
 }
 
 /// The witness txids of `bytes`, in bundle order. Empty if they do not load.
@@ -264,7 +271,7 @@ fn accepts_a_burn_a_real_rgb_lib_wallet_exported() {
             SIGNET_BURN,
             Some(&bind_all),
             &signet_burn_blocks(),
-            &open_lists(),
+            &open_lists(&asset_of(SIGNET_BURN)),
         )
         .expect("the wallet's burn is valid");
 
@@ -290,7 +297,7 @@ fn refuses_a_real_signet_burn_on_another_network() {
         SIGNET_BURN,
         Some(&bind_all),
         &signet_burn_blocks(),
-        &open_lists(),
+        &open_lists(&asset_of(SIGNET_BURN)),
     ));
     assert!(err.contains("chain-network pair doesn't match"), "{err}");
 }
@@ -337,7 +344,7 @@ fn accepts_a_burn_of_change_whose_history_rgb_lib_concealed() {
             REGTEST_BURN_OF_CHANGE,
             Some(&bind_on_anvil),
             &blocks,
-            &open_lists(),
+            &open_lists(&asset_of(REGTEST_BURN_OF_CHANGE)),
         )
         .expect("the burn of the change is valid");
 
@@ -347,15 +354,29 @@ fn accepts_a_burn_of_change_whose_history_rgb_lib_concealed() {
     assert_eq!(burn.burn_reason.map(Vec::from), Some(reason.unwrap()));
 }
 
-/// Only a TFR file: the validated copy (VTF) and a contract (CON) are refused.
+/// Only a TFR file: the validated copy (VTF) and a contract (CON) of the
+/// expected asset are refused.
 #[test]
 fn rejects_other_containers() {
     let tfr = burn_bytes();
-    for magic in [b"VTF", b"CON"] {
+    let asset = asset_of(&tfr);
+    // rgb-lib does not load a VTF file. It loads a CON file, whose body still
+    // says transfer, and consensus refuses that pair.
+    let cases = [
+        (b"VTF", "deserialization failed"),
+        (b"CON", "invalid consignment type"),
+    ];
+    for (magic, refusal) in cases {
         let mut bytes = tfr.clone();
         bytes[4..7].copy_from_slice(magic);
-        let err = error_of(validate(&bytes));
-        assert!(err.contains("deserialization failed"), "{err}");
+        let chain = mined(&witness_ids(&tfr));
+        let err = error_of(validator().validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset),
+        ));
+        assert!(err.contains(refusal), "{err}");
     }
 }
 
@@ -434,7 +455,7 @@ fn validate_listed(
         })
     };
     let lists = ListAccess {
-        bind_asset: &any_asset,
+        asset_id: &asset_of(bytes),
         read: Some(&read),
     };
     let chain = mined(&witness_ids(bytes));
@@ -691,36 +712,36 @@ fn a_rights_send_carries_a_rejected_genesis_right_to_the_mint() {
     ));
 }
 
-/// (f) The reader runs only for a listed asset, and only after the asset
-/// bind passed: a foreign genesis never reaches rgb-lib, listed or not.
+/// (f) The reader runs only for a listed asset, and only for the asset the
+/// caller expects: rgb-lib refuses a foreign genesis before it asks any
+/// resolver, listed or not.
 #[test]
-fn the_list_is_read_only_for_a_listed_asset_after_the_bind() {
+fn the_list_is_read_only_for_the_expected_listed_asset() {
     let reads = RefCell::new(0);
     let read = |_: &RejectListContract| {
         *reads.borrow_mut() += 1;
         Ok(RejectListLog::default())
     };
-    let foreign = |_: &str| -> Result<()> {
-        Err(crate::error::EnclaveError::CrossCheck(
-            "not the pinned asset".into(),
-        ))
-    };
-    let run = |bytes: &[u8], bind_asset: &dyn Fn(&str) -> Result<()>| {
+    let run = |bytes: &[u8], asset_id: &str| {
         let lists = ListAccess {
-            bind_asset,
+            asset_id,
             read: Some(&read),
         };
         let chain = mined(&witness_ids(bytes));
         validator().validate_consignment(bytes, Some(&bind_all), &chain, &lists)
     };
     let listed = listed_burn().0.consignment();
-    for bytes in [&listed, &burn_bytes()] {
-        assert!(error_of(run(bytes, &foreign)).contains("not the pinned asset"));
+    let plain = burn_bytes();
+    assert_ne!(asset_of(&listed), asset_of(&plain));
+    for (bytes, other) in [(&listed, &plain), (&plain, &listed)] {
+        let err = error_of(run(bytes, &asset_of(other)));
+        assert!(err.contains("contract_id mismatch"), "{err}");
+        assert!(err.contains(&asset_of(bytes)), "{err}");
     }
     assert_eq!(*reads.borrow(), 0);
-    run(&burn_bytes(), &any_asset).unwrap();
+    run(&plain, &asset_of(&plain)).unwrap();
     assert_eq!(*reads.borrow(), 0);
-    run(&listed, &any_asset).unwrap();
+    run(&listed, &asset_of(&listed)).unwrap();
     assert_eq!(*reads.borrow(), 1);
 }
 
@@ -733,7 +754,7 @@ fn a_listed_asset_is_refused_when_its_list_cannot_be_read() {
     let failing = |_: &RejectListContract| -> Result<RejectListLog> { Err(not_ready("evm-rpc")) };
     let run = |read| {
         let lists = ListAccess {
-            bind_asset: &any_asset,
+            asset_id: &asset_of(&bytes),
             read,
         };
         validator()
@@ -1648,13 +1669,14 @@ fn maps_each_network_to_its_rgb_chain_net() {
 #[test]
 fn refuses_genesis_on_another_bitcoin_network() {
     let bytes = issue().consignment();
+    let asset = asset_of(&bytes);
     let chain = mined(&[]);
     let validate = |network| {
         RgbValidator::new(network).unwrap().validate_consignment(
             &bytes,
             Some(&bind_all),
             &chain,
-            &open_lists(),
+            &open_lists(&asset),
         )
     };
     validate("regtest").unwrap();
@@ -1665,14 +1687,13 @@ fn refuses_genesis_on_another_bitcoin_network() {
     );
 }
 
-/// The rgb-lib report of the transfer we parsed, as it gives it for `bytes`.
+/// The rgb-lib report of a valid transfer, as it gives it for `bytes`.
 fn rgb_lib_report(bytes: &[u8]) -> rgb_lib::no_wallet::ConsignmentValidation {
-    use rgbstd::containers::ConsignmentExt;
     let transfer = rgbstd::containers::Transfer::load(std::io::Cursor::new(bytes)).unwrap();
     rgb_lib::no_wallet::ConsignmentValidation {
         consignment_id: transfer.consignment_id().to_string(),
         is_transfer: true,
-        asset_id: transfer.contract_id().to_string(),
+        asset_id: asset_of(bytes),
         asset_schema: rgb_lib::AssetSchema::Bfa,
         safe_height: None,
         witnesses: vec![],
@@ -1680,22 +1701,23 @@ fn rgb_lib_report(bytes: &[u8]) -> rgb_lib::no_wallet::ConsignmentValidation {
     }
 }
 
-/// rgb-lib must have validated our transfer, and any warning refuses.
+/// rgb-lib must have validated a transfer of the expected asset, and any
+/// warning refuses.
 #[test]
-fn an_rgb_lib_report_of_another_file_or_with_a_warning_is_refused() {
+fn an_rgb_lib_report_of_another_asset_a_contract_or_with_a_warning_is_refused() {
     use super::consensus::check_validation;
     use rgb_lib::no_wallet::ValidationWarning;
     let bytes = burn_bytes();
-    let transfer = rgbstd::containers::Transfer::load(std::io::Cursor::new(&bytes[..])).unwrap();
-    check_validation(&rgb_lib_report(&bytes), &transfer).unwrap();
+    let asset = asset_of(&bytes);
+    check_validation(&rgb_lib_report(&bytes), &asset).unwrap();
     let other = rgb_lib_report(&listed_burn().0.consignment());
-    let err = check_validation(&other, &transfer).unwrap_err().to_string();
-    assert!(err.contains("not the transfer"), "{err}");
+    let err = check_validation(&other, &asset).unwrap_err().to_string();
+    assert!(err.contains(&format!("not a transfer of {asset}")), "{err}");
     let contract = rgb_lib::no_wallet::ConsignmentValidation {
         is_transfer: false,
         ..rgb_lib_report(&bytes)
     };
-    assert!(check_validation(&contract, &transfer).is_err());
+    assert!(check_validation(&contract, &asset).is_err());
     for warning in [
         ValidationWarning::InvalidSpvProof {
             bundle_id: "b".into(),
@@ -1712,9 +1734,7 @@ fn an_rgb_lib_report_of_another_file_or_with_a_warning_is_refused() {
             warnings: vec![warning],
             ..rgb_lib_report(&bytes)
         };
-        let err = check_validation(&warned, &transfer)
-            .unwrap_err()
-            .to_string();
+        let err = check_validation(&warned, &asset).unwrap_err().to_string();
         assert!(err.contains("with the warning"), "{err}");
     }
 }
@@ -1857,7 +1877,12 @@ fn validate_without(bytes: &[u8], unproven: bitcoin::Txid) -> Result<ValidatedCo
             *proof = None;
         }
     });
-    validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists())
+    validator().validate_consignment(
+        &bytes,
+        Some(&bind_all),
+        &chain,
+        &open_lists(&asset_of(&bytes)),
+    )
 }
 
 fn display_bytes(txid: bitcoin::Txid) -> [u8; 32] {
@@ -1925,8 +1950,12 @@ fn a_proof_at_a_height_the_enclave_has_no_header_for_is_refused() {
             proof.as_mut().unwrap().block_height = std::num::NonZeroU32::new(900_000).unwrap();
         }
     });
-    let err =
-        error_of(validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists()));
+    let err = error_of(validator().validate_consignment(
+        &bytes,
+        Some(&bind_all),
+        &chain,
+        &open_lists(&asset_of(&bytes)),
+    ));
     assert!(err.contains("no header at height 900000"), "{err}");
 }
 
@@ -1948,8 +1977,12 @@ fn a_proof_that_does_not_hold_against_the_enclave_header_is_refused() {
             .unwrap();
         }
     });
-    let err =
-        error_of(validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists()));
+    let err = error_of(validator().validate_consignment(
+        &bytes,
+        Some(&bind_all),
+        &chain,
+        &open_lists(&asset_of(&bytes)),
+    ));
     assert!(err.contains("not proven on chain"), "{err}");
     assert!(err.contains(&burn.to_string()), "{err}");
 }
@@ -1970,8 +2003,12 @@ fn a_witness_above_the_safe_height_is_refused() {
     }
     let bytes = burn_bytes();
     let chain = Shallow(mined(&witness_ids(&bytes)));
-    let err =
-        error_of(validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists()));
+    let err = error_of(validator().validate_consignment(
+        &bytes,
+        Some(&bind_all),
+        &chain,
+        &open_lists(&asset_of(&bytes)),
+    ));
     assert!(err.contains("UnsafeHistory"), "{err}");
 }
 
@@ -1990,19 +2027,29 @@ fn a_failing_resolver_refuses_with_its_own_error() {
     }
     let binder = |_: &[MintAnchor]| -> Result<BoundAnchors> { Err(not_ready("binder")) };
     let reader = |_: &RejectListContract| -> Result<RejectListLog> { Err(not_ready("reader")) };
+    let bytes = listed_burn().0.consignment();
     let read_failing = ListAccess {
-        bind_asset: &any_asset,
+        asset_id: &asset_of(&bytes),
         read: Some(&reader),
     };
-    let bytes = listed_burn().0.consignment();
     let chain = mined(&witness_ids(&bytes));
     let v = validator();
-    let headers_down = v.validate_consignment(&bytes, Some(&bind_all), &Down, &open_lists());
+    let headers_down = v.validate_consignment(
+        &bytes,
+        Some(&bind_all),
+        &Down,
+        &open_lists(&asset_of(&bytes)),
+    );
     assert_own_error(
         headers_down.expect_err("the header source is down"),
         "headers",
     );
-    let binder_down = v.validate_consignment(&bytes, Some(&binder), &chain, &open_lists());
+    let binder_down = v.validate_consignment(
+        &bytes,
+        Some(&binder),
+        &chain,
+        &open_lists(&asset_of(&bytes)),
+    );
     assert_own_error(binder_down.expect_err("the binder is down"), "binder");
     let reader_down = v.validate_consignment(&bytes, Some(&bind_all), &chain, &read_failing);
     assert_own_error(reader_down.expect_err("the reader is down"), "reader");
@@ -2047,7 +2094,12 @@ fn burn_path_reads_a_header_for_every_witness() {
         asked: RefCell::new(Vec::new()),
     };
     validator()
-        .validate_consignment(&bytes, Some(&bind_all), &source, &open_lists())
+        .validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &source,
+            &open_lists(&asset_of(&bytes)),
+        )
         .unwrap();
     let mut asked = source.asked.into_inner();
     asked.sort_unstable();
@@ -2150,6 +2202,51 @@ mod asset_binding_rule {
             "unconfigured source should bind, got: {err}"
         );
         assert!(!cfg("", true).is_configured());
+    }
+
+    /// With a pin, validation expects the pin's own string, not the one the
+    /// request carries, even when the two are equal.
+    #[test]
+    fn the_expected_asset_is_the_pin_where_one_applies() {
+        let declared = String::from(VALIDATED);
+        for mode in [AssetBindMode::Source, AssetBindMode::Destination] {
+            let c = cfg(VALIDATED, true);
+            let expected = expected_asset(&declared, &c, mode).unwrap();
+            assert!(std::ptr::eq(expected, c.rgb_asset_id.as_str()), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_expected_asset_refuses_a_declaration_other_than_the_pin() {
+        for mode in [AssetBindMode::Source, AssetBindMode::Destination] {
+            let err = expected_asset("rgb:listener-lied", &cfg(VALIDATED, true), mode)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("but the pinned RGB_ASSET_ID is"),
+                "{mode:?}: {err}"
+            );
+            let err = expected_asset("", &cfg(VALIDATED, true), mode)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("declares an empty asset_id"),
+                "{mode:?}: {err}"
+            );
+        }
+    }
+
+    /// Only the source side of an unconfigured bridge has no pin to expect.
+    #[test]
+    fn without_a_pin_only_an_unconfigured_source_expects_the_declared_asset() {
+        let declared = String::from(VALIDATED);
+        let c = cfg("", false);
+        let expected = expected_asset(&declared, &c, AssetBindMode::Source).unwrap();
+        assert!(std::ptr::eq(expected, declared.as_str()));
+        let err = expected_asset(&declared, &c, AssetBindMode::Destination)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("asset-identity pin missing"), "{err}");
     }
 }
 
@@ -2463,7 +2560,7 @@ mod source_path {
                 &bytes,
                 Some(&bind_all),
                 &mined(&witness_ids(&bytes)),
-                &open_lists(),
+                &open_lists(&asset_of(&bytes)),
             )
             .unwrap();
         let there = run(&source, &config).unwrap();
@@ -2551,6 +2648,34 @@ mod source_path {
         let (result, reads) = run_listed(Some("rgb:some-other"), &[]);
         assert!(error_of(result).contains("pinned RGB_ASSET_ID"));
         assert_eq!(reads, 0);
+    }
+
+    /// The listener declares the pinned asset and sends a listed burn of
+    /// another asset: rgb-lib refuses it as soon as it loads the file, before
+    /// it names the list of that genesis.
+    #[test]
+    fn a_consignment_of_another_asset_than_the_declared_pin_is_never_read() {
+        let (listed, chain, listed_id) = listed_source();
+        let pinned = asset_id();
+        assert_ne!(listed_id, pinned);
+        let source = crate::proto::RgbSource {
+            asset_id: pinned.clone(),
+            ..listed
+        };
+        let reads = RefCell::new(0);
+        let reader = |_: &RejectListContract| {
+            *reads.borrow_mut() += 1;
+            Ok(RejectListLog::default())
+        };
+        let config = pinned_config(&pinned);
+        let err = error_of(run_reading(&source, &config, &chain, Some(&reader)));
+        assert!(
+            err.contains(&format!(
+                "consignment has {listed_id} but the enclave expects {pinned}"
+            )),
+            "{err}"
+        );
+        assert_eq!(*reads.borrow(), 0);
     }
 
     #[test]
@@ -2837,16 +2962,16 @@ fn validation_peak(history: impl FnOnce() -> History) -> (usize, usize) {
 /// densest shapes measured takes more than the factor. Each output of a wide
 /// transfer of rights is about 14 bytes of consignment, and of a split about
 /// 23. RGB validation keeps two records of more than 100 bytes for each, in
-/// two B-trees. Each further byte of mint rights takes about 46 to 53 bytes
-/// of heap, and each further byte of a fungible split about 31. The mint and
+/// two B-trees. Each further byte of mint rights takes about 43 to 49 bytes
+/// of heap, and each further byte of a fungible split about 29. The mint and
 /// the burn add about 2 MiB that does not grow with the consignment.
 ///
 /// The test measures each shape at two sizes. It takes the heap of each
 /// further byte from the difference, and the rest as the part that does not
 /// grow. The rate changes a little with the size. The sender also sets it
 /// through the order of the OpIds ([`dense_rights_burn`]). At the test sizes,
-/// rights with random OpIds give 46.0, the same on the asset with a reject
-/// list. The densest layout found gives 52.7. The split gives 31.2 between
+/// rights with random OpIds give 42.6, the same on the asset with a reject
+/// list. The densest layout found gives 49.2. The split gives 28.7 between
 /// 10 000 and 20 000 outputs. A split of fewer outputs takes less per output,
 /// so the test measures the split at 10 000 outputs or more. The test adds
 /// 1.5 to each rate it measures.

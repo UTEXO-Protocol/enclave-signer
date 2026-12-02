@@ -201,6 +201,15 @@ impl RgbValidator {
         let program = self.program.as_ref().ok_or_else(|| {
             EnclaveError::Internal("this RGB validator has no child program".into())
         })?;
+        // The asset id goes in the start frame. Without a pin the request sets
+        // it, so its length is bounded here, before any work.
+        if lists.asset_id.len() > ipc::MAX_CONTRACT_ID_BYTES {
+            return Err(EnclaveError::CrossCheck(format!(
+                "the RGB source declares an asset id of {} bytes, longer than any contract id \
+                 - refusing to validate",
+                lists.asset_id.len()
+            )));
+        }
         let kill_at = kill_time(deadline)?;
         let safe = headers.safe_height();
         let services = Services {
@@ -219,6 +228,7 @@ impl RgbValidator {
                 safe_height: safe.map_or(0, NonZeroU32::get),
                 bind_anchors: bind.is_some(),
                 read_reject_list: lists.read.is_some(),
+                asset_id: lists.asset_id.into(),
             };
             let start = ipc::Start {
                 limits: Some(limits.into()),
@@ -242,7 +252,7 @@ impl RgbValidator {
                 outcome = ex.ended.name(),
                 "RGB validator ended"
             );
-            outcome(ex, status, self.chain_net, safe)
+            outcome(ex, status, lists.asset_id, self.chain_net, safe)
         })
     }
 }
@@ -429,8 +439,6 @@ struct Exchange {
     ended: Ended,
     /// The enclave's own error of the request it refused.
     kept: Option<EnclaveError>,
-    /// The contract id the asset bind passed.
-    bound: Option<String>,
     /// Digest of the lock records the enclave bound, in the order it sent them.
     locks: Sha256,
     /// Requests answered, for the log.
@@ -450,7 +458,6 @@ fn exchange<S: Read + Write>(
     let mut ex = Exchange {
         ended: Ended::Closed,
         kept: None,
-        bound: None,
         locks: Sha256::new(),
         requests: 0,
     };
@@ -501,8 +508,7 @@ fn exchange<S: Read + Write>(
     ex
 }
 
-/// The answer to one request, or why the request breaks the protocol. The
-/// list is read only after the asset bind passed, as in the enclave. A
+/// The answer to one request, or why the request breaks the protocol. A
 /// refused request keeps the enclave's error, and the child gets `Refused`.
 fn answer(
     request: to_enclave::Body,
@@ -510,20 +516,7 @@ fn answer(
     list_read: &mut bool,
     services: &Services<'_>,
 ) -> std::result::Result<to_child::Body, String> {
-    if ex.bound.is_none() && !matches!(request, to_enclave::Body::BindAsset(_)) {
-        return Err("a request before the asset bind".into());
-    }
     let served = match request {
-        to_enclave::Body::BindAsset(ask) => {
-            if ex.bound.is_some() {
-                return Err("a second asset bind".into());
-            }
-            let id = contract_id(&ask.contract_id)?;
-            (services.lists.bind_asset)(&id).map(|()| {
-                ex.bound = Some(id);
-                to_child::Body::AssetBound(ipc::Empty {})
-            })
-        }
         to_enclave::Body::Anchors(ask) => {
             let bind = services
                 .bind
@@ -592,17 +585,6 @@ fn answer(
     }))
 }
 
-/// The contract id of an asset bind: UTF-8, at most
-/// [`ipc::MAX_CONTRACT_ID_BYTES`].
-fn contract_id(bytes: &[u8]) -> std::result::Result<String, String> {
-    if bytes.len() > ipc::MAX_CONTRACT_ID_BYTES {
-        return Err(format!("a contract id of {} bytes", bytes.len()));
-    }
-    std::str::from_utf8(bytes)
-        .map(str::to_owned)
-        .map_err(|e| format!("a contract id that is not UTF-8: {e}"))
-}
-
 /// A read or write that failed ends the exchange at the kill time, or because
 /// the child closed its end.
 fn io_end(e: &io::Error, kill_at: Instant) -> Ended {
@@ -632,15 +614,12 @@ fn send<S: Write>(io: &mut S, body: to_child::Body) -> io::Result<()> {
 fn outcome(
     ex: Exchange,
     status: io::Result<ExitStatus>,
+    asset_id: &str,
     chain_net: ChainNet,
     safe: Option<NonZeroU32>,
 ) -> Result<ValidatedConsignment> {
     let Exchange {
-        ended,
-        kept,
-        bound,
-        locks,
-        ..
+        ended, kept, locks, ..
     } = ex;
     if let Some(kept) = kept {
         if !ended.is_held() {
@@ -656,14 +635,9 @@ fn outcome(
         Ended::Verdict(ipc::Verdict {
             outcome: Some(verdict::Outcome::Validated(validated)),
             ..
-        }) => match bound {
-            Some(bound) => {
-                match into_validated(*validated, &bound, &locks.finalize(), chain_net, safe) {
-                    Ok(validated) => return Ok(validated),
-                    Err(what) => what,
-                }
-            }
-            None => "a validated consignment without an asset bind".into(),
+        }) => match into_validated(*validated, asset_id, &locks.finalize(), chain_net, safe) {
+            Ok(validated) => return Ok(validated),
+            Err(what) => what,
         },
         Ended::Verdict(ipc::Verdict {
             outcome: Some(verdict::Outcome::Refused(refusal)),
@@ -703,7 +677,7 @@ fn into_validated(
     safe: Option<NonZeroU32>,
 ) -> std::result::Result<ValidatedConsignment, String> {
     if v.contract_id.as_ref() != bound.as_bytes() {
-        return Err("a verdict on another contract than the bound one".into());
+        return Err("a verdict on another asset than the one the enclave sent".into());
     }
     if v.chain_net.as_ref() != chain_net.prefix().as_bytes() {
         return Err(format!(

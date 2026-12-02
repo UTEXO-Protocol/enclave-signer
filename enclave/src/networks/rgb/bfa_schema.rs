@@ -5,9 +5,8 @@
 //! the enclave compares typed values. A consignment carries the schema id its
 //! genesis commits, so rgb-lib types its transitions under the schema it
 //! compiles and refuses what that schema does not define; a fascia carries no
-//! schema, so there a type is only checked to be one rgb-lib knows. The one
-//! id production needs, the reject-list global, lives with its single reader
-//! in [`super::validation`].
+//! schema, so there a type is only checked to be one rgb-lib knows. rgb-lib
+//! also reads the reject-list global of the genesis itself.
 //!
 //! These ids stay because the tests need them: the fixtures build operations
 //! by number, the summary oracles read globals by number without borrowing

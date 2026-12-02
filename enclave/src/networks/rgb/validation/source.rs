@@ -2,7 +2,7 @@
 //! shape to the SPV cross-check of its witness transactions.
 
 #[cfg(rgb_to_evm)]
-use super::asset_bind::{assert_asset_binding, AssetBindMode};
+use super::asset_bind::{assert_asset_binding, expected_asset, AssetBindMode};
 #[cfg(rgb_to_evm)]
 use super::reject_list::ListAccess;
 #[cfg(rgb_to_evm)]
@@ -41,6 +41,11 @@ pub fn validate_source(
     ctx: &ValidationContext<'_>,
 ) -> Result<ValidatedConsignment> {
     validate_source_payload(source, ctx.bridge_config)?;
+    // The asset is fixed before validation starts, from the pin when there is
+    // one: rgb-lib refuses a consignment of another asset before it reads
+    // anything the consignment selects, such as the reject-list address of
+    // its genesis.
+    let asset_id = expected_asset(&source.asset_id, ctx.bridge_config, AssetBindMode::Source)?;
 
     let validator = ctx.rgb_validator.ok_or_else(|| {
         EnclaveError::CrossCheck(
@@ -54,16 +59,8 @@ pub fn validate_source(
         min_confirmations,
         safe: spv_crosscheck::safe_height(&*lock_chain(ctx)?, min_confirmations),
     };
-    let bind_asset = |contract_id: &str| {
-        assert_asset_binding(
-            contract_id,
-            &source.asset_id,
-            ctx.bridge_config,
-            AssetBindMode::Source,
-        )
-    };
     let lists = ListAccess {
-        bind_asset: &bind_asset,
+        asset_id,
         read: ctx.reject_list_reader,
     };
     // A burn consignment contains its full mint ancestry. Each mint leaves an
@@ -76,6 +73,12 @@ pub fn validate_source(
         &lists,
         &crate::limits::in_force(ctx.bridge_config),
         ctx.deadline,
+    )?;
+    assert_asset_binding(
+        &validated.contract_id,
+        &source.asset_id,
+        ctx.bridge_config,
+        AssetBindMode::Source,
     )?;
 
     {

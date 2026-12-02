@@ -33,16 +33,16 @@
 //!   drops its own fascia first, so only one decoded fascia is live at a time.
 //! - Attestation documents, at most `attestation_verify::MAX_DOCUMENT_BYTES`:
 //!   about 48 times for a document of CBOR nulls.
-//! - Consignments, at most `max_consignment_bytes`: about 53 times for
+//! - Consignments, at most `max_consignment_bytes`: about 49 times for
 //!   transfers that turn one mint right into tens of thousands. The sender
 //!   sets part of the rate through the order of the OpIds, which sets how
 //!   full RGB validation keeps its B-trees. By the count of the test, a whole
 //!   burn request with such a consignment fits the heap each worker holds at
 //!   the image limits, with little room left: the enclave holds the decoded
 //!   request, and the validator child the validation. A smaller frame with such
-//!   a consignment can take more than its own request bound. Validation
-//!   clones the decoded consignment, so each decoded list keeps only its
-//!   length. `MAX_CONSIGNMENT_BYTES` can lower the image value, and
+//!   a consignment can take more than its own request bound. rgb-lib's
+//!   validation clones the consignment it decodes, so each list of the clone
+//!   keeps only its length. `MAX_CONSIGNMENT_BYTES` can lower the image value, and
 //!   `SetLimits` can raise it only with a frame that fits it.
 //!
 //! [`crate::conn::WORKER_THREADS`] requests run at once, each at most
@@ -141,9 +141,9 @@ use crate::policy::{BuildContext, SignerRole};
 
 /// Upper bound on the heap one request uses, as a multiple of its input size,
 /// for most parsers that grow with their input. Reading a frame takes 3 times
-/// the frame. Consignment validation of a long history takes about 21 times
-/// the consignment, because rgb-lib decodes a second copy beside the one the
-/// checks read. A fascia of many rights parses at about 11 times its bytes,
+/// the frame. Consignment validation of a long history takes about 15 times
+/// the consignment, because rgb-lib's validation clones the copy it decodes.
+/// A fascia of many rights parses at about 11 times its bytes,
 /// and the mint signer's whole fascia core at about 31 times. The
 /// gas transaction parser stays under 0.1, and a PSBT whose bytes sit in
 /// large records about 1.5. A whole burn request through `dispatch` keeps no

@@ -299,8 +299,12 @@ report that conflict and keep it visible until the implementation is fixed.
   `inspect_fascia`, and refuse what it refuses; the enclave's own rules around
   it select the asset, the one transition to read and what a side transition
   may do.
-  `clippy.toml` bans the direct calls; update the bans when an RGB crate renames
-  those methods.
+  rgb-lib is the only RGB crate that `enclave/Cargo.toml` names as a normal
+  or build dependency; the tests name the others as dev-dependencies. The
+  enclave code then reaches rgb-ops only through rgb-lib's re-exports, and
+  `clippy.toml` bans the one rgb-ops verification that they still reach.
+  Update the ban when an RGB crate renames that method or rgb-lib re-exports
+  another way to verify.
 - Bind the asset before any external read that a consignment selects. A
   consignment of another asset must not choose what the enclave reads.
 - Bind consensus results to the exact terminal operation and Bitcoin witness

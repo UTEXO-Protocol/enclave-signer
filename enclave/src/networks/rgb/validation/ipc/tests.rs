@@ -133,6 +133,7 @@ fn every_message_round_trips() {
         safe_height: 900_100,
         bind_anchors: true,
         read_reject_list: true,
+        asset_id: "rgb:asset".into(),
     };
     let to_child = [
         to_child::Body::Start(Box::new(Start {
@@ -143,7 +144,6 @@ fn every_message_round_trips() {
             limits: Some(limits),
             job: Some(start::Job::Probe(Empty {})),
         })),
-        to_child::Body::AssetBound(Empty {}),
         to_child::Body::Bound(Bound {
             evm_chain_id: 421_614,
             locks: pack_locks(&[lock(1), lock(2)]),
@@ -160,9 +160,6 @@ fn every_message_round_trips() {
     }
     let refused = refusal(&CrossCheck("refused".into()));
     let to_enclave = [
-        to_enclave::Body::BindAsset(BindAsset {
-            contract_id: Bytes::from_static(b"rgb:asset"),
-        }),
         to_enclave::Body::Anchors(Anchors {
             records: Bytes::new(),
         }),
@@ -544,9 +541,6 @@ fn the_largest_fixed_part_fits_its_frame_bytes() {
             outcome: Some(verdict::Outcome::Validated(Box::new(no_records))),
             peak_rss_bytes: u64::MAX,
         }),
-        to_enclave::Body::BindAsset(BindAsset {
-            contract_id: longest_id,
-        }),
         to_enclave::Body::Anchors(Anchors {
             records: pack_anchors(&[anchor(0xff)]).into(),
         }),
@@ -622,11 +616,11 @@ fn every_frame_of_the_enclave_fits_the_cap_of_its_child() {
             safe_height: u32::MAX,
             bind_anchors: true,
             read_reject_list: true,
+            asset_id: "x".repeat(MAX_CONTRACT_ID_BYTES),
         })),
     };
     let bodies = [
         to_child::Body::Start(Box::new(start)),
-        to_child::Body::AssetBound(Empty {}),
         to_child::Body::Bound(Bound {
             evm_chain_id: u64::MAX,
             locks: pack_locks(&[lock(0xff)]),
@@ -655,7 +649,7 @@ fn every_frame_of_the_enclave_fits_the_cap_of_its_child() {
 #[test]
 fn a_list_fits_the_heap_that_the_limits_count() {
     use super::super::reject_list::{ListAccess, RejectListContract};
-    use super::super::tests::{bind_all, listed_burn, mined, validator, witness_ids};
+    use super::super::tests::{asset_of, bind_all, listed_burn, mined, validator, witness_ids};
     use crate::limits::{change_for_test, REJECT_LIST_ENTRY_BYTES};
     use crate::memory::peak;
     use crate::networks::evm::reject_list::read_reject_list;
@@ -668,7 +662,7 @@ fn a_list_fits_the_heap_that_the_limits_count() {
     });
     let bytes = listed_burn().0.consignment();
     let chain = mined(&witness_ids(&bytes));
-    let any_asset = |_: &str| Ok(());
+    let asset = asset_of(&bytes);
     let measure = |len: u32, reject: bool| {
         let entries: Vec<_> = (0..len)
             .map(|i| {
@@ -704,7 +698,7 @@ fn a_list_fits_the_heap_that_the_limits_count() {
                     Ok(unpack_entries(answer).unwrap())
                 };
                 let lists = ListAccess {
-                    bind_asset: &any_asset,
+                    asset_id: &asset,
                     read: Some(&read),
                 };
                 validator().validate_consignment(&bytes, Some(&bind_all), &chain, &lists)

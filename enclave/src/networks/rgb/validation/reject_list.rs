@@ -71,15 +71,18 @@ pub struct RejectListLog {
 /// RPC; a build without one passes `None` and refuses an asset with a list.
 pub type RejectListReader<'a> = &'a dyn Fn(&RejectListContract) -> Result<RejectListLog>;
 
-/// `bind_asset` runs on the genesis contract id before rgb-lib, so only the
-/// pinned asset's list is ever read; with no `read`er a listed asset refuses.
+/// rgb-lib refuses a consignment of another asset than `asset_id` before it
+/// asks any resolver, so only that asset's list is ever read. With no
+/// `read`er a listed asset refuses.
 pub struct ListAccess<'a> {
-    pub bind_asset: &'a dyn Fn(&str) -> Result<()>,
+    /// The contract id the validation must find: the pinned `RGB_ASSET_ID`,
+    /// or the declared asset where no pin applies.
+    pub asset_id: &'a str,
     pub read: Option<RejectListReader<'a>>,
 }
 
 /// rgb-lib's reject-list resolver. rgb-lib names the list: it decodes the
-/// location from the genesis it has validated, and the asset bind has
+/// location from the genesis it has validated, and the expected asset id has
 /// already fixed that genesis. The resolver keeps the reader's own error.
 pub(super) struct ListResolver<'a> {
     read: RejectListReader<'a>,

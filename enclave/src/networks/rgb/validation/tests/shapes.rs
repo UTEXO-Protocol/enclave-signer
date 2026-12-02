@@ -82,7 +82,12 @@ fn validate_unmined(bytes: &[u8]) -> (String, usize) {
         chain: &chain,
         asked: RefCell::new(Vec::new()),
     };
-    let result = validator().validate_consignment(bytes, Some(&bind_all), &source, &open_lists());
+    let result = validator().validate_consignment(
+        bytes,
+        Some(&bind_all),
+        &source,
+        &open_lists(&asset_of(bytes)),
+    );
     (error_of(result), source.asked.into_inner().len())
 }
 
@@ -273,7 +278,12 @@ pub(super) fn burn_in_a_shared_block() -> (
 fn accepts_a_burn_whose_witnesses_share_a_block() {
     let (bytes, chain, burn, blocks) = burn_in_a_shared_block();
     let validated = validator()
-        .validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists())
+        .validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset_of(&bytes)),
+        )
         .expect("witnesses may share a block");
     let mut expected: Vec<_> = (1..)
         .zip(&blocks)
