@@ -24,7 +24,10 @@ fn pinned_config() -> BridgeConfig {
     BridgeConfig {
         chain_id: 1,
         bridge_contract: [0x11; 20],
-        rgb_asset_id: "rgb:asset".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         funds_in_contract: [0x22; 20],
         token_contract: [0x33; 20],
         ..Default::default()

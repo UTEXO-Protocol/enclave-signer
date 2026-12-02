@@ -147,7 +147,7 @@ fn destination(mint: &Made) -> RgbDestination {
 
 fn pinned(history: &History) -> BridgeConfig {
     BridgeConfig {
-        rgb_asset_id: history.contract_id.to_string(),
+        rgb_asset_id: history.contract_id.into(),
         ..Default::default()
     }
 }
@@ -349,7 +349,10 @@ fn real_mint() -> (KeyManager, RgbDestination, BridgeConfig) {
         fascia: include_bytes!("../../../../../tests/fixtures/bfa_mint.fascia").to_vec(),
     };
     let cfg = BridgeConfig {
-        rgb_asset_id: "rgb:IoaFAdVj-w_9Joes-TgbxiOf-xj0vmRI-~1AkfA5-EZah4D8".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:IoaFAdVj-w_9Joes-TgbxiOf-xj0vmRI-~1AkfA5-EZah4D8",
+        )
+        .unwrap(),
         ..Default::default()
     };
     (keys, destination, cfg)
@@ -1452,7 +1455,10 @@ fn real_refill() -> (KeyManager, SignRightsRefillRequest, Psbt) {
 fn reads_a_refill_a_real_rgb_lib_wallet_built() {
     let (keys, request, psbt) = real_refill();
     let cfg = BridgeConfig {
-        rgb_asset_id: "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         ..Default::default()
     };
     let own_vout = our_colored_vout(&keys);

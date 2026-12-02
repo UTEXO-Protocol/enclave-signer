@@ -510,44 +510,13 @@ fn refuses_bundle_of_unpinned_contract() {
     );
 }
 
+/// The launch reads the pin (`AssetPin`), so the only refusal left here is no pin.
 #[test]
-fn refuses_a_missing_or_invalid_pin() {
+fn refuses_a_missing_pin() {
     assert!(Pin::of(&BridgeConfig::default())
         .unwrap_err()
         .to_string()
         .contains("pin missing"));
-    let cfg = BridgeConfig {
-        rgb_asset_id: "rgb:not-a-contract".into(),
-        ..BridgeConfig::default()
-    };
-    assert!(Pin::of(&cfg)
-        .unwrap_err()
-        .to_string()
-        .contains("is not a contract id"));
-}
-
-/// A pin parses in more forms than one, but the burn signer compares the
-/// canonical id rgb-lib reports with the pin as written. The mint signer
-/// takes the canonical form only, so both roles accept the same pin.
-#[test]
-fn refuses_a_pin_not_written_in_canonical_form() {
-    let canonical = "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk";
-    let pin = |id: &str| {
-        Pin::of(&BridgeConfig {
-            rgb_asset_id: id.into(),
-            ..BridgeConfig::default()
-        })
-    };
-    assert!(pin(canonical).is_ok());
-    let id = ContractId::from_str(canonical).unwrap();
-    for other in [
-        canonical.strip_prefix("rgb:").unwrap().to_owned(),
-        canonical.replace('-', ""),
-        format!("{id:#}"),
-    ] {
-        let err = pin(&other).unwrap_err().to_string();
-        assert!(err.contains("not in canonical form"), "{other}: {err}");
-    }
 }
 
 // ===== F5: the tx commits exactly the bundles the fascia discloses =====

@@ -52,7 +52,10 @@ fn pinned_bridge_config() -> BridgeConfig {
     BridgeConfig {
         chain_id: 1,
         bridge_contract: [0xAA; 20],
-        rgb_asset_id: "rgb:test".into(),
+        rgb_asset_id: utexo_bridge_enclave::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         ..Default::default()
     }
 }
@@ -1405,7 +1408,10 @@ fn gas_pinned_config() -> BridgeConfig {
     BridgeConfig {
         chain_id: 1,
         bridge_contract: [0xBB; 20],
-        rgb_asset_id: "rgb:test".into(),
+        rgb_asset_id: utexo_bridge_enclave::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         gas_tx_allowed_to: Some([0xAA; 20]),
         gas_tx_allowed_selectors: vec![[0xde, 0xad, 0xbe, 0xef]],
         ..Default::default()

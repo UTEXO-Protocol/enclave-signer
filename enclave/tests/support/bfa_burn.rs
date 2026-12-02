@@ -432,7 +432,7 @@ impl Fixture {
             bridge_contract: PROXY,
             funds_in_contract: BRIDGE,
             token_contract: TOKEN,
-            rgb_asset_id: history.contract_id.to_string(),
+            rgb_asset_id: history.contract_id.into(),
             bitcoin_network: utexo_bridge_enclave::policy::BitcoinNetwork::Regtest,
             ..Default::default()
         };

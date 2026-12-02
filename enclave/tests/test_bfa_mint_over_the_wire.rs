@@ -426,7 +426,7 @@ fn bridge_config(contract_id: &ContractId) -> BridgeConfig {
         bridge_contract: [0x11; 20],
         funds_in_contract: FUNDS_IN_CONTRACT,
         token_contract: TOKEN_CONTRACT,
-        rgb_asset_id: contract_id.to_string(),
+        rgb_asset_id: (*contract_id).into(),
         ..Default::default()
     }
 }

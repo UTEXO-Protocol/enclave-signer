@@ -2112,13 +2112,13 @@ fn burn_path_reads_a_header_for_every_witness() {
 mod pinned_asset_rule {
     use super::*;
 
-    const PINNED: &str = "rgb:the-real-asset";
+    const PINNED: &str = "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk";
 
     fn cfg(rgb_asset_id: &str, configured: bool) -> BridgeConfig {
         BridgeConfig {
             chain_id: if configured { 1 } else { 0 },
             bridge_contract: if configured { [0x11; 20] } else { [0u8; 20] },
-            rgb_asset_id: rgb_asset_id.into(),
+            rgb_asset_id: crate::config::AssetPin::parse(rgb_asset_id).unwrap(),
             gas_tx_allowed_to: None,
             ..Default::default()
         }
@@ -2248,7 +2248,7 @@ mod source_path {
         BridgeConfig {
             chain_id: 1,
             bridge_contract: [0x11; 20],
-            rgb_asset_id: rgb_asset_id.into(),
+            rgb_asset_id: crate::config::AssetPin::parse(rgb_asset_id).unwrap(),
             gas_tx_allowed_to: None,
             ..Default::default()
         }

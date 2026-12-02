@@ -45,7 +45,7 @@ fn initialize_key_from_mnemonic(port: u16, mnemonic: &str) -> PublicKeysResponse
             evm_uncompressed_pub: r.evm_uncompressed_pub,
             chain_id: r.chain_id,
             bridge_contract: r.bridge_contract,
-            rgb_asset_id: r.rgb_asset_id,
+            rgb_asset_id: utexo_bridge_enclave::config::AssetPin::parse(&r.rgb_asset_id).unwrap(),
             evm_gas_tx_uncompressed_pub: r.evm_gas_tx_uncompressed_pub,
             evm_gas_tx_address: r.evm_gas_tx_address,
         },

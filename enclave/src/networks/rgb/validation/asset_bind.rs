@@ -15,5 +15,5 @@ pub fn pinned_asset(cfg: &BridgeConfig) -> Result<&str> {
                 .into(),
         ));
     }
-    Ok(&cfg.rgb_asset_id)
+    Ok(cfg.rgb_asset_id.as_str())
 }

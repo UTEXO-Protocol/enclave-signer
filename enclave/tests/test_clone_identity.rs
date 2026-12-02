@@ -22,7 +22,10 @@ fn context() -> (BridgeConfig, SecurityPolicy) {
     let cfg = BridgeConfig {
         chain_id: 42161,
         bridge_contract: [0x31; 20],
-        rgb_asset_id: "rgb:af08-test-only".into(),
+        rgb_asset_id: utexo_bridge_enclave::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         ..Default::default()
     };
     let policy = SecurityPolicy::resolve(

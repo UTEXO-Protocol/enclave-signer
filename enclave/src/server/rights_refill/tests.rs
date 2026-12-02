@@ -169,7 +169,7 @@ fn context(asset_id: &str) -> ServerContext {
     let state = EnclaveState::new(Network::Testnet);
     state.initialize_from_seed(SEED).unwrap();
     let config = BridgeConfig {
-        rgb_asset_id: asset_id.into(),
+        rgb_asset_id: crate::config::AssetPin::parse(asset_id).unwrap(),
         ..BridgeConfig::default()
     };
     ServerContext::new(state, config, crate::test_support::regtest_header_chain())

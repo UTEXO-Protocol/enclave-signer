@@ -30,7 +30,10 @@ fn config() -> BridgeConfig {
         bridge_contract: [1; 20],
         funds_in_contract: [2; 20],
         token_contract: [3; 20],
-        rgb_asset_id: "test-asset".into(),
+        rgb_asset_id: utexo_bridge_enclave::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         ..BridgeConfig::default()
     }
 }
@@ -589,7 +592,7 @@ fn public_signet_release_refuses_other_networks_and_missing_pins() {
     cfg.btc_relay_mode = BtcRelayMode::Required;
     invalid.push(cfg);
     let mut cfg = config();
-    cfg.rgb_asset_id.clear();
+    cfg.rgb_asset_id = Default::default();
     invalid.push(cfg);
     let mut cfg = config();
     cfg.token_contract = [0; 20];

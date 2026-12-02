@@ -495,7 +495,7 @@ fn operation_key(
         &ctx.bridge_config.bridge_contract,
         &source.tx_hash,
         &source.funds_in_operation_id,
-        &ctx.bridge_config.rgb_asset_id,
+        ctx.bridge_config.rgb_asset_id.as_str(),
     ))
 }
 
@@ -604,7 +604,10 @@ mod early_bridge_checks {
 
     fn context(calls: &Arc<AtomicUsize>) -> ServerContext {
         let cfg = BridgeConfig {
-            rgb_asset_id: "rgb:pinned".into(),
+            rgb_asset_id: crate::config::AssetPin::parse(
+                "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+            )
+            .unwrap(),
             ..BridgeConfig::default()
         };
         let mut ctx = ServerContext::new(
@@ -669,7 +672,7 @@ mod early_bridge_checks {
             &ctx.bridge_config.bridge_contract,
             &[1; 32],
             &[2; 32],
-            "rgb:pinned",
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
         );
         let reservation = ctx.state.op_replay_guard.reserve(key).unwrap();
         let err = handle_sign(&ctx, request(), crate::test_support::far_deadline())
@@ -768,7 +771,7 @@ mod key_not_ready {
             funds_in_contract: BRIDGE,
             token_contract: [0x7e; 20],
             chain_id: 42161,
-            rgb_asset_id: asset_id,
+            rgb_asset_id: crate::config::AssetPin::parse(&asset_id).unwrap(),
             ..BridgeConfig::default()
         };
         let mut ctx = ServerContext::new(state, cfg, crate::test_support::regtest_header_chain());
@@ -828,8 +831,11 @@ mod key_not_ready {
             )
             .unwrap();
         for state in [EnclaveState::default(), cloning] {
-            let (response, rpc_calls) =
-                sign_burn(state, NOT_A_CONSIGNMENT.to_vec(), "rgb:test".into());
+            let (response, rpc_calls) = sign_burn(
+                state,
+                NOT_A_CONSIGNMENT.to_vec(),
+                "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk".into(),
+            );
             assert_eq!(rpc_calls, 0, "an EVM RPC call ran: {response:?}");
             assert_eq!(
                 response,
