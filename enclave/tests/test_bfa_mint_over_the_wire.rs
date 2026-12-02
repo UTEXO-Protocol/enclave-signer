@@ -224,9 +224,8 @@ enum Shape {
     Plain,
     /// Passes its right on to the bridge change.
     KeepsRight,
-    /// Moves another right to this vout by a second transition, as rgb-lib
-    /// moves other state of the spent UTXO. The enclave cannot see what that
-    /// UTXO holds, so the fixture names the issuer's spent right.
+    /// Moves a second right on the spent UTXO to this vout by a second
+    /// transition, as rgb-lib moves other state of the UTXO it spends.
     MovesRightTo(u32),
 }
 
@@ -252,8 +251,14 @@ fn issue_and_mint(
         value: Amount::from_sat(BRIDGE_FUNDS),
         script_pubkey: bridge_spk.clone(),
     };
-    let seed = history.send_rights(genesis_right, &[1], vec![], vec![seeded_to]);
-    let right: Utxo = bfa_consignment::rights_made(&seed, &[1])[0];
+    // A mint spends one input, so the right it moves shares its UTXO.
+    let seeded_vouts: &[u32] = match shape {
+        Shape::MovesRightTo(_) => &[1, 1],
+        Shape::Plain | Shape::KeepsRight => &[1],
+    };
+    let seed = history.send_rights(genesis_right, seeded_vouts, vec![], vec![seeded_to]);
+    let rights: Vec<Utxo> = bfa_consignment::rights_made(&seed, seeded_vouts);
+    let right = rights[0];
 
     // A UTXO of the user's key: a blinded seal sits on it, a witness mint pays its script.
     let user_spk =
@@ -270,8 +275,7 @@ fn issue_and_mint(
             history.mint_keeping_right(right, issued, BEFORE_BLOCK, to, extra, outputs)
         }
         Shape::MovesRightTo(vout) => {
-            let beside = genesis_right;
-            history.mint_moving_right(right, issued, BEFORE_BLOCK, to, beside, vout, outputs)
+            history.mint_moving_right(right, issued, BEFORE_BLOCK, to, rights[1], vout, outputs)
         }
     };
 

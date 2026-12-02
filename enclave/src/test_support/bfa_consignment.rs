@@ -16,10 +16,10 @@ use amplify::confinement::{Confined, U32};
 use amplify::{ByteArray, Bytes20, Bytes32};
 use bitcoin::blockdata::opcodes::all::OP_RETURN;
 use bitcoin::blockdata::script::Builder;
-use bitcoin::hashes::Hash;
+use bitcoin::hashes::{sha256d, Hash, HashEngine};
 use bitcoin::psbt::Psbt;
 use bitcoin::{absolute, transaction, Amount, OutPoint, ScriptBuf, Sequence, Transaction};
-use bitcoin::{TxIn, TxOut, Witness};
+use bitcoin::{TxIn, TxMerkleNode, TxOut, Witness};
 use psrgbt::{
     RgbOutExt, RgbPsbtExt, PSBT_MPC_PREFIX, PSBT_OPRET_PREFIX, PSBT_RGB_PREFIX, PSBT_TAPRET_PREFIX,
 };
@@ -314,6 +314,32 @@ impl History {
         outputs: Vec<TxOut>,
     ) -> Transaction {
         let tree = self.mpc_tree(&bundle);
+        self.commit_tree(bundle, tree, inputs, outputs)
+    }
+
+    /// [`Self::commit_bundle`] in a tx whose MPC tree also holds `other`, the
+    /// message of another contract, as a wallet commits two assets in one tx.
+    pub fn commit_bundle_beside(
+        &mut self,
+        bundle: TransitionBundle,
+        other: (ProtocolId, Message),
+        inputs: Vec<OutPoint>,
+        outputs: Vec<TxOut>,
+    ) -> Transaction {
+        let mut source = self.mpc_source(&bundle);
+        source.messages.insert(other.0, other.1).unwrap();
+        let tree = MerkleTree::try_commit(&source).unwrap();
+        self.commit_tree(bundle, tree, inputs, outputs)
+    }
+
+    /// Commits `tree` in the OP_RETURN of a new witness tx and records `bundle`.
+    fn commit_tree(
+        &mut self,
+        bundle: TransitionBundle,
+        tree: MerkleTree,
+        inputs: Vec<OutPoint>,
+        outputs: Vec<TxOut>,
+    ) -> Transaction {
         let mut tx = witness_tx(inputs, outputs);
         <Transaction as EmbedCommitVerify<Commitment, OpretFirst>>::embed_commit(
             &mut tx,
@@ -326,6 +352,11 @@ impl History {
 
     /// The MPC tree of the next bundle: its one message, fixed entropy.
     fn mpc_tree(&self, bundle: &TransitionBundle) -> MerkleTree {
+        MerkleTree::try_commit(&self.mpc_source(bundle)).unwrap()
+    }
+
+    /// The MPC source of the next bundle: its one message, fixed entropy.
+    fn mpc_source(&self, bundle: &TransitionBundle) -> MultiSource {
         let mut source = MultiSource {
             static_entropy: Some(0x5eed + self.bundles.len() as u64),
             ..Default::default()
@@ -337,7 +368,7 @@ impl History {
                 Message::from(bundle.bundle_id()),
             )
             .unwrap();
-        MerkleTree::try_commit(&source).unwrap()
+        source
     }
 
     /// Records `bundle`, committed by `tx` under `tree`'s root in an OP_RETURN.
@@ -379,9 +410,9 @@ impl History {
     }
 
     #[cfg(evm_to_rgb)]
-    /// A [`Self::mint`] whose bundle also moves the right `beside` to `vout`, as
-    /// rgb-lib moves other state of the UTXO it spends. A fixture of the mint
-    /// wire test only.
+    /// A [`Self::mint`] whose bundle also moves the right `beside`, on the
+    /// UTXO of `right`, to `vout`, as rgb-lib moves other state of the UTXO it
+    /// spends. A fixture of the mint wire test only.
     #[allow(dead_code, clippy::too_many_arguments)]
     pub fn mint_moving_right(
         &mut self,
@@ -393,6 +424,10 @@ impl History {
         vout: u32,
         outputs: Vec<TxOut>,
     ) -> Committed {
+        assert_eq!(
+            beside.outpoint, right.outpoint,
+            "the mint tx spends only its right"
+        );
         let moved = self.rights_transition(beside, &[vout]);
         let mint = self
             .mint_transition(right, amount, before_block, to)
@@ -750,6 +785,52 @@ pub fn prove_witnesses(transfer: &mut Transfer) {
             merkle: Confined::default(),
         });
     }
+}
+
+/// Gives every witness the SPV proof of its block in `blocks`: block `i` at
+/// height `i + 1`, its txs in the given order. A block may hold several
+/// witnesses, unlike in [`prove_witnesses`].
+pub fn prove_in_blocks(transfer: &mut Transfer, blocks: &[Vec<bitcoin::Txid>]) {
+    for bundle in transfer.bundles.iter_mut() {
+        let txid = bundle.witness_id();
+        let (height, txids, pos) = blocks
+            .iter()
+            .zip(1u32..)
+            .find_map(|(txids, height)| {
+                let pos = txids.iter().position(|t| *t == txid)?;
+                Some((height, txids, pos))
+            })
+            .expect("every witness is in a block");
+        bundle.spv_proof = Some(SpvProof {
+            block_height: NonZeroU32::new(height).unwrap(),
+            pos: u32::try_from(pos).unwrap(),
+            merkle: Confined::try_from(merkle_path(txids, pos)).unwrap(),
+        });
+    }
+}
+
+/// The sibling hashes from the tx at `pos` of a block of `txids` up to its
+/// merkle root. Bitcoin pairs the last node of an odd level with itself.
+fn merkle_path(txids: &[bitcoin::Txid], mut pos: usize) -> Vec<TxMerkleNode> {
+    let mut level: Vec<sha256d::Hash> = txids.iter().map(|t| t.to_raw_hash()).collect();
+    let mut path = Vec::new();
+    while level.len() > 1 {
+        if level.len() % 2 == 1 {
+            level.push(*level.last().unwrap());
+        }
+        path.push(TxMerkleNode::from_raw_hash(level[pos ^ 1]));
+        level = level
+            .chunks(2)
+            .map(|pair| {
+                let mut engine = sha256d::Hash::engine();
+                engine.input(pair[0].as_byte_array());
+                engine.input(pair[1].as_byte_array());
+                sha256d::Hash::from_engine(engine)
+            })
+            .collect();
+        pos /= 2;
+    }
+    path
 }
 
 /// The TFR file bytes of `transfer`.

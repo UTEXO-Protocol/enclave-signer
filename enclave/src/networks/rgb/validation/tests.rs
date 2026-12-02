@@ -229,6 +229,124 @@ fn rejects_a_consignment_with_a_terminals_map() {
     assert!(err.contains("deserialization failed"), "{err}");
 }
 
+/// A burn rgb-lib f4971e01 exported on signet, with the SPV proofs it fills:
+/// a rights seed, a mint of 10_000 and a burn of the whole mint.
+const SIGNET_BURN: &[u8] = include_bytes!("../../../../tests/fixtures/bfa_burn_750cb7a1.rgb");
+
+/// The headers of a fixture's witness blocks, one `height header_hex` per line.
+fn fixture_blocks(lines: &str) -> MinedBlocks {
+    let headers = lines
+        .lines()
+        .map(|line| {
+            let (height, header) = line.split_once(' ').expect("height and header");
+            let header = bitcoin::consensus::encode::deserialize_hex(header).expect("a header");
+            (height.parse().expect("a height"), header)
+        })
+        .collect();
+    MinedBlocks { headers }
+}
+
+/// The signet blocks that mined `SIGNET_BURN`'s witnesses.
+fn signet_burn_blocks() -> MinedBlocks {
+    fixture_blocks(include_str!(
+        "../../../../tests/fixtures/bfa_burn_750cb7a1.headers"
+    ))
+}
+
+/// Every other burn test runs on generated consignments. This one is what a
+/// real wallet sends, so a format or rule drift between rgb-lib and the
+/// enclave shows here first.
+#[test]
+fn accepts_a_burn_a_real_rgb_lib_wallet_exported() {
+    let validated = RgbValidator::new("signet")
+        .unwrap()
+        .validate_consignment(
+            SIGNET_BURN,
+            Some(&bind_all),
+            &signet_burn_blocks(),
+            &open_lists(),
+        )
+        .expect("the wallet's burn is valid");
+
+    assert_eq!(
+        validated.contract_id,
+        "rgb:m7OAJ5DV-1j3~wDk-Ue9zPZQ-uwLtQc1-DltZupb-UqfXm2s"
+    );
+    assert_eq!(validated.witness_txids.len(), 3);
+    let burn = validated.settling_transition.expect("the settling burn");
+    assert_eq!(burn.burned_asset_amount, Some(10_000));
+    let payee = hex::decode("436365AaB93332ad6555c78b6ab000FcEa95C2eB").unwrap();
+    assert_eq!(burn.burn_reason.expect("a reason")[12..], payee[..]);
+    let [lock] = &validated.mint_locks[..] else {
+        panic!("one mint lock, got {:?}", validated.mint_locks);
+    };
+    assert_eq!(lock.minted, 10_000);
+}
+
+/// The same burn read on the wrong network is refused.
+#[test]
+fn refuses_a_real_signet_burn_on_another_network() {
+    let err = error_of(validator().validate_consignment(
+        SIGNET_BURN,
+        Some(&bind_all),
+        &signet_burn_blocks(),
+        &open_lists(),
+    ));
+    assert!(err.contains("chain-network pair doesn't match"), "{err}");
+}
+
+/// A regtest burn rgb-lib f4971e01 exported, with its SPV proofs: a mint of 666,
+/// a burn of 199 with change, then a burn of the 467 change. Exporting the second
+/// burn keeps the split transfer of the first burn's bundle and conceals the
+/// first burn, as `accepts_a_burn_of_the_change_an_earlier_split_left` generates.
+const REGTEST_BURN_OF_CHANGE: &[u8] =
+    include_bytes!("../../../../tests/fixtures/bfa_burn_of_change.rgb");
+
+/// The EVM chain of the Bridge rgb-lib's tests deploy (anvil).
+const ANVIL_CHAIN_ID: u64 = 31337;
+
+fn bind_on_anvil(anchors: &[MintAnchor]) -> Result<BoundAnchors> {
+    Ok(BoundAnchors {
+        evm_chain_id: ANVIL_CHAIN_ID,
+        locks: anchors.iter().map(lock_for).collect(),
+    })
+}
+
+/// Bundles that commit more transitions than they disclose.
+fn concealing_bundles(bytes: &[u8]) -> usize {
+    let transfer = rgbstd::containers::Transfer::load(std::io::Cursor::new(bytes)).unwrap();
+    transfer
+        .bundles
+        .iter()
+        .filter(|wb| {
+            let committed: std::collections::BTreeSet<_> = wb.bundle.input_map.values().collect();
+            committed.len() > wb.bundle.known_transitions.len()
+        })
+        .count()
+}
+
+#[test]
+fn accepts_a_burn_of_change_whose_history_rgb_lib_concealed() {
+    assert_eq!(concealing_bundles(REGTEST_BURN_OF_CHANGE), 1);
+    let blocks = fixture_blocks(include_str!(
+        "../../../../tests/fixtures/bfa_burn_of_change.headers"
+    ));
+
+    let validated = validator()
+        .validate_consignment(
+            REGTEST_BURN_OF_CHANGE,
+            Some(&bind_on_anvil),
+            &blocks,
+            &open_lists(),
+        )
+        .expect("the burn of the change is valid");
+
+    let burn = validated.settling_transition.expect("the settling burn");
+    assert_eq!(burn.burned_asset_amount, Some(467));
+    let reason = hex::decode("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+    assert_eq!(burn.burn_reason.map(Vec::from), Some(reason.unwrap()));
+}
+
 /// Only a TFR file: the validated copy (VTF) and a contract (CON) are refused.
 #[test]
 fn rejects_other_containers() {
@@ -1742,7 +1860,6 @@ fn validate_without(bytes: &[u8], unproven: bitcoin::Txid) -> Result<ValidatedCo
     validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists())
 }
 
-#[cfg(rgb_to_evm)]
 fn display_bytes(txid: bitcoin::Txid) -> [u8; 32] {
     let mut bytes = bitcoin::hashes::Hash::to_byte_array(txid);
     bytes.reverse();

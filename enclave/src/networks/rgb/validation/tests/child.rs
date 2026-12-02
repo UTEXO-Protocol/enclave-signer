@@ -104,6 +104,16 @@ fn a_burn_validated_in_the_child_reads_as_in_process() {
     assert_eq!(reads.get(), 2, "the list is read here and for the child");
 }
 
+/// Two witness blocks at one height pass the checks the enclave runs on the
+/// child's verdict, and read as in process.
+#[test]
+fn a_burn_whose_witnesses_share_a_block_reads_the_same_in_the_child() {
+    let (bytes, chain, ..) = super::shapes::burn_in_a_shared_block();
+    let (here, there) = here_and_in_child(&bytes, &chain, &open_lists());
+    let (here, there) = (here.unwrap(), there.expect("the verdict passes"));
+    assert_same(&there, &here);
+}
+
 /// Each refusal comes back from a child with the code and the text it has
 /// here: a refusal of the child's own, or an error the enclave keeps.
 #[test]

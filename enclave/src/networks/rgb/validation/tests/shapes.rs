@@ -1,4 +1,5 @@
-//! Large and forged consignment shapes, and what rgb-lib does with them.
+//! Large, forged and uncommon consignment shapes, and what rgb-lib and the
+//! enclave do with them.
 
 use rgbstd::{Operation, Opout};
 
@@ -210,4 +211,147 @@ fn honest_burn(mut history: History, n: u16, transfers: usize) -> Vec<u8> {
     let inputs = units.iter().map(|unit| unit.outpoint).collect();
     history.commit_bundle(gen::bundle_of(vec![burn]), inputs, vec![gen::dust(4)]);
     history.consignment()
+}
+
+// ===== several witnesses, operations and contracts =====
+
+/// Two burns, each in its own bundle and witness tx: both bundles are
+/// terminal, so the inspection reads both, and only one could be released.
+#[test]
+fn refuses_two_burns_in_separate_witnesses() {
+    let (mut history, halves) = minted_in_halves();
+    let half = MINTED / 2;
+    let mut burns = Vec::new();
+    for units in halves {
+        let burn = history.burn_transition(units, half, Some(half), None);
+        burns.push(burn.id().to_string());
+        history.commit(vec![burn], vec![units.outpoint], vec![gen::dust(3)]);
+    }
+    let err = error_of(validate(&history.consignment()));
+    let refusal = |opid: &String| {
+        format!(
+            "the terminal operations carry 2 burns - a release settles exactly one, and {opid} \
+             is one of them"
+        )
+    };
+    assert!(
+        burns.iter().any(|opid| err.ends_with(&refusal(opid))),
+        "{err}"
+    );
+}
+
+/// A mint, a transfer and a burn of 60_000 of its units, with the transfer
+/// and the burn mined in one block, transfer first. Returns the consignment,
+/// its chain, the burn and the witness txids of each block.
+pub(super) fn burn_in_a_shared_block() -> (
+    Vec<u8>,
+    MinedBlocks,
+    gen::Committed,
+    Vec<Vec<bitcoin::Txid>>,
+) {
+    let (mut history, units) = minted();
+    let moved = history.transfer(units, MINTED);
+    let reason = Some(gen::burn_reason_for(PAYEE));
+    let burn = history.burn(moved, MINTED, Some(60_000), reason);
+    let blocks = vec![
+        vec![history.mints[0].witness_id],
+        vec![moved.outpoint.txid, burn.tx.compute_txid()],
+    ];
+    let mut transfer = history.as_transfer();
+    gen::prove_in_blocks(&mut transfer, &blocks);
+    (
+        gen::save(&transfer),
+        MinedBlocks::of_blocks(&blocks),
+        burn,
+        blocks,
+    )
+}
+
+/// Each witness of a block with two txs proves its place by a real merkle
+/// path, and both witness blocks name that one block.
+#[test]
+fn accepts_a_burn_whose_witnesses_share_a_block() {
+    let (bytes, chain, burn, blocks) = burn_in_a_shared_block();
+    let validated = validator()
+        .validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists())
+        .expect("witnesses may share a block");
+    let mut expected: Vec<_> = (1..)
+        .zip(&blocks)
+        .flat_map(|(height, txids)| {
+            let hash = chain.headers[&height].block_hash().to_byte_array();
+            txids
+                .iter()
+                .map(move |txid| (display_bytes(*txid), height, hash))
+        })
+        .collect();
+    let mut reported: Vec<_> = validated
+        .witness_blocks
+        .iter()
+        .map(|block| (block.txid, block.height, block.hash))
+        .collect();
+    expected.sort();
+    reported.sort();
+    assert_eq!(reported, expected);
+    assert_eq!(validated.settling_op_id, Some(gen::opid_bytes(burn.opid)));
+}
+
+/// rgb-lib gives each inspected witness one operation, the bundle of the
+/// asset. Any other count is refused rather than read in part.
+#[test]
+fn refuses_a_witness_inspected_with_other_than_one_operation() {
+    use rgb_lib::no_wallet::{RgbInspection, RgbOperationInfo};
+
+    let operation = RgbOperationInfo {
+        asset_id: "rgb:asset".into(),
+        committed_transition_count: 1,
+        committed_input_count: 1,
+        transitions: vec![inspected_transition(TypeOfTransition::Burn, vec![])],
+    };
+    let witness = |count: usize| RgbInspection {
+        txid: hex::encode(WITNESS),
+        close_method: rgb_lib::CloseMethod::OpretFirst,
+        commitment_hex: String::new(),
+        operations: vec![operation.clone(); count],
+    };
+    assert!(witness_summary(&witness(1), "bcrt:").is_ok());
+    for count in [0, 2] {
+        let err = witness_summary(&witness(count), "bcrt:")
+            .unwrap_err()
+            .to_string();
+        let refusal = format!(
+            "rgb-lib inspected {count} operations in witness {}, expected one",
+            hex::encode(WITNESS)
+        );
+        assert!(err.ends_with(&refusal), "{err}");
+    }
+}
+
+/// The burn's witness tx also commits a bundle of another contract: that
+/// contract is one more leaf of the MPC tree, which the burn's proof only
+/// passes by.
+#[test]
+fn accepts_a_burn_whose_witness_also_commits_another_contract() {
+    use amplify::ByteArray as _;
+    use rgbstd::rgbcore::commit_verify::mpc::{Message, ProtocolId};
+
+    let (mut history, units) = minted();
+    let reason = gen::burn_reason_for(PAYEE);
+    let transitions = history.burn_transitions(units, MINTED, Some(60_000), Some(reason));
+    let burn_opid = transitions.last().unwrap().id();
+    let other = (
+        ProtocolId::from_byte_array([0x0c; 32]),
+        Message::from_byte_array([0x0d; 32]),
+    );
+    history.commit_bundle_beside(
+        gen::bundle_of(transitions),
+        other,
+        vec![units.outpoint],
+        vec![gen::dust(4)],
+    );
+
+    let validated = validate(&history.consignment()).expect("a burn beside another contract");
+    let settling = validated.settling_transition.expect("the settling burn");
+    assert_eq!(settling.op_id, burn_opid.to_string());
+    assert_eq!(settling.burned_asset_amount, Some(60_000));
+    assert_eq!(settling.burn_reason, Some(reason));
 }
