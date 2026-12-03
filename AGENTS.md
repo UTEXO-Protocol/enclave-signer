@@ -339,10 +339,9 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
 - Bound frame bytes, field sizes, collection counts and aggregate work before
   allocation, decoding or expensive validation. Check arithmetic used for caps.
 - Account for all simultaneously live copies: encoded input, decoded objects,
-  queues, worker concurrency, caches, temporary files and child processes.
-  Enclave scratch files can use RAM, and each validator child of the burn
-  signer holds memory of its own. A per-field cap is not a process-memory
-  bound.
+  queues, worker concurrency, caches, temporary files and child processes
+  ([rules for a change](docs/runtime-limits.md#rules-for-a-change)). A
+  per-field cap is not a process-memory bound.
 - Bound request-controlled text before it reaches a log line or an error reply.
   A long log line can hold heap after its request ends.
 - Measure the memory model again when the code or dependency it describes
