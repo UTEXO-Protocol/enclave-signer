@@ -78,8 +78,9 @@ A behavior change is incomplete until its affected descriptions agree with it.
 - Code, comments, docs, the README and PR descriptions describe the current
   behavior. Do not write what was added, removed, renamed or retired, or how
   the code worked before; git keeps that history. Do not name a feature, flow,
-  setting or file that the code does not have. A PR description states the
-  behavior after the change, not earlier versions or attempts.
+  setting or file that the code does not have. A PR title and description
+  state the behavior after the change, not earlier versions or attempts;
+  update a stale one when the work changes.
 - A comment does not write out a value that the code defines elsewhere, that
   `limits set` can change, or that an image setting sets, nor a number
   computed from them. Name the constant, the runtime limit or the image
@@ -549,7 +550,6 @@ production role. Do not combine mutually exclusive features with
 - Lead the PR description with the concrete problem and resulting behavior.
   Include relevant tests, trust or compatibility changes and rollout needs.
 - Cite related issues or PRs in the PR description, not in the tree, where
-  they explain the requirement. Do not keep stale titles, descriptions or
-  claims from an earlier version of the work.
+  they explain the requirement.
 - State what remains unimplemented or unverified. Do not claim that guidance,
   a passing mock test or an attestation alone fixes a deployment.
