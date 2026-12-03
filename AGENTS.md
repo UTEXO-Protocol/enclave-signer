@@ -2,7 +2,8 @@
 
 These instructions apply to the whole repository and to every contributor or
 coding agent. They define how to change the project. They do not claim that
-every requirement below is already implemented.
+every requirement below is already implemented. If a branch breaks one, report
+the conflict and keep it visible until the implementation is fixed.
 
 ## Start with the current branch
 
@@ -194,10 +195,6 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   code, asset pins and protocol rules, which can legitimately change image
   measurements. Deployment measurements such as PCR3 can differ between
   members; preserve the separate rules that use them.
-
-These are design requirements, not a claim that every existing build meets
-them. If a branch still measures member-specific endpoints or credentials,
-report that conflict and keep it visible until the implementation is fixed.
 
 ## Attestation, identity and key custody
 
