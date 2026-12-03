@@ -342,7 +342,10 @@ fn rejects_net_amount_above_gross_minus_commission() {
         ..FakeEvm::default()
     };
     let e = verify(&p).unwrap_err().to_string();
-    assert!(e.contains("exceeds gross - commission"), "got: {e}");
+    assert!(
+        e.contains("netAmount (960) != gross - commission (950)"),
+        "got: {e}"
+    );
 }
 
 /// A mint issues exactly gross - commission (M5), and its deposit id hashes

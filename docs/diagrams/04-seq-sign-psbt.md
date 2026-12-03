@@ -46,7 +46,7 @@ sequenceDiagram
     Rpc-->>Evt: receipt / selected head / canonical block
     Evt->>Evt: receipt exists + status success
     Evt->>Evt: the ONE BridgeFundsIn from FUNDS_IN_CONTRACT with topic1 == funds_in_operation_id<br/>(none or two ⇒ REFUSE, other deposits ignored, no plain FundsIn fallback)
-    Evt->>Evt: topic1 operationId == funds_in_operation_id<br/>gross == amount, tokenCommission == commission<br/>netAmount ≤ gross − commission, u64 only
+    Evt->>Evt: topic1 operationId == funds_in_operation_id<br/>gross == amount, tokenCommission == commission<br/>netAmount == gross − commission, u64 only
     Evt->>Evt: receipt height ≤ selected head, canonical blockHash matches,<br/>revalidate head snapshot,<br/>missing head or receipt above head ⇒ REFUSE
     Evt-->>Srv: this deposit backs the request's amount
 

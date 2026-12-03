@@ -802,6 +802,10 @@ deployed.
   user locks the lockId that the bridge hands out, so the bridge must name
   the mint that pays the user. The depositor's wallet must check that before
   the lock ([mint flow](mint-flow.md#11-the-main-idea)).
+- **Fee-on-transfer tokens.** A mint issues exactly the deposit amount less
+  the commission (M5). The Bridge records the amount it actually received, so
+  a token that takes a fee on transfer nets less, and the mint signer refuses
+  every deposit of it. The pinned token must not take such a fee.
 - **Fee after the lock.** The mint transaction cannot change after the lock,
   and no fee bump is implemented. It must confirm at its original fee.
 - **Spent state.** The mint signer does not see which RGB state an input
