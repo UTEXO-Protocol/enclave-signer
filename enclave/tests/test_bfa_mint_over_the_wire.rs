@@ -76,6 +76,9 @@ const BEFORE_BLOCK: u64 = 110;
 const LOCK_BLOCK: u64 = 100;
 const BRIDGE_FUNDS: u64 = 10_000;
 const BRIDGE_CHANGE: u64 = 9_700;
+/// What a mint of `Shape::MovesRightBesideVanilla` pays our Vanilla output,
+/// out of the bridge change.
+const VANILLA_SATS: u64 = 500;
 /// A witness mint's change: the right's sats less the witness output and the fee.
 const WITNESS_BRIDGE_CHANGE: u64 = BRIDGE_FUNDS - DEFAULT_MINT_WITNESS_SAT - 300;
 const AUX_FUNDS: u64 = 2_000;
@@ -107,6 +110,21 @@ fn colored_key(keys: &KeyManager) -> (XOnlyPublicKey, DerivationPath) {
     let path = DerivationPath::from(vec![
         ChildNumber::from_hardened_idx(86).unwrap(),
         ChildNumber::from_hardened_idx(827167).unwrap(),
+        ChildNumber::from_hardened_idx(0).unwrap(),
+        child[0],
+        child[1],
+    ]);
+    (xonly, path)
+}
+
+/// Our Vanilla key at m/86'/1'/0'/0/0, the account the plain-BTC path signs.
+fn vanilla_key(keys: &KeyManager) -> (XOnlyPublicKey, DerivationPath) {
+    let child = [ChildNumber::from(0), ChildNumber::from(0)];
+    let sk = keys.derive_btc_child(AccountType::Vanilla, &child).unwrap();
+    let xonly = XOnlyPublicKey::from_keypair(&Keypair::from_secret_key(&Secp256k1::new(), &sk)).0;
+    let path = DerivationPath::from(vec![
+        ChildNumber::from_hardened_idx(86).unwrap(),
+        ChildNumber::from_hardened_idx(1).unwrap(),
         ChildNumber::from_hardened_idx(0).unwrap(),
         child[0],
         child[1],
@@ -227,6 +245,9 @@ enum Shape {
     /// Moves a second right on the spent UTXO to this vout by a second
     /// transition, as rgb-lib moves other state of the UTXO it spends.
     MovesRightTo(u32),
+    /// [`Shape::MovesRightTo`] in a tx that pays an output of our Vanilla
+    /// account on vout 1, before the bridge change.
+    MovesRightBesideVanilla(u32),
 }
 
 /// Issues a BFA asset, with `reject_list` if any. The issuer seeds its right
@@ -253,7 +274,7 @@ fn issue_and_mint(
     };
     // A mint spends one input, so the right it moves shares its UTXO.
     let seeded_vouts: &[u32] = match shape {
-        Shape::MovesRightTo(_) => &[1, 1],
+        Shape::MovesRightTo(_) | Shape::MovesRightBesideVanilla(_) => &[1, 1],
         Shape::Plain | Shape::KeepsRight => &[1],
     };
     let seed = history.send_rights(genesis_right, seeded_vouts, vec![], vec![seeded_to]);
@@ -268,13 +289,23 @@ fn issue_and_mint(
     let extra = aux
         .map(|aux| vec![OutPoint::new(aux.funding.compute_txid(), 0)])
         .unwrap_or_default();
-    let (to, outputs) = pay(payee, &user_funding, bridge_spk);
+    let (to, mut outputs) = pay(payee, &user_funding, bridge_spk);
+    if let Shape::MovesRightBesideVanilla(_) = shape {
+        let keys = KeyManager::from_seed(SEED, Network::Regtest).unwrap();
+        let change = outputs.last_mut().expect("the bridge change");
+        change.value -= Amount::from_sat(VANILLA_SATS);
+        let vanilla = TxOut {
+            value: Amount::from_sat(VANILLA_SATS),
+            script_pubkey: bridge_address(vanilla_key(&keys).0),
+        };
+        outputs.insert(0, vanilla);
+    }
     let mint = match shape {
         Shape::Plain => history.mint(right, issued, BEFORE_BLOCK, to, extra, outputs),
         Shape::KeepsRight => {
             history.mint_keeping_right(right, issued, BEFORE_BLOCK, to, extra, outputs)
         }
-        Shape::MovesRightTo(vout) => {
+        Shape::MovesRightTo(vout) | Shape::MovesRightBesideVanilla(vout) => {
             history.mint_moving_right(right, issued, BEFORE_BLOCK, to, rights[1], vout, outputs)
         }
     };
@@ -525,6 +556,12 @@ fn build_issuing(
     let change = psbt.outputs.len() - 1;
     psbt.outputs[change].tap_internal_key = Some(our);
     psbt.outputs[change].tap_key_origins.insert(our, origin);
+    if let Shape::MovesRightBesideVanilla(_) = shape {
+        let (vanilla, path) = vanilla_key(&keys);
+        let origin = (vec![], (*keys.master_fingerprint(), path));
+        psbt.outputs[1].tap_internal_key = Some(vanilla);
+        psbt.outputs[1].tap_key_origins.insert(vanilla, origin);
+    }
 
     Built { psbt, deposit }
 }
@@ -1076,6 +1113,33 @@ fn refuses_a_mint_that_moves_other_state_off_the_bridge_outputs() {
         let want = "neither a move of state to this enclave's own outputs";
         assert!(refusal.contains(want), "vout {vout}: {refusal}");
     }
+}
+
+/// M9 with the owned-output resolver the server wires in. The mint tx pays an
+/// output of our Vanilla account on vout 1 and the bridge change on vout 2.
+/// With the second right on the change, the mint is signed. On the Vanilla
+/// output it is refused: the plain-BTC path signs a Vanilla input and reads no
+/// RGB data. The output is the enclave's own, so only its account refuses it.
+#[test]
+fn refuses_a_mint_that_moves_a_right_to_our_vanilla_output() {
+    let on_change = build_on(
+        None,
+        None,
+        Shape::MovesRightBesideVanilla(2),
+        Payee::Blinded,
+    );
+    let (_, inputs_signed) = signed_psbt(&drive(&on_change)).expect("the right stays Colored");
+    assert_eq!(inputs_signed, 1);
+
+    let on_vanilla = build_on(
+        None,
+        None,
+        Shape::MovesRightBesideVanilla(1),
+        Payee::Blinded,
+    );
+    let refusal = refusal(&drive(&on_vanilla));
+    let want = "neither a move of state to this enclave's own outputs";
+    assert!(refusal.contains(want), "{refusal}");
 }
 
 fn build_listed() -> Built {
