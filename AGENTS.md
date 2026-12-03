@@ -545,8 +545,6 @@ production role. Do not combine mutually exclusive features with
 
 - Review the whole final diff, including comments, docs, generated provenance,
   manifests, lockfiles, feature gates and scripts.
-- Confirm that the spec, implementation, tests and deployment instructions
-  describe the same behavior, or clearly identify the remaining gap.
 - Lead the PR description with the concrete problem and resulting behavior.
   Include relevant tests, trust or compatibility changes and rollout needs.
 - Cite related issues or PRs in the PR description, not in the tree, where
