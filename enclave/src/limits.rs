@@ -127,9 +127,9 @@ limits! {
     first_bytes_timeout_secs: crate::egress::FIRST_BYTES_TIMEOUT.as_secs(), 1, 3_600;
     /// Time for one EVM JSON-RPC call. Without a timeout, a hung RPC blocks the
     /// worker thread for ever: `block_on` has no deadline, and alloy and reqwest
-    /// set no timeout of their own. The ingress deadline does not cancel this
-    /// work, so a few stalls can hold all the workers. The value of the image
-    /// covers a healthy fetch through loopback, vsock and the RPC.
+    /// set no timeout of their own. A sign request also ends each call before its
+    /// deadline. The image value covers a healthy fetch through loopback, vsock
+    /// and the RPC.
     evm_rpc_timeout_secs: 15, 1, 3_600;
     /// Entries of a reject list. Over this value the enclave refuses each
     /// request that reads the list. The list is append-only, so it cannot get
@@ -223,11 +223,10 @@ impl Limits {
     /// Refuses values outside their range, or that do not fit each other.
     pub fn check(&self) -> Result<(), String> {
         self.check_ranges()?;
-        // The deadline stops the reads and writes of the request socket, but
-        // not the network calls of the enclave, beside the EVM calls that
-        // answer a validator child. So a longer network timeout lets one
-        // stalled call hold a worker past the deadline, and the request loses
-        // its reply. A longer idle timeout never applies.
+        // The deadline stops the request socket and the EVM calls of a sign
+        // request, but no other network call: a longer timeout lets one stalled
+        // call hold a worker past the deadline. A longer idle timeout never
+        // applies.
         for (name, secs) in self.per_call_timeouts() {
             if secs > self.total_request_timeout_secs {
                 return Err(format!(

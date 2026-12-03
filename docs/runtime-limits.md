@@ -121,9 +121,11 @@ refuses the request and changes nothing.
 - Each value must be in its range.
 - Each per-call timeout must be at most `total_request_timeout_secs`:
   `io_idle_timeout_secs`, `first_bytes_timeout_secs` and `evm_rpc_timeout_secs`.
-  The deadline does not stop a network call of the enclave, so a longer network
-  timeout lets one stalled call hold a worker past the deadline. With the image
-  timeouts, a deadline below 15 s also needs a lower `evm_rpc_timeout_secs`.
+  The EVM RPC calls of a sign request end 2 s before the deadline, which leaves
+  time to parse the last response. No other network call ends at the deadline,
+  so a longer timeout lets one stalled call hold a worker past it. With the
+  image timeouts, a deadline below 15 s also needs a lower
+  `evm_rpc_timeout_secs`.
 - `mint_replay_ttl_secs` must be above `total_request_timeout_secs`, so an entry
   outlives the request that made it.
 - The densest consignment at `max_consignment_bytes` must fit the heap of a frame

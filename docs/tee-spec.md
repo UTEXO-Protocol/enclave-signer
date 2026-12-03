@@ -129,11 +129,11 @@ version field. Each connection carries one request.
 - Each socket read or write can block for `io_idle_timeout_secs`. The socket
   deadline `total_request_timeout_secs` starts when the connection is
   accepted, time in the queue included.
-- The socket deadline does not cancel the work of a handler, with one
-  exception: the burn signer ends its validator child before the deadline
-  ([validator child](#validator-child-burn-signer)). Other work, such as the
-  fascia inspection of the mint signer or a slow RPC call, can go on after
-  the deadline; its reply is then lost.
+- The socket deadline does not cancel the work of a handler, with two
+  exceptions: the burn signer's validator child
+  ([validator child](#validator-child-burn-signer)) and the EVM RPC calls of a
+  sign request both end `RESPONSE_MARGIN` before it, which leaves time to
+  parse the last response. Other work can go on after the deadline; its reply is then lost.
 
 ### Validator child (burn signer)
 
@@ -793,9 +793,8 @@ deployed.
   min-difficulty blocks at almost no cost, and they count for depth and
   freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
   the same rule. The signets and regtest check no proof of work (section 7).
-- **Request deadline.** The socket deadline cancels no work of a handler
-  other than the validator child of the burn signer. A handler with slow RPC
-  calls can run past it.
+- **Request deadline.** Apart from the validator child and the EVM RPC calls,
+  the socket deadline cancels no work of a handler.
 - **Build reproducibility.** CI does not pin the Docker and BuildKit versions
   ([building.md](building.md#reproducibility)).
 - **Contract integration.** The Bridge must derive RGB deposit ids as the
