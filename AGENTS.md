@@ -251,8 +251,8 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   routes separately; keep their destination and payload bindings equivalent
   where the protocol requires it.
 - Decode the LayerZero `extraOptions` of a release before signing it, and allow
-  only known gas-only forms. A native drop, compose option or `lzReceive` value
-  moves native tokens that the burn did not name.
+  only the gas-only forms of the
+  [burn flow](docs/burn-flow.md#stage-4---is-the-calldata-correct).
 - Select an EVM deposit by the protocol's identity and require an unambiguous
   match. Do not assume the first receipt log is the intended deposit.
   Preserve successful-receipt, finality-head and canonical-block checks.
