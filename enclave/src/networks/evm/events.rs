@@ -223,27 +223,20 @@ pub fn verify_funds_in_event(
     check_eq("amount", gross, expected_gross_amount)?;
     check_eq("tokenCommission", commission, expected_commission)?;
 
-    // Bounded, not equal. The Bridge credits the measured balance delta and
-    // `amount` stays nominal, so a fee-on-transfer token nets less
-    // (`Bridge` fee-on-transfer balance delta). Only a `net` that is too high is unsafe.
-    let max_net = gross.checked_sub(commission).ok_or_else(|| {
+    // Equal, not bounded. A mint issues exactly gross - commission (M5), and
+    // its deposit id hashes that amount. A deposit that nets less, as a
+    // fee-on-transfer token does, backs no mint, so refuse it before any RGB
+    // work.
+    let expected_net = gross.checked_sub(commission).ok_or_else(|| {
         EnclaveError::CrossCheck(format!(
             "BridgeFundsIn commission ({commission}) exceeds gross amount ({gross})"
         ))
     })?;
-    if net > max_net {
+    if net != expected_net {
         return Err(EnclaveError::CrossCheck(format!(
-            "BridgeFundsIn netAmount ({net}) exceeds gross - commission ({max_net}) - refusing \
-             to sign a mint for more than the deposit backs"
+            "BridgeFundsIn netAmount ({net}) != gross - commission ({expected_net}) - a mint \
+             issues exactly gross - commission, so this deposit backs no mint"
         )));
-    }
-    if net < max_net {
-        tracing::warn!(
-            net,
-            max_net,
-            "BridgeFundsIn netAmount is below gross - commission; expected only for a \
-             fee-on-transfer token, where the Bridge credits the measured balance delta"
-        );
     }
 
     // 8. Canonical inclusion, with the same tagged head rechecked afterward.
