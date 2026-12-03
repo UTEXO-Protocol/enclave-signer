@@ -148,9 +148,8 @@ A behavior change is incomplete until its affected descriptions agree with it.
   not automatically authorize weaker seed custody, raw signing or mock
   attestation.
 - Every signer build has the in-enclave header chain, and a burn proves every
-  witness in it. Do not add a path that trusts an indexer for witness status. A
-  public-Signet image checks no proof of work, so it must resolve to a
-  Development policy, never to Production.
+  witness in it. A public-Signet image checks no proof of work, so it must
+  resolve to a Development policy, never to Production.
 
 ## Common EIFs and independent federation RPCs
 
