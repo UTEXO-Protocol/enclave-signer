@@ -312,10 +312,8 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   commitment rules together. For refill, preserve custody of the rights and
   its separate limits. Do not generalize away documented witness-recipient or
   spent-state limitations.
-- A mint's lock names one Bitcoin transaction: `LockId` commits the mint OpId
-  and the txid. After the lock, no path may change that transaction by RBF, a
-  rebuild or batching. A retry uses the same PSBT. Only a CPFP child can raise
-  the fee.
+- No path may change a mint's Bitcoin transaction after its lock
+  ([mint flow](docs/mint-flow.md#the-mint-transaction-cannot-change-after-the-lock)).
 - Derive fees and output budgets from the transaction actually signed.
   Signature merging must not change ownership classification or bypass
   caps, sighash rules or output-key checks.
