@@ -662,6 +662,33 @@ mod early_bridge_checks {
         }
     }
 
+    /// A stalled RPC call of the deposit check ends before the request
+    /// deadline, not one `evm_rpc_timeout_secs` later, so it frees the worker
+    /// in time to write the refusal.
+    #[test]
+    fn a_stalled_deposit_rpc_ends_before_the_request_deadline() {
+        use std::time::{Duration, Instant};
+        let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut ctx = context(&Arc::new(AtomicUsize::new(0)));
+        ctx.launch.get_mut().unwrap().evm_rpc_client =
+            Some(Box::new(crate::test_support::stalled_evm_client(&stalled)));
+        let started = Instant::now();
+        let deadline = started + crate::conn::RESPONSE_MARGIN + Duration::from_millis(500);
+        let err = handle_sign(&ctx, request(), deadline)
+            .map(|(response, _)| response)
+            .unwrap_err();
+        assert!(
+            Instant::now() < deadline,
+            "the refusal came {:?} after the start",
+            started.elapsed()
+        );
+        assert!(
+            err.to_string()
+                .contains("did not end before the request deadline"),
+            "{err}"
+        );
+    }
+
     /// The replay key takes the asset from the pin.
     #[test]
     fn duplicate_rejects_before_deposit_rpc_and_rgb() {
