@@ -176,8 +176,7 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   not terminate the enclave's authenticated connection. In the enclave, a
   forwarder for a TLS endpoint must accept only a connection that starts with a
   TLS handshake.
-- Separate image identity from runtime endpoint policy. Preserve independent
-  verification of the approved host and CA with
+- Preserve independent verification of the approved host and CA with
   `--expect-evm-rpc-host` and `--expect-evm-rpc-ca-sha256`.
   Do not learn expected values from the signer being checked.
 - An attested policy authenticates only the endpoint fields it commits. It
