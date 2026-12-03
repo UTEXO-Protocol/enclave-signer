@@ -186,7 +186,7 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
 - Apply the same image/runtime separation to the mainnet and public-Signet
   profiles. Endpoint approval belongs to the independently approved deployment
   configuration; do not introduce an operator signing-key system as part of
-  endpoint configuration. Preserve runtime TLS and launch validation.
+  endpoint configuration. Preserve launch validation.
   Where the attested policy commits no endpoint fields, it cannot show which
   endpoints a signer uses. Document that limit; do not describe PCR verification
   or successful TLS as endpoint approval.
