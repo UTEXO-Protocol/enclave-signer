@@ -319,10 +319,10 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   not use live fee estimates: they can strand an already funded request.
 - Place every witness only from the SPV proof its consignment carries,
   checked by rgb-lib against a header of the enclave's own chain. Look no
-  transaction up, and serve no header short of the confirmation depth. Check
-  header ancestry, network rules, difficulty, chainwork, timestamps,
-  confirmations and freshness as required by that network. Test reorgs and
-  boundary cases.
+  transaction up, and serve no header short of the confirmation depth. Keep
+  the header checks of each network
+  ([header chain](docs/tee-spec.md#7-bitcoin-header-chain-spv)). Test reorgs
+  and boundary cases.
 - The SPV checkpoint is a trust anchor. A release build uses only the
   compiled-in value. The parent and the operator must not be able to set it.
 - Preserve the validated chain view until key use, or revalidate under the
