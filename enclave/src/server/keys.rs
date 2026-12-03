@@ -128,7 +128,7 @@ pub(super) fn handle_initialize(
             evm_uncompressed_pub: keys.evm_uncompressed_pub.to_vec(),
             chain_id: ctx.bridge_config.chain_id,
             bridge_contract: ctx.bridge_config.bridge_contract.to_vec(),
-            rgb_asset_id: ctx.bridge_config.rgb_asset_id.clone(),
+            rgb_asset_id: ctx.bridge_config.rgb_asset_id.to_string(),
             evm_gas_tx_uncompressed_pub: keys.evm_gas_tx_uncompressed_pub.to_vec(),
             evm_gas_tx_address: keys.evm_gas_tx_address.to_vec(),
         })),
@@ -168,7 +168,7 @@ pub(super) fn build_public_keys_response(
         evm_uncompressed_pub: keys.evm_uncompressed_pub.to_vec(),
         chain_id: cfg.chain_id,
         bridge_contract: cfg.bridge_contract.to_vec(),
-        rgb_asset_id: cfg.rgb_asset_id.clone(),
+        rgb_asset_id: cfg.rgb_asset_id.to_string(),
         evm_gas_tx_uncompressed_pub: keys.evm_gas_tx_uncompressed_pub.to_vec(),
         evm_gas_tx_address: keys.evm_gas_tx_address.to_vec(),
     }

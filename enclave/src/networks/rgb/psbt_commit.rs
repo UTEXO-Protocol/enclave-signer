@@ -17,8 +17,6 @@
 //! can read. The rule ids (F3-F6, M9) are those of `docs/mint-flow.md`
 //! section 5.
 
-use std::str::FromStr;
-
 use bitcoin::psbt::Psbt;
 use bitcoin::Transaction;
 use rgb_lib::no_wallet::{inspect_fascia, RgbInputInfo, RgbInspection, RgbOutputInfo};
@@ -66,21 +64,15 @@ pub struct Pin {
 }
 
 impl Pin {
-    /// The pins of this image, or a refusal when `RGB_ASSET_ID` is unset or
-    /// not a contract id.
+    /// The pins of this image, or a refusal when `RGB_ASSET_ID` is unset. The
+    /// launch read the id ([`crate::config::AssetPin`]).
     pub fn of(cfg: &BridgeConfig) -> Result<Self> {
-        if cfg.rgb_asset_id.is_empty() {
-            return Err(EnclaveError::CrossCheck(
+        let contract = cfg.rgb_asset_id.contract().ok_or_else(|| {
+            EnclaveError::CrossCheck(
                 "asset-identity pin missing: RGB_ASSET_ID is not configured - refusing to sign \
                  for an unpinned asset"
                     .into(),
-            ));
-        }
-        let contract = ContractId::from_str(&cfg.rgb_asset_id).map_err(|e| {
-            EnclaveError::CrossCheck(format!(
-                "RGB_ASSET_ID {} is not a contract id: {e}",
-                cfg.rgb_asset_id
-            ))
+            )
         })?;
         Ok(Self {
             contract,

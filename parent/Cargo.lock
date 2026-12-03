@@ -2825,7 +2825,7 @@ dependencies = [
 [[package]]
 name = "federated-signer-proto"
 version = "0.1.0"
-source = "git+ssh://git@github-federated-signer/UTEXO-Protocol/federated-signer-proto.git?rev=1428f8b963fa70ad1a18a3e0ad444eff803be471#1428f8b963fa70ad1a18a3e0ad444eff803be471"
+source = "git+ssh://git@github-federated-signer/UTEXO-Protocol/federated-signer-proto.git?rev=a3825c82fee8cd1f574fe329b832a94ca75b2de6#a3825c82fee8cd1f574fe329b832a94ca75b2de6"
 dependencies = [
  "bytes",
  "prost",

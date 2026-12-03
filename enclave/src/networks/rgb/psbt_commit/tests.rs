@@ -510,20 +510,13 @@ fn refuses_bundle_of_unpinned_contract() {
     );
 }
 
+/// The launch reads the pin (`AssetPin`), so the only refusal left here is no pin.
 #[test]
-fn refuses_a_missing_or_invalid_pin() {
+fn refuses_a_missing_pin() {
     assert!(Pin::of(&BridgeConfig::default())
         .unwrap_err()
         .to_string()
         .contains("pin missing"));
-    let cfg = BridgeConfig {
-        rgb_asset_id: "rgb:not-a-contract".into(),
-        ..BridgeConfig::default()
-    };
-    assert!(Pin::of(&cfg)
-        .unwrap_err()
-        .to_string()
-        .contains("is not a contract id"));
 }
 
 // ===== F5: the tx commits exactly the bundles the fascia discloses =====

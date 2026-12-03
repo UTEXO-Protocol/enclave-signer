@@ -81,7 +81,10 @@ fn config() -> BridgeConfig {
     BridgeConfig {
         chain_id: 1,
         bridge_contract: [0xAA; ADDRESS_LEN],
-        rgb_asset_id: "ignored-by-evm-validation".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         gas_tx_allowed_to: None,
         ..Default::default()
     }

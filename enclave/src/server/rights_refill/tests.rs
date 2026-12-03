@@ -156,10 +156,9 @@ fn with_metadata(
     psbt
 }
 
-fn request(history: &History, refill: &Committed) -> SignRightsRefillRequest {
+fn request(refill: &Committed) -> SignRightsRefillRequest {
     SignRightsRefillRequest {
         psbt_bytes: refill.psbt.serialize(),
-        asset_id: history.contract_id.to_string(),
         fascia: refill.fascia_bytes(),
     }
 }
@@ -170,7 +169,7 @@ fn context(asset_id: &str) -> ServerContext {
     let state = EnclaveState::new(Network::Testnet);
     state.initialize_from_seed(SEED).unwrap();
     let config = BridgeConfig {
-        rgb_asset_id: asset_id.into(),
+        rgb_asset_id: crate::config::AssetPin::parse(asset_id).unwrap(),
         ..BridgeConfig::default()
     };
     ServerContext::new(state, config, crate::test_support::regtest_header_chain())
@@ -185,7 +184,7 @@ fn signs(shape: Shape) {
     let keys = fx::km();
     let (history, refill) = build(&keys, &shape);
     let ctx = context(&history.contract_id.to_string());
-    let response = sign(&ctx, request(&history, &refill)).unwrap();
+    let response = sign(&ctx, request(&refill)).unwrap();
     let Some(Response::SignedPsbt(signed)) = response.response else {
         panic!("expected a signed PSBT, got {response:?}");
     };
@@ -212,7 +211,7 @@ fn a_refill_through_dispatch_stays_within_the_request_bound() {
         || {
             let ctx = context(&history.contract_id.to_string());
             let request = EnclaveRequest {
-                request: Some(Request::SignRightsRefill(request(&history, &psbt))),
+                request: Some(Request::SignRightsRefill(request(&psbt))),
             };
             let mut wire = Vec::new();
             crate::framing::write_message(&mut wire, &request).unwrap();
@@ -239,9 +238,7 @@ fn refusal(shape: Shape) -> String {
     let keys = fx::km();
     let (history, refill) = build(&keys, &shape);
     let ctx = context(&history.contract_id.to_string());
-    sign(&ctx, request(&history, &refill))
-        .unwrap_err()
-        .to_string()
+    sign(&ctx, request(&refill)).unwrap_err().to_string()
 }
 
 #[test]
@@ -310,7 +307,7 @@ fn refuses_a_refill_without_its_fascia() {
     let keys = fx::km();
     let (history, refill) = build(&keys, &Shape::rights(2));
     let ctx = context(&history.contract_id.to_string());
-    let mut req = request(&history, &refill);
+    let mut req = request(&refill);
     req.fascia.clear();
     let err = sign(&ctx, req).unwrap_err().to_string();
     assert!(err.contains("fascia required"), "{err}");
@@ -325,7 +322,7 @@ fn refuses_a_refill_whose_fascia_is_of_another_tx() {
     let ctx = context(&history.contract_id.to_string());
     let req = SignRightsRefillRequest {
         fascia: seed.fascia_bytes(),
-        ..request(&history, &refill)
+        ..request(&refill)
     };
     let err = sign(&ctx, req).unwrap_err();
     assert!(
@@ -340,9 +337,9 @@ fn refuses_the_thirteenth_refill_in_an_hour() {
     let (history, refill) = build(&keys, &Shape::rights(2));
     let ctx = context(&history.contract_id.to_string());
     for _ in 0..MAX_REFILLS_PER_HOUR {
-        sign(&ctx, request(&history, &refill)).unwrap();
+        sign(&ctx, request(&refill)).unwrap();
     }
-    let err = sign(&ctx, request(&history, &refill)).unwrap_err();
+    let err = sign(&ctx, request(&refill)).unwrap_err();
     assert!(err.to_string().contains("rate limit"), "{err}");
 }
 
@@ -355,11 +352,11 @@ fn a_gate_refusal_does_not_count_against_the_rate_limit() {
     let mut junk = refill.clone();
     junk.psbt.unsigned_tx.output[1].script_pubkey = fx::foreign_address(0xB1);
     for _ in 0..MAX_REFILLS_PER_HOUR + 1 {
-        let err = sign(&ctx, request(&history, &junk)).unwrap_err();
+        let err = sign(&ctx, request(&junk)).unwrap_err();
         assert!(err.to_string().contains("does not derive"), "{err}");
     }
     for _ in 0..MAX_REFILLS_PER_HOUR {
-        sign(&ctx, request(&history, &refill)).unwrap();
+        sign(&ctx, request(&refill)).unwrap();
     }
 }
 
@@ -367,18 +364,18 @@ fn a_gate_refusal_does_not_count_against_the_rate_limit() {
 #[test]
 fn a_refusal_past_the_gate_counts_against_the_rate_limit() {
     let keys = fx::km();
-    let (history, refill) = build(&keys, &Shape::rights(2));
+    let (_, refill) = build(&keys, &Shape::rights(2));
     let other = History::issue(Issue::new(1, [0xB9; 20], vec![gen::outpoint(0xA9, 0)]));
     let ctx = context(&other.contract_id.to_string());
     for _ in 0..MAX_REFILLS_PER_HOUR {
-        let err = sign(&ctx, request(&history, &refill)).unwrap_err();
+        let err = sign(&ctx, request(&refill)).unwrap_err();
         assert!(
             err.to_string()
                 .contains("no transition of the pinned RGB_ASSET_ID"),
             "{err}"
         );
     }
-    let err = sign(&ctx, request(&history, &refill)).unwrap_err();
+    let err = sign(&ctx, request(&refill)).unwrap_err();
     assert!(err.to_string().contains("rate limit"), "{err}");
 }
 
@@ -388,6 +385,6 @@ fn refuses_before_any_check_while_the_key_is_not_ready() {
     let (history, refill) = build(&keys, &Shape::rights(2));
     let mut ctx = context(&history.contract_id.to_string());
     ctx.state = EnclaveState::new(Network::Testnet);
-    let err = sign(&ctx, request(&history, &refill)).unwrap_err();
+    let err = sign(&ctx, request(&refill)).unwrap_err();
     assert!(matches!(err, EnclaveError::KeyNotInitialized), "{err}");
 }

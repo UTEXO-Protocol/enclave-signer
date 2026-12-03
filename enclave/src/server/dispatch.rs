@@ -238,7 +238,7 @@ pub(super) fn dispatch(
 
 /// The most bytes of an error text that dispatch logs and returns, the full
 /// length after a cut included. A text can quote request data, such as a
-/// declared asset id. The log formatter keeps a buffer as large as the
+/// request field. The log formatter keeps a buffer as large as the
 /// longest line it wrote on each thread. So a long line would hold heap
 /// after its request ends (`memory.rs`).
 pub(crate) const MAX_ERROR_TEXT_BYTES: usize = 1024;
@@ -277,7 +277,7 @@ fn error_response(code: u32, e: &EnclaveError) -> EnclaveResponse {
 mod error_text_tests {
     use super::*;
 
-    /// A long error text, here an asset id the request declares, is cut to
+    /// A long error text, here one that quotes a request field, is cut to
     /// its limit before dispatch logs or returns it. A cut never splits a
     /// character, and a cut text stays as it is.
     #[test]
@@ -286,11 +286,11 @@ mod error_text_tests {
         assert_eq!(error_text(&short), short.to_string());
 
         for filler in ["a", "\u{00e9}", "\u{1f600}"] {
-            let declared = filler.repeat(4 * 1024 * 1024 / filler.len());
+            let field = filler.repeat(4 * 1024 * 1024 / filler.len());
             // The text before the filler puts byte `MAX_ERROR_TEXT_BYTES`
             // inside a character of each multibyte filler, so the cut must
             // move back. The assert below checks this.
-            let e = EnclaveError::CrossCheck(format!("RGB source declares x{declared}"));
+            let e = EnclaveError::CrossCheck(format!("RGB source declares x{field}"));
             if filler.len() > 1 {
                 assert!(!e.to_string().is_char_boundary(MAX_ERROR_TEXT_BYTES));
             }

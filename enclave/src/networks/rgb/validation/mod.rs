@@ -14,7 +14,7 @@
 //! - `consignment.rs`: read rgb-lib's inspection of the accepted file into
 //!   plain shapes.
 //! - `types.rs`: those shapes.
-//! - `asset_bind.rs`: bind the validated asset id to the operator pin.
+//! - `asset_bind.rs`: the asset a burn validation expects, the operator pin.
 //! - `bfa.rs`: the BFA mint claims and their binding to EVM locks by lockId.
 //! - `reject_list.rs`: the entries of the issuer's reject list and the
 //!   resolver that reads the list rgb-lib names.
@@ -40,7 +40,7 @@ mod witness;
 #[cfg(test)]
 mod tests;
 
-pub use asset_bind::{assert_asset_binding, expected_asset, AssetBindMode};
+pub use asset_bind::pinned_asset;
 pub use bfa::{decode_opid, lock_id, AnchorBinder, BoundAnchors, MintAnchor, VerifiedLock};
 #[cfg(all(rgb_to_evm, unix, any(test, debug_assertions, not(feature = "vsock"))))]
 pub use child::run_if_test_child;

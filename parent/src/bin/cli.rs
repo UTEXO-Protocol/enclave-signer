@@ -76,9 +76,6 @@ enum Command {
         /// RGB consignment amount (smallest unit)
         #[arg(long, default_value = "0")]
         rgb_amount: u64,
-        /// RGB asset identifier
-        #[arg(long, default_value = "")]
-        rgb_asset_id: String,
         /// Pre-extracted calldata amount
         #[arg(long, default_value = "0")]
         calldata_amount: u64,
@@ -112,9 +109,6 @@ enum Command {
         /// Mark EVM event as finalized
         #[arg(long)]
         evm_event_finalized: bool,
-        /// RGB asset identifier associated with the transfer
-        #[arg(long, default_value = "")]
-        rgb_asset_id: String,
         /// Hex-encoded rgb-lib fascia of the PSBT's tx
         #[arg(long, default_value = "")]
         fascia: String,
@@ -570,7 +564,6 @@ fn main() {
             chain_id,
             proxy_contract,
             rgb_amount,
-            rgb_asset_id,
             calldata_amount,
             calldata_commission,
             consignment_valid,
@@ -595,7 +588,6 @@ fn main() {
                 deadline,
                 consignment_valid,
                 rgb_amount,
-                rgb_asset_id,
                 chain_id,
                 proxy_contract: proxy,
                 calldata_amount,
@@ -622,7 +614,6 @@ fn main() {
             evm_funds_in_operation_id,
             evm_event_valid,
             evm_event_finalized,
-            rgb_asset_id,
             fascia,
         } => {
             let psbt_bytes = match hex::decode(&psbt) {
@@ -678,7 +669,6 @@ fn main() {
                 evm_recipient: vec![],
                 evm_commission,
                 psbt_bytes,
-                rgb_asset_id,
                 fascia,
             };
             match client.sign_psbt(req) {

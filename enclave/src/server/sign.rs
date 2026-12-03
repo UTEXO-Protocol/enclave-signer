@@ -485,7 +485,7 @@ fn operation_key(
     source: &SourceNetwork,
     destination: &DestinationNetwork,
 ) -> Option<[u8; 32]> {
-    let (SourceNetwork::EvmSource(source), DestinationNetwork::RgbDestination(destination)) =
+    let (SourceNetwork::EvmSource(source), DestinationNetwork::RgbDestination(_)) =
         (source, destination)
     else {
         return None;
@@ -495,7 +495,7 @@ fn operation_key(
         &ctx.bridge_config.bridge_contract,
         &source.tx_hash,
         &source.funds_in_operation_id,
-        &destination.asset_id,
+        ctx.bridge_config.rgb_asset_id.as_str(),
     ))
 }
 
@@ -603,9 +603,16 @@ mod early_bridge_checks {
     }
 
     fn context(calls: &Arc<AtomicUsize>) -> ServerContext {
+        let cfg = BridgeConfig {
+            rgb_asset_id: crate::config::AssetPin::parse(
+                "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+            )
+            .unwrap(),
+            ..BridgeConfig::default()
+        };
         let mut ctx = ServerContext::new(
             EnclaveState::default(),
-            BridgeConfig::default(),
+            cfg,
             crate::test_support::regtest_header_chain(),
         );
         ctx.state.initialize_from_seed([7; 64]).unwrap();
@@ -624,10 +631,9 @@ mod early_bridge_checks {
             })),
             // Invalid RGB data on purpose. The early checks must refuse before
             // the PSBT and fascia parsing.
-            destination_network: Some(DestinationNetwork::RgbDestination(RgbDestination {
-                asset_id: "rgb:test".into(),
-                ..Default::default()
-            })),
+            destination_network: Some(
+                DestinationNetwork::RgbDestination(RgbDestination::default()),
+            ),
         }
     }
 
@@ -656,6 +662,7 @@ mod early_bridge_checks {
         }
     }
 
+    /// The replay key takes the asset from the pin.
     #[test]
     fn duplicate_rejects_before_deposit_rpc_and_rgb() {
         let calls = Arc::new(AtomicUsize::new(0));
@@ -665,7 +672,7 @@ mod early_bridge_checks {
             &ctx.bridge_config.bridge_contract,
             &[1; 32],
             &[2; 32],
-            "rgb:test",
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
         );
         let reservation = ctx.state.op_replay_guard.reserve(key).unwrap();
         let err = handle_sign(&ctx, request(), crate::test_support::far_deadline())
@@ -757,13 +764,14 @@ mod key_not_ready {
     /// `consignment_hash`.
     const NOT_A_CONSIGNMENT: &[u8] = b"not-a-consignment";
 
-    /// Sends `consignment` of `asset_id` as a burn. Returns the response and
-    /// the count of EVM RPC calls.
+    /// Sends `consignment` as a burn to a signer pinned to `asset_id`.
+    /// Returns the response and the count of EVM RPC calls.
     fn sign_burn(state: EnclaveState, consignment: Vec<u8>, asset_id: String) -> (Response, usize) {
         let cfg = BridgeConfig {
             funds_in_contract: BRIDGE,
             token_contract: [0x7e; 20],
             chain_id: 42161,
+            rgb_asset_id: crate::config::AssetPin::parse(&asset_id).unwrap(),
             ..BridgeConfig::default()
         };
         let mut ctx = ServerContext::new(state, cfg, crate::test_support::regtest_header_chain());
@@ -778,7 +786,6 @@ mod key_not_ready {
                 source_network: Some(SourceNetwork::RgbSource(RgbSource {
                     consignment_hash: Keccak256::digest(&consignment).to_vec(),
                     consignment,
-                    asset_id,
                     ..Default::default()
                 })),
                 destination_network: Some(DestinationNetwork::EvmDestination(
@@ -824,8 +831,11 @@ mod key_not_ready {
             )
             .unwrap();
         for state in [EnclaveState::default(), cloning] {
-            let (response, rpc_calls) =
-                sign_burn(state, NOT_A_CONSIGNMENT.to_vec(), "rgb:test".into());
+            let (response, rpc_calls) = sign_burn(
+                state,
+                NOT_A_CONSIGNMENT.to_vec(),
+                "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk".into(),
+            );
             assert_eq!(rpc_calls, 0, "an EVM RPC call ran: {response:?}");
             assert_eq!(
                 response,

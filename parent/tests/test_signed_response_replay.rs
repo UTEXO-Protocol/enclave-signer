@@ -110,7 +110,6 @@ fn rgb_sign_request(psbt_bytes: Vec<u8>) -> SignRequest {
         }),
         data: Some(sign_request::Data::RgbData(enriched::EnrichedRgbPayload {
             psbt_bytes,
-            rgb_asset_id: String::new(),
             fascia: vec![],
         })),
     }

@@ -104,8 +104,10 @@ canonical_bundle =
 
 Ten fields, in every build. `chain_id`, `bridge_contract` and `rgb_asset_id`
 are the image pins `EVM_CHAIN_ID`, `EVM_PROXY_CONTRACT_ADDRESS` (the
-`MultisigProxy`) and `RGB_ASSET_ID`. An unpinned dev build commits
-`chain_id=0`, 20 zero bytes and an empty asset id.
+`MultisigProxy`) and `RGB_ASSET_ID`. An unset pin commits as `chain_id=0`,
+20 zero bytes or an empty asset id. A mint or burn signer does not start
+without `RGB_ASSET_ID`, so only a build without a signer role commits an
+empty asset id.
 
 A verifier MUST use the same fields, order and length prefixes. The reference
 encoder is `canonical_pubkey_bundle` in

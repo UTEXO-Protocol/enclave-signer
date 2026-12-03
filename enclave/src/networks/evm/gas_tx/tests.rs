@@ -20,7 +20,10 @@ fn cfg() -> BridgeConfig {
     BridgeConfig {
         chain_id: CHAIN_ID,
         bridge_contract: [0xBB; 20],
-        rgb_asset_id: "rgb:test".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         gas_tx_allowed_to: Some(ALLOWED_TO),
         gas_tx_allowed_selectors: vec![ALLOWED_SELECTOR],
         ..Default::default()
@@ -222,7 +225,10 @@ fn lz_cfg() -> BridgeConfig {
     BridgeConfig {
         chain_id: CHAIN_ID,
         bridge_contract: ALLOWED_TO,
-        rgb_asset_id: "rgb:test".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         gas_tx_allowed_to: Some(ALLOWED_TO),
         // The carve-out changes only the value rule. The selector must be
         // allowlisted.

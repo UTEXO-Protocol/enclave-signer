@@ -249,9 +249,6 @@ pub struct RgbSource {
     /// Listener result. The enclave ignores it and validates the consignment itself.
     #[prost(bool, tag="1")]
     pub consignment_valid: bool,
-    /// RGB asset identifier derived from the consignment.
-    #[prost(string, tag="3")]
-    pub asset_id: ::prost::alloc::string::String,
     /// Raw RGB consignment bytes.
     #[prost(bytes="vec", tag="4")]
     pub consignment: ::prost::alloc::vec::Vec<u8>,
@@ -335,9 +332,6 @@ pub struct RgbDestination {
     /// Serialized PSBT to sign.
     #[prost(bytes="vec", tag="2")]
     pub psbt_bytes: ::prost::alloc::vec::Vec<u8>,
-    /// RGB asset identifier associated with the transfer.
-    #[prost(string, tag="4")]
-    pub asset_id: ::prost::alloc::string::String,
     /// Strict-encoded rgb-lib fascia of psbt_bytes' tx: its bundles and MPC merkle block with the entropy.
     #[prost(bytes="vec", tag="9")]
     pub fascia: ::prost::alloc::vec::Vec<u8>,
@@ -386,8 +380,6 @@ pub struct SignBtcRequest {
 pub struct SignRightsRefillRequest {
     #[prost(bytes="vec", tag="1")]
     pub psbt_bytes: ::prost::alloc::vec::Vec<u8>,
-    #[prost(string, tag="4")]
-    pub asset_id: ::prost::alloc::string::String,
     /// Strict-encoded rgb-lib fascia of psbt_bytes' tx: its bundles and MPC merkle block with the entropy.
     #[prost(bytes="vec", tag="6")]
     pub fascia: ::prost::alloc::vec::Vec<u8>,

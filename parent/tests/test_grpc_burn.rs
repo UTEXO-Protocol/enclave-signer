@@ -103,7 +103,6 @@ fn grpc_request(request: &EnclaveSignRequest) -> grpc_proto::SignRequest {
                     .amount
                     .checked_add(1)
                     .expect("distinct legacy amount"),
-                rgb_asset_id: source.asset_id.clone(),
             })),
         }),
         data: Some(sign_request::Data::EvmData(enriched::EnrichedEvmPayload {

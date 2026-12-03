@@ -196,7 +196,7 @@ impl SecurityPolicy {
             chain_id: bridge.chain_id,
             bitcoin_network: bridge.bitcoin_network,
             bridge_contract: bridge.bridge_contract,
-            rgb_asset_id: bridge.rgb_asset_id.clone(),
+            rgb_asset_id: bridge.rgb_asset_id.to_string(),
             funds_in_contract: bridge.funds_in_contract,
             evm_finality_tag: bridge.evm_finality_tag,
             token_contract: bridge.token_contract,

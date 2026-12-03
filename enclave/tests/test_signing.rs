@@ -52,7 +52,10 @@ fn pinned_bridge_config() -> BridgeConfig {
     BridgeConfig {
         chain_id: 1,
         bridge_contract: [0xAA; 20],
-        rgb_asset_id: "rgb:test".into(),
+        rgb_asset_id: utexo_bridge_enclave::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         ..Default::default()
     }
 }
@@ -120,7 +123,6 @@ fn valid_sign_evm_request(amount: u64, commission: u64) -> SignRequest {
         amount: amount + commission + 100, // plenty of headroom
         source_network: Some(SourceNetwork::RgbSource(RgbSource {
             consignment_valid: true,
-            asset_id: "rgb:test".into(),
             consignment: PLACEHOLDER_CONSIGNMENT.to_vec(),
             consignment_hash: placeholder_consignment_hash(),
             commission,
@@ -393,7 +395,6 @@ fn sign_psbt_request(
         })),
         destination_network: Some(DestinationNetwork::RgbDestination(RgbDestination {
             psbt_bytes,
-            asset_id: String::new(),
             fascia: vec![],
         })),
     }
@@ -451,7 +452,6 @@ fn test_sign_evm_rejects_consignment_valid_with_empty_bytes() {
         source.consignment_valid = true;
         source.consignment = vec![];
         source.consignment_hash = vec![];
-        source.asset_id = "rgb:fake-asset-no-real-backing".into();
     }
 
     let sign_req = EnclaveRequest {
@@ -477,8 +477,9 @@ fn test_sign_evm_rejects_consignment_valid_with_empty_bytes() {
 #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
 #[test]
 fn test_sign_evm_rejects_funds_out_without_validator() {
-    // The pinned config passes the fail-closed gate and the pinned cross-check.
-    // Only the "validator did not run" check can fail.
+    // The pinned config passes the fail-closed gate, and a burn signer refuses
+    // an unpinned burn before this check. Only the "validator did not run"
+    // check can fail.
     let port = common::start_test_server_with_config(|_| {}, pinned_bridge_config());
 
     let init_req = EnclaveRequest {
@@ -1407,7 +1408,10 @@ fn gas_pinned_config() -> BridgeConfig {
     BridgeConfig {
         chain_id: 1,
         bridge_contract: [0xBB; 20],
-        rgb_asset_id: "rgb:test".into(),
+        rgb_asset_id: utexo_bridge_enclave::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         gas_tx_allowed_to: Some([0xAA; 20]),
         gas_tx_allowed_selectors: vec![[0xde, 0xad, 0xbe, 0xef]],
         ..Default::default()

@@ -28,8 +28,8 @@ sequenceDiagram
 
     Note over Srv,Bind: 1 - validate_source (RGB), no network call but the reject list
     Srv->>Rgb: validate_source(RgbSource)
-    Rgb->>Rgb: cheap payload gate first:<br/>consignment bytes present, size caps,<br/>keccak256(consignment) == consignment_hash (integrity),<br/>asset_id declared
-    Rgb->>Rgb: asset bind: declared asset_id == pinned RGB_ASSET_ID<br/>(when configured), else REFUSE, no child
+    Rgb->>Rgb: cheap payload gate first:<br/>consignment bytes present, size caps,<br/>keccak256(consignment) == consignment_hash (integrity)
+    Rgb->>Rgb: expected asset = pinned RGB_ASSET_ID,<br/>none pinned ⇒ REFUSE, no child
     Rgb->>Rgb: one safe height read, kill time = deadline - RESPONSE_MARGIN<br/>(passed => REFUSE, no child), consignment to a scratch file
     Rgb->>Child: spawn this binary --rgb-validator: only RUST_LOG,<br/>fd 0 = socket pair, Start{limits in force, file path, chain, safe height,<br/>asset id = pinned RGB_ASSET_ID}
     Note over Rgb,Child: every read and write on the socket stops at the kill time.<br/>A refused question: the enclave keeps its error, the child ends held.

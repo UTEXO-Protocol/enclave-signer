@@ -75,8 +75,7 @@ pub type RejectListReader<'a> = &'a dyn Fn(&RejectListContract) -> Result<Reject
 /// asks any resolver, so only that asset's list is ever read. With no
 /// `read`er a listed asset refuses.
 pub struct ListAccess<'a> {
-    /// The contract id the validation must find: the pinned `RGB_ASSET_ID`,
-    /// or the declared asset where no pin applies.
+    /// The contract id the validation must find: the pinned `RGB_ASSET_ID`.
     pub asset_id: &'a str,
     pub read: Option<RejectListReader<'a>>,
 }

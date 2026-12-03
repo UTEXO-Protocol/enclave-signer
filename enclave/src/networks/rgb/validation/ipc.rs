@@ -269,9 +269,10 @@ pub(super) const REFUSAL_INTERNAL: u32 = 3;
 /// A refusal with no text: the enclave refused a request and keeps the reason.
 pub(super) const REFUSAL_HELD: u32 = 4;
 
-/// The longest contract id the enclave sends in a start frame, and that the
-/// frame size allows for in a verdict. The display form of a contract id is
-/// far shorter.
+/// A contract id length the frame sizes allow for, in a start frame and in a
+/// verdict. The tests size the frames with it. The id the enclave sends is the
+/// `RGB_ASSET_ID` pin in its display form, which is far shorter.
+#[cfg(test)]
 pub(super) const MAX_CONTRACT_ID_BYTES: usize = 256;
 
 /// A 32-byte id, txid or hash.

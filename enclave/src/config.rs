@@ -8,7 +8,8 @@
 //!   2. a `fundsOut` `Sign` rejects request fields that do not match this config.
 //!
 //! Production sets all three env vars. A release bridge build without them does
-//! not boot ([`crate::policy`]). Dev and mock builds can leave them unset. Then
+//! not boot ([`crate::policy`]), and no `rgb-validation` build starts without
+//! `RGB_ASSET_ID`. A build without `rgb-validation` can leave them unset. Then
 //! the bundle commits empty values.
 
 use crate::error::{EnclaveError, Result};
@@ -93,6 +94,83 @@ pub const MIN_MINT_WITNESS_SAT: u64 = 546;
 /// A typo guard: every witness mint pays `MINT_WITNESS_SAT` of the bridge's sats.
 pub const MAX_MINT_WITNESS_SAT: u64 = 10_000;
 
+/// The `RGB_ASSET_ID` pin, read once at launch.
+///
+/// A build that signs RGB (`rgb-validation`) keeps the contract the id names
+/// and takes the id only as rgb-lib writes it. So the mint rules, the burn
+/// validation, the replay key and the attested bundle all read one value, and
+/// no request path checks the pin again. Empty is no pin.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AssetPin {
+    text: String,
+    #[cfg(feature = "rgb-validation")]
+    contract: Option<rgb_lib::ContractId>,
+}
+
+impl AssetPin {
+    /// Reads the pin. A build with `rgb-validation` refuses an id that is not a
+    /// contract id or is not in rgb-lib's canonical form.
+    pub fn parse(text: &str) -> std::result::Result<Self, String> {
+        Ok(Self {
+            #[cfg(feature = "rgb-validation")]
+            contract: canonical_contract(text)?,
+            text: text.to_owned(),
+        })
+    }
+
+    /// The id as written, which in a build with `rgb-validation` is the id
+    /// as rgb-lib writes it.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// The pinned contract, `None` without a pin.
+    #[cfg(feature = "rgb-validation")]
+    pub fn contract(&self) -> Option<rgb_lib::ContractId> {
+        self.contract
+    }
+}
+
+impl std::fmt::Display for AssetPin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+#[cfg(feature = "rgb-validation")]
+impl From<rgb_lib::ContractId> for AssetPin {
+    fn from(contract: rgb_lib::ContractId) -> Self {
+        Self {
+            text: contract.to_string(),
+            contract: Some(contract),
+        }
+    }
+}
+
+/// The contract `text` names, `None` for no pin. An id parses in more forms
+/// than one, but rgb-lib reports the canonical one, and the replay key and the
+/// attested bundle hash the id as written.
+#[cfg(feature = "rgb-validation")]
+fn canonical_contract(text: &str) -> std::result::Result<Option<rgb_lib::ContractId>, String> {
+    use std::str::FromStr;
+
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let contract = rgb_lib::ContractId::from_str(text)
+        .map_err(|e| format!("RGB_ASSET_ID {text} is not a contract id: {e}"))?;
+    if contract.to_string() != text {
+        return Err(format!(
+            "RGB_ASSET_ID {text} is not in canonical form, expected {contract}"
+        ));
+    }
+    Ok(Some(contract))
+}
+
 /// Bridge config pinned at enclave boot from env. See module docs.
 #[derive(Debug, Clone)]
 pub struct BridgeConfig {
@@ -101,7 +179,7 @@ pub struct BridgeConfig {
     /// `verifyingContract` of every funds-out request. The `FundsIn` emitter is
     /// `funds_in_contract`. The name stays stable for the attestation bundle.
     pub bridge_contract: [u8; 20],
-    pub rgb_asset_id: String,
+    pub rgb_asset_id: AssetPin,
     /// The only allowed `to` of a gas-key tx (`GAS_TX_ALLOWED_TO`). `None`
     /// fails gas-tx signing closed in release builds.
     ///
@@ -229,7 +307,7 @@ impl Default for BridgeConfig {
         Self {
             chain_id: 0,
             bridge_contract: [0u8; 20],
-            rgb_asset_id: String::new(),
+            rgb_asset_id: AssetPin::default(),
             gas_tx_allowed_to: None,
             gas_tx_allowed_selectors: Vec::new(),
             btc_max_total_sats: 0,
@@ -268,7 +346,7 @@ impl BridgeConfig {
         Ok(())
     }
 
-    /// Load from env. An invalid `EVM_FINALITY_TAG` refuses startup.
+    /// Load from env. An invalid `EVM_FINALITY_TAG` or `RGB_ASSET_ID` refuses startup.
     pub fn from_env() -> Self {
         let chain_id = std::env::var("EVM_CHAIN_ID")
             .ok()
@@ -280,7 +358,8 @@ impl BridgeConfig {
             .and_then(|s| parse_eth_address(&s).ok())
             .unwrap_or([0u8; 20]);
 
-        let rgb_asset_id = std::env::var("RGB_ASSET_ID").unwrap_or_default();
+        let rgb_asset_id = AssetPin::parse(&std::env::var("RGB_ASSET_ID").unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
 
         let gas_tx_allowed_to = std::env::var("GAS_TX_ALLOWED_TO")
             .ok()
@@ -383,7 +462,8 @@ impl BridgeConfig {
     /// AND, not OR: a zero `bridge_contract` must not match a request for the
     /// zero address.
     ///
-    /// An empty config (dev, mock) uses the dev path. For a partial config, see
+    /// An empty config uses the dev path, which only a build without
+    /// `rgb-validation` starts with. For a partial config, see
     /// [`is_partially_configured`](Self::is_partially_configured).
     pub fn is_configured(&self) -> bool {
         self.chain_id != 0 && self.bridge_contract != [0u8; 20] && !self.rgb_asset_id.is_empty()

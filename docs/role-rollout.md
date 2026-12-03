@@ -188,6 +188,23 @@ time and configuration revision after the last verification time. Re-read the
 effective topology and perform a bounded post-activation check. A parent port
 being open or returning healthy is not evidence of this ordering.
 
+## Order when a signing request loses a field
+
+The RGB signing requests carry no asset id: the enclave takes the asset from
+its `RGB_ASSET_ID` pin. An enclave built before that needs the field. Its
+payload gate refuses an empty asset id, and its mint path compares the field
+with the pin. So the order is fixed:
+
+1. Every member runs the enclave and parent that take the asset from the
+   pin. This parent accepts a signer node that still sends the field, and
+   does not pass it on.
+2. Only then the signer node stops sending the field.
+
+A rollback goes the other way. An enclave rolled back to an image that needs
+the field refuses every RGB request while this parent, or a signer node that
+no longer sends the field, stays in place. Roll the signer node and the
+parent back together with the enclave.
+
 ## Rollback and identity continuity
 
 Stop candidate traffic on a policy/identity mismatch, missing registration,

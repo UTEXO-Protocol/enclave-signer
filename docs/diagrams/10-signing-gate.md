@@ -7,11 +7,11 @@ flowchart TD
     start([After role, endpoint and key checks<br/>RgbSource + EvmDestination:<br/>consignment with its SPV proofs, call_data,<br/>nonce, deadline, chain_id, proxy_contract, ...])
 
     subgraph P1 ["1 — RGB source (validate_source)"]
-        p1w["cheap payload gate first:<br/>consignment bytes present, size caps,<br/>keccak256 == consignment_hash,<br/>asset_id declared"]
+        p1w["cheap payload gate first:<br/>consignment bytes present, size caps,<br/>keccak256 == consignment_hash"]
         p1w --> p1wq{pass?}
         p1wq -->|no| p1wr[REFUSE — payload gate]:::refuse
-        p1wq -->|yes| p1c{"declared asset_id<br/>(== pinned RGB_ASSET_ID when configured)?"}
-        p1c -->|no| p1cr[REFUSE - asset mismatch]:::refuse
+        p1wq -->|yes| p1c{"RGB_ASSET_ID pinned?"}
+        p1c -->|no| p1cr[REFUSE - asset not pinned]:::refuse
         p1c -->|yes| p1s["validator child: this binary, no key, one request.<br/>It runs the checks below to the verdict and asks<br/>the enclave for each resolver answer. The enclave<br/>ends it RESPONSE_MARGIN before the request deadline."]
         p1s --> p1a{"rgb-lib loads the file: V1 TFR<br/>of the pinned asset, before any resolver?"}
         p1a -->|no| p1ar[REFUSE - not a transfer of the asset]:::refuse

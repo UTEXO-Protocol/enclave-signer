@@ -154,14 +154,13 @@ checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
 - **B2.1** The bytes must be a V1 transfer file. rgb-lib loads it; the
   burn signer does not decode it itself. Its genesis is the one the
   `RGB_ASSET_ID` pin names (B2.7), so its schema is BFA.
-- **B2.2** The declared `asset_id` must equal the pinned `RGB_ASSET_ID`
-  (B2.7) before the validator child starts. The burn signer sends the
-  pinned `RGB_ASSET_ID` to the child, not the declared value, and rgb-lib
-  refuses a consignment of another asset right after it loads the file,
-  before it asks any resolver. rgb-lib reads
-  where the genesis publishes its reject list (`GS_REJECT_LIST`) and names it
-  to the reject-list resolver (Stage 3b). The enclave reaches that address
-  over the network, so a foreign genesis must not choose it.
+- **B2.2** The asset is the pinned `RGB_ASSET_ID` (B2.7). A burn signer does
+  not start without the pin. A request carries no asset id. The burn signer
+  sends the pin to the child, and rgb-lib refuses a consignment of another
+  asset right after it loads the file, before it asks any resolver. rgb-lib
+  reads where the genesis publishes its reject list (`GS_REJECT_LIST`) and
+  names it to the reject-list resolver (Stage 3b). The enclave reaches that
+  address over the network, so a foreign genesis must not choose it.
 - **B2.3** One call of rgb-lib's `validate_consignment_with_resolver` runs
   RGB consensus over the whole history, under the BFA rules that rgb-lib's
   pinned `rgb-schemas` compiles. rgb-lib asks three resolvers, and the burn
@@ -189,12 +188,11 @@ checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
   it signed the mint.
 - **B2.6** The result is the list of the deposit `operationId`s of the
   history. Stage 5 uses it.
-- **B2.7** The contract id must equal the declared `asset_id` and the pinned
-  `RGB_ASSET_ID`. A contract id is the genesis commitment, so this pin admits
-  one genesis: its schema, its `chain_net` and its `bridgeLocation` need no
-  check of their own. The witness resolver refuses a `chain_net` other than
-  the enclave's before it resolves any witness, so a wrong-network consignment
-  fails consensus.
+- **B2.7** The contract id must equal the pinned `RGB_ASSET_ID`. A contract
+  id is the genesis commitment, so this pin admits one genesis: its schema,
+  its `chain_net` and its `bridgeLocation` need no check of their own. The
+  witness resolver refuses a `chain_net` other than the enclave's before it
+  resolves any witness, so a wrong-network consignment fails consensus.
 - **B2.8** The settling transition must be a `TS_BURN`, and the consignment
   must hold one. Two burns are refused, in one bundle or in two: only one of
   them could ever be released, and the order of their bundles must not decide

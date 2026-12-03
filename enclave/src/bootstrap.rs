@@ -126,10 +126,28 @@ pub fn resolve_network(bitcoin_network_str: &str) -> Network {
     network
 }
 
+/// Refuses to start a signer without the `RGB_ASSET_ID` pin: it signs every
+/// RGB request for the pinned asset. `main` panics on the refusal. The
+/// environment read already refused an id it could not take
+/// ([`crate::config::AssetPin`]).
+#[cfg(feature = "rgb-validation")]
+pub fn check_asset_pin(bridge_config: &BridgeConfig) -> Result<(), String> {
+    if bridge_config.rgb_asset_id.is_empty() {
+        return Err(
+            "RGB_ASSET_ID is not set: a mint or burn signer does not start without \
+                    the asset pin"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Log the pinned bridge config, as an error when it is partially set.
 ///
-/// An `rgb-validation` build refuses a `fundsOut` `Sign` without a full config,
-/// and the boot gate in `main` stops a release bridge build on it.
+/// An `rgb-validation` build does not start without `RGB_ASSET_ID`
+/// (`check_asset_pin`) and refuses a `fundsOut` `Sign` without a full config.
+/// The boot gate in `main` stops a release bridge build on a config that is
+/// not full.
 pub fn log_bridge_config(bridge_config: &BridgeConfig) {
     if bridge_config.btc_relay_mode == crate::config::BtcRelayMode::None {
         tracing::warn!(
@@ -155,13 +173,14 @@ pub fn log_bridge_config(bridge_config: &BridgeConfig) {
             bridge_contract = %hex::encode(bridge_config.bridge_contract),
             rgb_asset_id = %bridge_config.rgb_asset_id,
             "bridge config PARTIALLY set - EVM_CHAIN_ID / EVM_PROXY_CONTRACT_ADDRESS / RGB_ASSET_ID must all \
-             be set (non-zero) or all unset; an rgb-validation build refuses fundsOut signing"
+             be set (non-zero); only a build without rgb-validation may leave all three unset. An \
+             rgb-validation build does not start without RGB_ASSET_ID and refuses fundsOut signing"
         );
     } else {
         tracing::warn!(
         "bridge config unconfigured (EVM_CHAIN_ID / EVM_PROXY_CONTRACT_ADDRESS / RGB_ASSET_ID unset) - \
-         fundsOut pin checks are skipped (an rgb-validation build refuses to sign) and the \
-         attestation bundle will commit to empty values"
+         an rgb-validation build does not start without RGB_ASSET_ID; another build skips the \
+         fundsOut pin checks, and its attestation bundle commits to empty values"
     );
     }
 }
@@ -640,5 +659,27 @@ mod tests {
         pin_host(&path, ADDR, HOST).unwrap();
         let after = std::fs::read_to_string(&path).unwrap();
         assert_eq!(after.matches(&format!("{ADDR} {HOST}")).count(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "rgb-validation"))]
+mod asset_pin_tests {
+    use super::check_asset_pin;
+    use crate::config::{AssetPin, BridgeConfig};
+
+    #[test]
+    fn a_signer_without_the_asset_pin_does_not_start() {
+        let err = check_asset_pin(&BridgeConfig::default()).unwrap_err();
+        assert!(err.contains("RGB_ASSET_ID is not set"), "{err}");
+    }
+
+    #[test]
+    fn a_signer_with_the_asset_pin_starts() {
+        let pinned = BridgeConfig {
+            rgb_asset_id: AssetPin::parse("rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk")
+                .unwrap(),
+            ..BridgeConfig::default()
+        };
+        check_asset_pin(&pinned).unwrap();
     }
 }

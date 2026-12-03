@@ -169,11 +169,9 @@ not in `enclave-proto`.
 - The enclave sends a start frame: the limits in force, the path of the
   file, the network, the safe height that it read once for this validation,
   the asset id to expect, and whether it binds mint anchors and reads a
-  reject list. The enclave checks the declared asset against `RGB_ASSET_ID`
-  before it starts the child, and sends the pinned `RGB_ASSET_ID` as the
-  asset id to expect. Only a bridge with no pins sends the declared asset.
-  rgb-lib refuses a consignment of another asset before it asks any
-  question.
+  reject list. The asset id to expect is the pinned `RGB_ASSET_ID`; a burn
+  signer does not start without it. A request carries no asset id. rgb-lib
+  refuses a consignment of another asset before it asks any question.
 - The child asks, one question at a time, and the enclave gives each answer
   itself: the lock of each mint anchor, as B2.4 derives it; the
   header at a height, from its own chain, at least `SPV_MIN_CONFIRMATIONS`
@@ -388,6 +386,8 @@ a build with a missing pin resolve to `Development`.
 
 **Boot gate.** A release bridge build that does not resolve to a valid
 `Production` policy, or to `Development { PublicSignet }`, refuses to boot.
+A mint or burn signer of any build does not start without `RGB_ASSET_ID`, or
+with one that is not a contract id in canonical form.
 `SetEndpoints` runs the gate again with the launch values and refuses the set
 on an error. The `Production` gate requires:
 

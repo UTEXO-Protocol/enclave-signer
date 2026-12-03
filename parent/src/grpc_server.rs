@@ -476,7 +476,6 @@ impl ParentAdapterService {
             Some(source_proof::Chain::Rgb(rgb)) => Ok(
                 enclave_proto::sign_request::SourceNetwork::RgbSource(enclave_proto::RgbSource {
                     consignment_valid: true,
-                    asset_id: rgb.rgb_asset_id,
                     consignment: rgb.consignment,
                     consignment_hash: rgb.consignment_hash,
                     commission: source.commission,
@@ -522,7 +521,6 @@ impl ParentAdapterService {
                 enclave_proto::sign_request::DestinationNetwork::RgbDestination(
                     enclave_proto::RgbDestination {
                         psbt_bytes: payload.psbt_bytes,
-                        asset_id: payload.rgb_asset_id,
                         fascia: payload.fascia,
                     },
                 )
@@ -551,7 +549,6 @@ impl ParentAdapterService {
             request: Some(enclave_request::Request::SignRightsRefill(
                 enclave_proto::SignRightsRefillRequest {
                     psbt_bytes: payload.psbt_bytes,
-                    asset_id: payload.rgb_asset_id,
                     fascia: payload.fascia,
                 },
             )),

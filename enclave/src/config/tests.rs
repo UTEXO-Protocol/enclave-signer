@@ -11,7 +11,10 @@ fn endpoints_sha256_env_does_not_affect_bridge_configuration() {
         assert_eq!(config.bridge_contract, [1; 20]);
         assert_eq!(config.funds_in_contract, [2; 20]);
         assert_eq!(config.token_contract, [3; 20]);
-        assert_eq!(config.rgb_asset_id, "test-asset");
+        assert_eq!(
+            config.rgb_asset_id.as_str(),
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk"
+        );
         return;
     }
 
@@ -33,7 +36,10 @@ fn endpoints_sha256_env_does_not_affect_bridge_configuration() {
             .env("EVM_PROXY_CONTRACT_ADDRESS", "01".repeat(20))
             .env("FUNDS_IN_CONTRACT", "02".repeat(20))
             .env("TOKEN_CONTRACT", "03".repeat(20))
-            .env("RGB_ASSET_ID", "test-asset")
+            .env(
+                "RGB_ASSET_ID",
+                "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+            )
             .output()
             .unwrap();
         assert!(
@@ -225,7 +231,7 @@ fn unconfigured_when_all_unset() {
     let c = BridgeConfig {
         chain_id: 0,
         bridge_contract: [0u8; 20],
-        rgb_asset_id: String::new(),
+        rgb_asset_id: AssetPin::default(),
         ..Default::default()
     };
     assert!(!c.is_configured());
@@ -237,7 +243,10 @@ fn configured_only_when_all_three_set() {
     let c = BridgeConfig {
         chain_id: 1,
         bridge_contract: [1u8; 20],
-        rgb_asset_id: "rgb:asset".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         gas_tx_allowed_to: None,
         ..Default::default()
     };
@@ -251,7 +260,10 @@ fn partial_config_is_not_configured() {
     let c = BridgeConfig {
         chain_id: 1,
         bridge_contract: [0u8; 20],
-        rgb_asset_id: "rgb:asset".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         ..Default::default()
     };
     assert!(!c.is_configured());
@@ -263,7 +275,10 @@ fn zero_chain_id_is_not_configured() {
     let c = BridgeConfig {
         chain_id: 0,
         bridge_contract: [1u8; 20],
-        rgb_asset_id: "rgb:asset".into(),
+        rgb_asset_id: crate::config::AssetPin::parse(
+            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+        )
+        .unwrap(),
         gas_tx_allowed_to: None,
         ..Default::default()
     };
@@ -611,4 +626,52 @@ fn bad_lz_routes_are_refused() {
         .map(|n| lz(n, n as u32))
         .collect();
     assert!(parse_with(|r| r.lz_routes = at_limit).is_ok());
+}
+
+#[test]
+fn an_empty_asset_id_is_no_pin() {
+    let pin = AssetPin::parse("").unwrap();
+    assert!(pin.is_empty());
+    assert_eq!(pin, AssetPin::default());
+    #[cfg(feature = "rgb-validation")]
+    assert!(pin.contract().is_none());
+}
+
+/// A signer reads the pin once, at launch: the mint rules compare contract
+/// ids, and the burn validation, the replay key and the attested bundle use
+/// the id as written. So the launch takes only the form rgb-lib writes.
+#[cfg(feature = "rgb-validation")]
+mod asset_pin_of_a_signer {
+    use super::*;
+    use std::str::FromStr;
+
+    const CANONICAL: &str = "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk";
+
+    #[test]
+    fn keeps_the_contract_of_a_canonical_id() {
+        let contract = rgb_lib::ContractId::from_str(CANONICAL).unwrap();
+        let pin = AssetPin::parse(CANONICAL).unwrap();
+        assert_eq!(pin.as_str(), CANONICAL);
+        assert_eq!(pin.contract(), Some(contract));
+        assert_eq!(AssetPin::from(contract), pin);
+    }
+
+    #[test]
+    fn refuses_an_id_that_is_not_a_contract_id() {
+        let err = AssetPin::parse("rgb:not-a-contract").unwrap_err();
+        assert!(err.contains("is not a contract id"), "{err}");
+    }
+
+    #[test]
+    fn refuses_an_id_not_written_in_canonical_form() {
+        let contract = rgb_lib::ContractId::from_str(CANONICAL).unwrap();
+        for other in [
+            CANONICAL.strip_prefix("rgb:").unwrap().to_owned(),
+            CANONICAL.replace('-', ""),
+            format!("{contract:#}"),
+        ] {
+            let err = AssetPin::parse(&other).unwrap_err();
+            assert!(err.contains("not in canonical form"), "{other}: {err}");
+        }
+    }
 }
