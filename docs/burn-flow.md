@@ -355,6 +355,14 @@ Both routes (`fundsOut` and `lzFundsOut`), in this order:
     checkpoint must carry its chainwork, each proof height must be at least
     10 blocks above the checkpoint, and its epoch start must not be below the
     checkpoint.
+  - With `BTC_RELAY_MODE=required`, every witness transaction of the
+    consignment must be at least `SPV_MIN_CONFIRMATIONS` deep at
+    `latestHeight`, so its block and its confirmations are at or below it.
+    The `latestCommit` record commits its header, and so the chain below it,
+    to the relay. A block above it is only in the headers that the parent
+    sent, and RGB validation does not require an older transfer to be mined
+    before the burn. RGBVerifier bounds the depth of `latest` from above
+    only. The backend can resend the release with a later `latest` block.
   - With `BTC_RELAY_MODE=none` (a local stand or a public-Signet image), both
     words must be zero.
     A production policy does not boot in this mode.
