@@ -453,9 +453,8 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   public availability. Prevent different profiles from sharing an artifact
   name or silently replacing an approved release.
 - Validate configuration and required files before changing host services.
-  The runtime limits file is not a required file: if a launch cannot apply it,
-  the enclave keeps the image values, because a limit only refuses or delays
-  work. The launch must report that case.
+  The runtime limits file is not a required file
+  ([runtime limits](docs/runtime-limits.md#after-a-restart)).
   Require the launch policy and the complete approved identity map before
   routing traffic. Liveness checks and partial bundle exports are insufficient.
   Check host and allocator capacity before stopping working enclaves.
