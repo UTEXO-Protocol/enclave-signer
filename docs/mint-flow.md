@@ -361,9 +361,11 @@ needs a new image.
   the wallet. Each output that a side transition assigns state to (F6) must
   be a key-path output that the enclave derives on the Colored account, at
   child path `[0, i]`, the keychain rgb-lib scans, and must carry sats. So it is never the
-  `OP_RETURN`, a 0-sat output, a Vanilla output or the output of a witness
-  recipient. It runs in the core, with F6: a transition that fails it is no
-  side transition, so the signer must read it, and it reads exactly one.
+  `OP_RETURN`, a 0-sat output or a Vanilla output. It can be the output of
+  this mint's witness seal, when that output is such a Colored output of the
+  enclave: M8 does not check whose output the seal is on (section 11). It runs
+  in the core, with F6: a transition that fails it is no side transition, so
+  the signer must read it, and it reads exactly one.
 
 ### Stage 6 - Is the deposit this mint's, and the user the right one?
 
@@ -665,10 +667,14 @@ not, and for an invoice entered by hand, the site compares only values that
 the bridge returned, which does not bind the lock to the user.
 
 A witness mint whose output is the enclave's own leaves its units on an
-output of the mint signer. The mint signer has no path to transfer or burn
-units: a side transition only moves state to its own outputs (M9). So the
-units stay there, and the deposit that backs them stays locked. That is more
-collateral than units, not unbacked units.
+output of the mint signer. No rule of the mint signer moves them out of the
+wallet: a side transition only moves state to its own Colored outputs (M9).
+On a Colored output the units stay there. On a Vanilla output they stay only
+until plain BTC signing ([section 7](#7-plain-btc-signbtc)) spends that
+output: it does not read RGB state, so the spend destroys the units. That
+path needs `allow_vanilla_psbt` and a non-zero `BTC_MAX_TOTAL_SATS`. Either
+way the deposit that backs the units stays locked. That is more collateral
+than units, not unbacked units.
 
 **The receiving wallet can still refuse a mint.** rgb-lib's receive also
 checks limits on the receiver's own wallet state: the allocations on the
