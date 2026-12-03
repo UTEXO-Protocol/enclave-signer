@@ -1070,10 +1070,19 @@ mod btc_relay {
         anchor_height: u32,
         mode: BtcRelayMode,
     ) -> Result<()> {
-        let validated = anchored_at(chain, anchor_height);
+        check_consignment(cd, chain, &anchored_at(chain, anchor_height), mode)
+    }
+
+    /// Run the check against `validated`.
+    fn check_consignment(
+        cd: &[u8],
+        chain: &HeaderChain,
+        validated: &ValidatedConsignment,
+        mode: BtcRelayMode,
+    ) -> Result<()> {
         verify_btc_relay_agreement(
             &params_of(cd),
-            &validated,
+            validated,
             chain,
             &ChainPins::new(),
             mode,
@@ -1088,6 +1097,72 @@ mod btc_relay {
     }
 
     // -- Calldata proof vs the enclave's own headers.
+
+    /// A consignment that also has an older transfer, whose witness validation
+    /// placed at `ancestor_height`. Both lists stay sorted by txid, as
+    /// validation leaves them.
+    fn with_ancestor_at(chain: &HeaderChain, ancestor_height: u32) -> ValidatedConsignment {
+        let mut validated = anchored_at(chain, ANCHOR_HEIGHT);
+        let txid = [0x77; 32];
+        validated.witness_txids.push(txid);
+        validated.witness_txids.sort_unstable();
+        validated.witness_blocks.push(WitnessBlock {
+            txid,
+            height: ancestor_height,
+            hash: chain.hash_at(ancestor_height).unwrap(),
+        });
+        validated
+            .witness_blocks
+            .sort_unstable_by_key(|block| block.txid);
+        validated
+    }
+
+    /// The `required` check of a consignment with an older transfer at
+    /// `ancestor_height`.
+    fn check_with_ancestor_at(cd: &[u8], chain: &HeaderChain, ancestor_height: u32) -> Result<()> {
+        check_consignment(
+            cd,
+            chain,
+            &with_ancestor_at(chain, ancestor_height),
+            BtcRelayMode::Required,
+        )
+    }
+
+    /// The relay commits the chain up to `latest` only. A witness above it
+    /// sits in headers that only the parent vouches for, deep enough on the
+    /// enclave's chain but possibly mined in private, so it is refused. A
+    /// witness at or below `latest` passes.
+    #[test]
+    fn refuses_a_witness_above_the_relay_latest_block() {
+        let (chain, hashes) = chain_to(30);
+        let cd = good_calldata(&hashes);
+        // Deep enough on the enclave's chain: 30 - 24 + 1 >= MIN_CONFIRMATIONS.
+        for height in [TIP_HEIGHT + 1, 24] {
+            let err = check_with_ancestor_at(&cd, &chain, height).unwrap_err();
+            assert!(
+                err.to_string().contains("above the relay"),
+                "{height}: {err}"
+            );
+        }
+        for height in [ANCHOR_HEIGHT - 1, TIP_HEIGHT] {
+            check_with_ancestor_at(&cd, &chain, height).unwrap();
+        }
+    }
+
+    /// With no relay there is nothing to cover a witness, so `none` keeps its
+    /// height, anchor and freshness checks only.
+    #[test]
+    fn none_mode_accepts_a_witness_above_the_latest_block() {
+        let (chain, _) = chain_to(30);
+        let validated = with_ancestor_at(&chain, 24);
+        check_consignment(
+            &zero_commit_calldata(),
+            &chain,
+            &validated,
+            BtcRelayMode::None,
+        )
+        .unwrap();
+    }
 
     #[test]
     fn passes_on_matching_commitment() {
@@ -1367,13 +1442,11 @@ mod btc_relay {
         let (chain, hashes) = chain();
         let mut validated = anchored_at(&chain, ANCHOR_HEIGHT);
         validated.witness_blocks.clear();
-        let err = verify_btc_relay_agreement(
-            &params_of(&good_calldata(&hashes)),
-            &validated,
+        let err = check_consignment(
+            &good_calldata(&hashes),
             &chain,
-            &ChainPins::new(),
+            &validated,
             BtcRelayMode::Required,
-            MIN_CONFIRMATIONS,
         )
         .unwrap_err();
         assert!(err.to_string().contains("in no block"), "got: {err}");
@@ -1741,13 +1814,11 @@ mod btc_relay {
         let (chain, hashes) = chain();
         let mut validated = anchored_at(&chain, ANCHOR_HEIGHT);
         validated.settling_witness_txid = None;
-        let err = verify_btc_relay_agreement(
-            &params_of(&good_calldata(&hashes)),
-            &validated,
+        let err = check_consignment(
+            &good_calldata(&hashes),
             &chain,
-            &ChainPins::new(),
+            &validated,
             BtcRelayMode::Required,
-            MIN_CONFIRMATIONS,
         )
         .unwrap_err();
         assert!(
