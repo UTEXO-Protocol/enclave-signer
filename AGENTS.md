@@ -73,8 +73,7 @@ A behavior change is incomplete until its affected descriptions agree with it.
   stale explanations, dead references, old TODOs and obsolete follow-up notes.
   Search other call sites and test comments for the same claim.
 - Comments should explain a reason, invariant, unit, protocol constraint or
-  non-obvious failure case. Avoid narrating obvious code or leaving a history
-  of abandoned implementations in the source.
+  non-obvious failure case. Avoid narrating obvious code.
 - Code, comments, docs, the README and PR descriptions describe the current
   behavior. Do not write what was added, removed, renamed or retired, or how
   the code worked before; git keeps that history. Do not name a feature, flow,
