@@ -15,15 +15,6 @@
 //! it without this metadata is not counted as owned. A taproot leaf that names
 //! our key proves nothing about the rest of the tree or its internal key, so
 //! an output with a tree is refused too.
-//!
-//! A refusal cannot rely on that metadata, since the host that builds the PSBT
-//! supplies it. So a witness mint, which must not put its units on an output of
-//! the enclave, also compares that one output with the scripts of the inputs the
-//! enclave controls ([`controlled_input_scripts`]). That comparison needs no
-//! metadata, and it matches a tapret-tweaked input too. The change of the mint is
-//! the enclave's own output.
-
-use std::collections::HashSet;
 
 use bitcoin::key::TapTweak;
 use bitcoin::psbt::Psbt;
@@ -31,36 +22,6 @@ use bitcoin::secp256k1::{Keypair, Secp256k1};
 use bitcoin::{ScriptBuf, XOnlyPublicKey};
 
 use crate::keys::{AccountType, KeyManager};
-use crate::networks::rgb::signing::taproot::find_controlled_taproot_inputs;
-
-/// The `script_pubkey`s of the PSBT inputs this enclave controls, on either
-/// BIP-86 account.
-///
-/// Each entry comes from the custody resolver: a Taproot key-path input whose
-/// internal key derives from a BIP-86 account and, tweaked with its merkle
-/// root, gives the output key. It serves the refusal of a witness mint only,
-/// and exempts nothing.
-pub fn controlled_input_scripts(psbt: &Psbt, keys: &KeyManager) -> HashSet<Vec<u8>> {
-    find_controlled_taproot_inputs(psbt, keys.master_fingerprint(), keys)
-        .iter()
-        .filter_map(|job| psbt.inputs.get(job.input_index))
-        .filter_map(|input| input.witness_utxo.as_ref())
-        .map(|utxo| utxo.script_pubkey.as_bytes().to_vec())
-        .collect()
-}
-
-/// True when output `index` is on one of `input_scripts`, the scripts of the
-/// inputs the enclave controls. The caller resolves them once for all outputs.
-pub fn output_repays_controlled_input(
-    psbt: &Psbt,
-    index: usize,
-    input_scripts: &HashSet<Vec<u8>>,
-) -> bool {
-    let Some(txout) = psbt.unsigned_tx.output.get(index) else {
-        return false;
-    };
-    input_scripts.contains(txout.script_pubkey.as_bytes())
-}
 
 /// True when output `index` is the enclave's own: the claimed internal key is
 /// ours at the claimed BIP-86 path, there is no script tree, and the empty-tree
@@ -119,9 +80,19 @@ pub fn output_is_self_derived(
 /// output that [`output_is_self_derived`] accepts is exempt in full. `None` on
 /// overflow.
 pub fn unowned_output_sats(psbt: &Psbt, keys: &KeyManager) -> Option<u64> {
+    unowned_sats(psbt, keys, None)
+}
+
+/// [`unowned_output_sats`] of every output but `skip`. A witness mint leaves
+/// out the output of its seal, whoever it pays.
+pub fn unowned_output_sats_beside(psbt: &Psbt, keys: &KeyManager, skip: usize) -> Option<u64> {
+    unowned_sats(psbt, keys, Some(skip))
+}
+
+fn unowned_sats(psbt: &Psbt, keys: &KeyManager, skip: Option<usize>) -> Option<u64> {
     let mut unowned: u64 = 0;
     for (index, txout) in psbt.unsigned_tx.output.iter().enumerate() {
-        if output_is_self_derived(psbt, index, keys, None) {
+        if skip == Some(index) || output_is_self_derived(psbt, index, keys, None) {
             continue;
         }
         unowned = unowned.checked_add(txout.value.to_sat())?;
