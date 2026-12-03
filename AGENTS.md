@@ -204,7 +204,7 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   constraints and validity, COSE algorithm and signature form, expected PCRs,
   nonce, public-key bundle and policy commitment.
 - Keep real and mock modes explicit and incompatible with the wrong expected
-  policy. Mock tests do not prove real Nitro, KMS or deployment behavior.
+  policy.
 - Get expected PCRs, identities and launch policy from independently approved
   release inputs. Verifier success must compare the required fields, not
   merely print authenticated values.
@@ -538,6 +538,7 @@ production role. Do not combine mutually exclusive features with
   current tree; do not claim runtime behavior was tested.
 - Report checks actually run, their results, and any missing dependencies or
   hardware. Mock, local, hardware and deployed checks are different evidence.
+  Mock tests do not prove real Nitro, KMS or deployment behavior.
 
 ## Before opening or updating a PR
 
