@@ -172,10 +172,26 @@ fn v1_field_limits() {
         (1, 30101, vec![0x22; 33]),
         // Direct route needs an EVM address.
         (1, 0, vec![0x22; 32]),
+        // A zero recipient on each route, at each length that pads to a zero
+        // word: the Bridge and the LayerZero adapter revert a release to it.
+        (42161, 0, vec![0; 20]),
+        (1, 30101, vec![0; 20]),
+        (1, 30101, vec![0; 32]),
+        (1, 30101, vec![0; 1]),
     ] {
         let (reason, rec) = v1(chain, eid, &recipient);
-        assert!(resolve(&reason, Some(&rec)).is_err(), "{chain} {eid}");
+        assert!(
+            resolve(&reason, Some(&rec)).is_err(),
+            "{chain} {eid} {recipient:?}"
+        );
     }
+}
+
+/// The Bridge reverts a release to the zero address, so a V0 burn that
+/// names it is refused before it is signed. `v1_field_limits` covers V1.
+#[test]
+fn v0_zero_address_fails() {
+    assert!(resolve(&[0u8; 32], None).is_err());
 }
 
 /// `sign.rs` builds the record from the wire type. Every field differs in
