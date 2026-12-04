@@ -148,8 +148,7 @@ they do not replace the EIF release/deployment workflows.
 The recipes and builder profile pin the inputs below to support reproducing
 PCR0, PCR1 and PCR2 from the same commit and measured inputs. Confirm matching
 measurements with independent builds before approving them. Every source of the
-enclave workspace is public, so a rebuild needs no credential. No CI job
-builds the same commit and profile a second time to check that the PCRs match.
+enclave workspace is public, so a rebuild needs no credential.
 
 - the Rust toolchain, and the dependencies through `--locked`;
 - both base images, by digest, in both EIF recipes;
@@ -164,6 +163,14 @@ builds the same commit and profile a second time to check that the PCRs match.
 - `nitro-cli` and its kernel and init blobs, by source commit in that profile. PCR0 and
   PCR1 depend on them, so a local rebuild must use the same version and
   blobs.
+
+**CI check.** For a pull request that changes more than documentation,
+[`reproducible-eif.yml`](../.github/workflows/reproducible-eif.yml) builds each
+role twice, each time on a fresh runner with the builder profile, and fails
+when PCR0, PCR1 or PCR2 differ. The second build checks the source out at
+another path with group-writable files. On a mismatch the check lists the image
+layers and files that differ. Both builds run on one runner type with test
+inputs, so a pass does not replace an independent build.
 
 Limits:
 
