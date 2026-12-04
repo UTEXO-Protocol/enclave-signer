@@ -359,8 +359,9 @@ const CLONING_SECRET_ENV: &str = "UTEXO_CLONING_SECRET";
 /// Sets the donor cloning secret of a dev image from `UTEXO_CLONING_SECRET`.
 ///
 /// The variable is image env, so everyone who has the image can read it. A
-/// release build therefore refuses to start with it set, and `main` panics on
-/// the refusal. A release donor gets its secret in `InitializeKey`.
+/// release build therefore refuses to start with it set, also to an empty
+/// value, and `main` panics on the refusal. A release donor gets its secret in
+/// `InitializeKey`. A dev build reads an empty value as no secret.
 pub fn install_env_cloning_secret(state: &EnclaveState, ctx: &BuildContext) -> Result<(), String> {
     install_cloning_secret(state, std::env::var_os(CLONING_SECRET_ENV), ctx)
 }
@@ -370,15 +371,19 @@ fn install_cloning_secret(
     value: Option<std::ffi::OsString>,
     ctx: &BuildContext,
 ) -> Result<(), String> {
-    let Some(value) = value.filter(|v| !v.is_empty()) else {
+    let Some(value) = value else {
         return Ok(());
     };
     if !ctx.debug_or_test {
         return Err(format!(
             "{CLONING_SECRET_ENV} is set in the env of a release image; refusing to boot. An \
-             image env value is not secret. Remove it from the image, change the cloning \
-             secret, and pass the new one in the InitializeKey cloning_secret field."
+             image env value is not secret. Remove the variable from the image. If it held a \
+             cloning secret, change that secret and pass the new one in the InitializeKey \
+             cloning_secret field."
         ));
+    }
+    if value.is_empty() {
+        return Ok(());
     }
     let secret = value
         .into_string()
@@ -738,14 +743,29 @@ mod release_refusal_tests {
     }
 
     #[test]
-    fn an_unset_or_empty_cloning_secret_starts_every_build() {
+    fn an_unset_cloning_secret_starts_every_build() {
         for debug_or_test in [true, false] {
-            for value in [None, Some(OsString::new())] {
-                let state = state();
-                install_cloning_secret(&state, value, &build(debug_or_test)).unwrap();
-                assert!(!has_secret(&state));
-            }
+            let state = state();
+            install_cloning_secret(&state, None, &build(debug_or_test)).unwrap();
+            assert!(!has_secret(&state));
         }
+    }
+
+    /// The variable itself is refused, whatever it holds: a release image
+    /// has no use for it.
+    #[test]
+    fn a_release_build_refuses_an_empty_cloning_secret_variable_too() {
+        let state = state();
+        let err = install_cloning_secret(&state, Some(OsString::new()), &build(false)).unwrap_err();
+        assert!(err.contains("UTEXO_CLONING_SECRET is set"), "{err}");
+        assert!(!has_secret(&state));
+    }
+
+    #[test]
+    fn a_dev_build_reads_an_empty_cloning_secret_as_none() {
+        let state = state();
+        install_cloning_secret(&state, Some(OsString::new()), &build(true)).unwrap();
+        assert!(!has_secret(&state));
     }
 
     #[test]
