@@ -669,11 +669,13 @@ the bridge returned, which does not bind the lock to the user.
 A witness mint whose output is the enclave's own leaves its units on an
 output of the mint signer. No rule of the mint signer moves them out of the
 wallet: a side transition only moves state to its own Colored outputs (M9).
-On a Colored output the units stay there. On a Vanilla output they stay only
-until plain BTC signing ([section 7](#7-plain-btc-signbtc)) spends that
-output: it does not read RGB state, so the spend destroys the units. That
-path needs `allow_vanilla_psbt` and a non-zero `BTC_MAX_TOTAL_SATS`. Either
-way the deposit that backs the units stays locked. That is more collateral
+On a Colored output the units stay there until a later mint or refill spends
+that output. Then a side transition moves them to another Colored output of
+the enclave (M9), or, if the host leaves it out, they are lost (section 8).
+On a Vanilla output they stay only until plain BTC signing
+([section 7](#7-plain-btc-signbtc)) spends that output: it does not read RGB
+state, so the spend destroys the units. That path needs `allow_vanilla_psbt`
+and a non-zero `BTC_MAX_TOTAL_SATS`. Either way the deposit that backs the units stays locked. That is more collateral
 than units, not unbacked units.
 
 **The receiving wallet can still refuse a mint.** rgb-lib's receive also
