@@ -101,4 +101,5 @@ The enclave applies the same checks on every path
 
 Only the parent instance can reach the enclave CID. That is the AWS Nitro
 Enclaves model, not a check in this code. A dev build without `vsock`
-listens on TCP `ENCLAVE_LISTEN_ADDR` (default `127.0.0.1:5000`) instead.
+listens on TCP `ENCLAVE_LISTEN_ADDR` (default `127.0.0.1:5000`) instead. A
+release build without `vsock` refuses to boot.

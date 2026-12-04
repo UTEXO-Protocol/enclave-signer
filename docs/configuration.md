@@ -30,8 +30,8 @@ All of the first three are required for a `Production` policy.
 | `RGB_ASSET_ID` | empty | Pinned RGB contract id, written as rgb-lib writes it (`rgb:` and hyphenated groups, no mnemonic). A mint or burn signer reads the pin once, at launch, and does not start without it, or with one that is not a contract id or is in another form. There is no default asset. |
 | `FUNDS_IN_CONTRACT` | the proxy address | The emitter of `FundsIn` and `BridgeFundsIn`. Unset uses the proxy address; a set value that is not an address stops the boot. Attested. It must be non-zero in production. |
 | `TOKEN_CONTRACT` | zero | The ERC-20 that the Bridge releases. An input of `burnId` and of the deposit id. Attested. It must be non-zero in production. |
-| `BTC_RELAY_MODE` | `required` | `required` checks both BtcRelay words of a release against the enclave's own records. `none` requires both words to be zero. A production policy refuses to boot on `none`. A public-Signet image runs with `none`. Any other value acts as `required`, with a warning at boot. |
-| `BITCOIN_NETWORK` | `bitcoin` | `bitcoin` (or `mainnet`), `testnet3` (or `testnet`), `testnet4`, `signet`, `signetcustom` or `regtest`. It selects the SPV rules and checkpoint, the RGB chain network, the coin types and the xpub prefix. An unknown value stops the boot. Attested. A production policy on EVM chain 1 or 42161 requires `bitcoin`. |
+| `BTC_RELAY_MODE` | `required` | `required` checks both BtcRelay words of a release against the enclave's own records. `none` requires both words to be zero. A production policy refuses to boot on `none`. A public-Signet image runs with `none`, and a release build on `signet` refuses to boot on `required`. Any other value acts as `required`, with a warning at boot. |
+| `BITCOIN_NETWORK` | `bitcoin` | `bitcoin` (or `mainnet`), `testnet3` (or `testnet`), `testnet4`, `signet`, `signetcustom` or `regtest`. It selects the SPV rules and checkpoint, the RGB chain network, the coin types and the xpub prefix. An unknown value stops the boot. Attested. A production policy on EVM chain 1 or 42161 requires `bitcoin`. A release build never gets a production policy on `signet`, `signetcustom` or `regtest`: of these it boots only as the public-Signet image. |
 
 ### Acceptance rules
 
@@ -67,12 +67,12 @@ See the
 |----------|---------|-------------|
 | `EVM_RPC_VSOCK_PORT` | `8002` | Host `vsock-proxy` port for the EVM RPC. |
 | `KMS_VSOCK_PORT` | `8003` | Mint signer: host `vsock-proxy` port for AWS KMS. |
-| `ENCLAVE_LISTEN_ADDR` | `127.0.0.1:5000` | TCP listen address, on a build without `vsock` only. |
+| `ENCLAVE_LISTEN_ADDR` | `127.0.0.1:5000` | TCP listen address of a dev build without `vsock`. A release build without `vsock` refuses to boot. |
 | `RUST_LOG` | unset | Log filter. The enclave always turns `alloy_transport_http` logs off: they can hold the full RPC URL. |
 | `MAX_CONSIGNMENT_BYTES` | the image value of `max_consignment_bytes` | It can only lower the image value of that [runtime limit](runtime-limits.md); a larger value stops the boot. Unset, zero or a non-number gives the default. No supplied image sets it. |
 | `CLONE_EXPORT_SOFT_CAP` | unset | Seed exports of one enclave process before a warning. It blocks nothing. |
 | `CLONE_EXPORT_HARD_CAP` | unset | Seed exports of one enclave process. A restart resets the count. Unset or zero means no cap. A set value that is not an unsigned integer stops the boot. No supplied image sets it. |
-| `UTEXO_CLONING_SECRET` | unset | For dev images: the donor cloning secret, read from the image env at boot. Every build without `kms-persistence` reads it, a release burn image too, so no release recipe may set it. |
+| `UTEXO_CLONING_SECRET` | unset | Dev builds without `kms-persistence` only: the donor cloning secret, read from the image env at boot. A value that is not a usable cloning secret stops the boot. A release build refuses to boot when it is set: everyone who has the image can read its env. |
 | `SPV_CHECKPOINT` | unset | Dev builds only: `height:hash:bits:time[:chainwork]` moves the SPV anchor forward. `bits` and `time` are those of that block. Without `chainwork`, a release fails under `BTC_RELAY_MODE=required`. A production-shaped build refuses to boot when it is set. |
 
 ## Launch values

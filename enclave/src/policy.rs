@@ -102,6 +102,9 @@ pub enum DevReason {
     PublicSignet,
     /// A public-Signet image without a bridge pin or a confirmation depth.
     IncompletePublicSignet,
+    /// Signet with BtcRelay required, the custom signet or regtest. The
+    /// enclave checks no proof of work on their headers.
+    NoProofOfWork,
     /// Built with `debug_assertions` (or under `cfg(test)`).
     DebugBuild,
     /// `mock-attestation` feature: zero-PCR attestation documents.
@@ -151,9 +154,10 @@ impl SecurityPolicy {
     /// Resolve the policy from the build context, the [`BridgeConfig`] and the
     /// launch endpoints.
     ///
-    /// Only a release bridge build with all three pins set gives
-    /// [`SecurityPolicy::Production`], unless it is a public-Signet image with
-    /// BtcRelay off. All other inputs give [`SecurityPolicy::Development`].
+    /// Only a release bridge build with all three pins set, on a Bitcoin
+    /// network whose proof of work the enclave checks, gives
+    /// [`SecurityPolicy::Production`]. All other inputs give
+    /// [`SecurityPolicy::Development`].
     pub fn resolve(
         ctx: &BuildContext,
         bridge: &BridgeConfig,
@@ -175,14 +179,14 @@ impl SecurityPolicy {
         if !ctx.rgb_validation {
             return Self::dev(DevReason::NonBridgeBuild);
         }
-        // Never Production: Signet headers prove no work and BtcRelay is off.
-        if bridge.bitcoin_network == BitcoinNetwork::Signet
-            && bridge.btc_relay_mode == BtcRelayMode::None
-        {
-            return Self::dev(if bridge.validate_public_signet().is_ok() {
-                DevReason::PublicSignet
-            } else {
-                DevReason::IncompletePublicSignet
+        // Never Production: the host can make headers of these networks.
+        if !checks_proof_of_work(bridge.bitcoin_network) {
+            let public_signet = bridge.bitcoin_network == BitcoinNetwork::Signet
+                && bridge.btc_relay_mode == BtcRelayMode::None;
+            return Self::dev(match (public_signet, bridge.validate_public_signet()) {
+                (true, Ok(())) => DevReason::PublicSignet,
+                (true, Err(_)) => DevReason::IncompletePublicSignet,
+                (false, _) => DevReason::NoProofOfWork,
             });
         }
         if !bridge.is_configured() {
@@ -304,6 +308,16 @@ impl SecurityPolicy {
                       EVM_PROXY_CONTRACT_ADDRESS and RGB_ASSET_ID pins, and a non-zero \
                       FUNDS_IN_CONTRACT and TOKEN_CONTRACT."
                 .into()),
+            Self::Development {
+                reason: DevReason::NoProofOfWork,
+            } => Err(
+                "release image on a Bitcoin network without checked proof of work \
+                      (signet, signetcustom or regtest); refusing to boot. The host can make \
+                      headers of such a network, so the image is no production signer. Only \
+                      the public-Signet image boots on one: BITCOIN_NETWORK=signet with \
+                      BTC_RELAY_MODE=none."
+                    .into(),
+            ),
             Self::Development { reason } => Err(format!(
                 "release rgb-validation (bridge-signing) build resolved to a non-production \
                  security policy ({reason:?}); refusing to boot. A production bridge enclave must \
@@ -322,6 +336,15 @@ impl SecurityPolicy {
             }
             _ => self.assert_valid_for_build(ctx),
         }
+    }
+}
+
+/// True when the enclave checks proof of work on the headers of `network`.
+/// The SPV rule is `Network::enforces_pow`; a test compares the two.
+fn checks_proof_of_work(network: BitcoinNetwork) -> bool {
+    match network {
+        BitcoinNetwork::Mainnet | BitcoinNetwork::Testnet3 | BitcoinNetwork::Testnet4 => true,
+        BitcoinNetwork::Signet | BitcoinNetwork::SignetCustom | BitcoinNetwork::Regtest => false,
     }
 }
 
