@@ -4,17 +4,20 @@
 `load` attaches a BPF LSM program to the socket_create hook. For an AF_VSOCK
 socket that a process asks for, the program returns EPERM unless the cgroup of
 the process is utexo.slice or a cgroup under it. The kernel's own sockets and
-the other address families pass. When the program is attached already, `load`
-changes in place the cgroup that it allows. `check` exits 1 unless the program
-is attached, allows the current utexo.slice cgroup, and is the only vsock guard
-that is attached. Both commands need root.
+the other address families pass. A process keeps a vsock socket that it opened
+before the program, so `load` attaches a first program only at boot, before the
+services start. When the program is attached already, `load` changes in place
+the cgroup that it allows, or replaces a program of another version. `check`
+exits 1 unless the program is attached, allows the current utexo.slice cgroup,
+and is the only vsock guard that is attached. Both commands need root.
 The program stays attached until reboot, or until root removes its pin
-/sys/fs/bpf/utexo-vsock/link. Root can also move any process into utexo.slice.
+/sys/fs/bpf/utexo-vsock/boot-link. Root can also move any process into utexo.slice.
 """
 import ctypes
 import errno
 import os
 import struct
+import subprocess
 import sys
 import time
 
@@ -22,8 +25,9 @@ SLICE = '/sys/fs/cgroup/utexo.slice'
 # The depth of SLICE under the cgroup2 root.
 SLICE_LEVEL = 1
 PIN_DIR = '/sys/fs/bpf/utexo-vsock'
-# The one pin. The map of the guard is the map of the linked program.
-LINK_PIN = PIN_DIR + '/link'
+# The one pin. A first guard gets it only at boot. The map of the guard is the
+# map of the linked program.
+LINK_PIN = PIN_DIR + '/boot-link'
 LSM_LIST = '/sys/kernel/security/lsm'
 VMLINUX_BTF = '/sys/kernel/btf/vmlinux'
 HOOK = 'bpf_lsm_socket_create'
@@ -32,6 +36,8 @@ NAME = b'utexo_vsock'
 # background after its last reference goes. check scans the links again while
 # one is in transition: at most LINK_SCANS times, LINK_SCAN_PAUSE seconds apart.
 LINK_SCANS, LINK_SCAN_PAUSE = 50, 0.1
+# The longest wait for an answer of systemctl, in seconds.
+SYSTEMCTL_TIMEOUT = 30
 
 # Linux UAPI values: linux/socket.h, linux/bpf.h and linux/btf.h.
 AF_VSOCK = 40
@@ -244,7 +250,18 @@ def require_bpf_lsm():
         raise GuardError(f'cannot read {LSM_LIST}: {e.strerror}') from None
     if 'bpf' not in active.split(','):
         raise GuardError(f'the kernel runs no BPF LSM (active: {active}). Add bpf to the lsm= '
-                         'boot parameter with deploy/host-prep-vsock.sh, then reboot')
+                         'kernel parameter and reboot (docs/operations.md)')
+
+
+def booting():
+    """Whether systemd is in its early boot, before basic.target. The guard unit
+    runs then, before sysinit.target and the services."""
+    try:
+        state = subprocess.run(['systemctl', 'is-system-running'], capture_output=True, text=True,
+                               timeout=SYSTEMCTL_TIMEOUT).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return state == 'initializing'
 
 
 def slice_cgroup_id():
@@ -385,6 +402,9 @@ def load():
         # A load that stopped before its rename left a second guard at the staged pin.
         remove_pin(staged(LINK_PIN))
         return cgroup_id
+    if tag is None and not booting():
+        raise GuardError('no vsock guard is attached, and a first guard attaches only at boot '
+                         '(docs/operations.md)')
     map_fd = bpf(BPF_MAP_CREATE, MapCreateAttr(
         map_type=MAP_TYPE, key_size=ctypes.sizeof(MAP_KEY), value_size=ctypes.sizeof(MAP_VALUE),
         max_entries=MAP_ENTRIES, map_name=NAME))
