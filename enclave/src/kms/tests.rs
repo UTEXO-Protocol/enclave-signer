@@ -56,7 +56,7 @@ fn credentials() -> AwsCredentials {
 }
 
 /// Key generation is slow, so the tests share one key.
-fn recipient_key() -> RsaPrivateKey {
+pub(super) fn recipient_key() -> RsaPrivateKey {
     use std::sync::OnceLock;
     static KEY: OnceLock<RsaPrivateKey> = OnceLock::new();
     KEY.get_or_init(|| RsaPrivateKey::new(&mut rsa::rand_core::OsRng, RECIPIENT_RSA_BITS).unwrap())

@@ -267,6 +267,14 @@ impl KmsClient {
         })
     }
 
+    /// This client with `http` in place of its HTTPS client, for a test of a
+    /// caller.
+    #[cfg(all(test, feature = "mock-attestation"))]
+    pub(crate) fn with_test_http(mut self, http: SharedHttpClient) -> Self {
+        self.test_transport = Some((http, tests::recipient_key()));
+        self
+    }
+
     /// `GenerateDataKey(NumberOfBytes=64)` with NSM recipient attestation.
     ///
     /// KMS encrypts the data key for the enclave's one-shot RSA key so the

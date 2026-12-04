@@ -321,7 +321,8 @@ the same key. An endpoint-only change uses the same EIF.
    ```
 
 4. **Publish one new version.** Close the KMS exception. Allow the migration
-   role to write this seed object with `If-Match`. If the bucket requires
+   role `s3:GetObject` and `s3:PutObject` on this seed object: S3 requires
+   both for a write with `If-Match`. If the bucket requires
    `If-None-Match: *` for everyone, exempt only this role for this object.
    Keep the signer's create-only restriction. If the write fails or its outcome is
    uncertain, inspect the current version and digest before retrying.
