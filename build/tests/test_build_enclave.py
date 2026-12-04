@@ -20,6 +20,11 @@ KMS_PINS = dict(
     KMS_SEED_ID='mint-signer-1',
 )
 ACCOUNTS = '123456789012'
+# The feature list of each production role recipe.
+ROLE_FEATURES = {
+    'mint': 'vsock,kms-recipient,mint-signer',
+    'burn': 'vsock,nsm-attestation,burn-signer',
+}
 MEASURED_PINS = dict(
     BITCOIN_NETWORK='signet', BTC_RELAY_MODE='none', EVM_CHAIN_ID='42161',
     EVM_PROXY_CONTRACT_ADDRESS='0x' + '11' * 20,
@@ -176,7 +181,7 @@ class BuildArgumentsTests(unittest.TestCase):
     def test_role_overrides_are_forwarded_and_logged_only_when_declared(self):
         for role in ('mint', 'burn'):
             with self.subTest(role=role):
-                overrides = dict(MEASURED_PINS, ENCLAVE_FEATURES=f'vsock,{role}-signer')
+                overrides = dict(MEASURED_PINS, ENCLAVE_FEATURES=ROLE_FEATURES[role])
                 result = self.invoke(f'Dockerfile.enclave.{role}',
                                      RGB_ASSET_ID='rgb:test-bfa-asset', **overrides)
                 self.assertEqual(result.returncode, 42, result.stderr)
@@ -201,7 +206,7 @@ class BuildArgumentsTests(unittest.TestCase):
                     recipe = f'Dockerfile.enclave.{role}'
                     pins = dict(
                         RGB_ASSET_ID='rgb:test-bfa-asset',
-                        ENCLAVE_FEATURES=f'vsock,{role}-signer',
+                        ENCLAVE_FEATURES=ROLE_FEATURES[role],
                         BITCOIN_NETWORK='signet' if signet else 'bitcoin',
                         BTC_RELAY_MODE='none' if signet else 'required',
                     )
@@ -341,7 +346,7 @@ class BuildArgumentsTests(unittest.TestCase):
                                      RGB_ASSET_ID='rgb:other-asset', RUST_LOG='trace', **inputs)
                 self.assertEqual(result.returncode, 42, result.stderr)
                 args = dict(arg.split('=', 1) for arg in self.captured_build_args())
-                self.assertEqual(args['ENCLAVE_FEATURES'], f'vsock,{role}-signer')
+                self.assertEqual(args['ENCLAVE_FEATURES'], ROLE_FEATURES[role])
                 self.assertEqual(args['RGB_ASSET_ID'], inputs['STAGE_RGB_ASSET_ID'])
                 self.assertEqual(args['TOKEN_CONTRACT'], inputs['STAGE_TOKEN_CONTRACT'])
                 self.assertNotIn('ENDPOINTS_SHA256', args)
@@ -396,7 +401,7 @@ class BuildArgumentsTests(unittest.TestCase):
                                      EVM_RPC_PATH='/v2/private', **KMS_PINS)
                 self.assertEqual(result.returncode, 42, result.stderr)
                 args = dict(arg.split('=', 1) for arg in self.captured_build_args())
-                self.assertEqual(args['ENCLAVE_FEATURES'], f'vsock,{role}-signer')
+                self.assertEqual(args['ENCLAVE_FEATURES'], ROLE_FEATURES[role])
                 self.assertEqual(args['BITCOIN_NETWORK'], 'bitcoin')
                 self.assertEqual(args['BTC_RELAY_MODE'], 'required')
                 self.assertEqual(args['EVM_CHAIN_ID'], '42161')

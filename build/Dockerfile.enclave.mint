@@ -40,7 +40,10 @@ ENV CARGO_INCREMENTAL=0 \
 # verifying the EVM lock, and signs create_utxo (`SignBtc`). It carries no
 # `fundsOut` release rule at all - the burn signer is Dockerfile.enclave.burn.
 # Two roles, two PCR0s, two seeds, two running enclaves.
-ARG ENCLAVE_FEATURES=vsock,mint-signer
+#
+# `kms-recipient` (implies `nsm-attestation` and `kms-persistence`) attests
+# with the NSM device and has KMS seal the seed to the enclave's one-use key.
+ARG ENCLAVE_FEATURES=vsock,kms-recipient,mint-signer
 RUN cargo build --release --locked --no-default-features --features "$ENCLAVE_FEATURES"
 
 

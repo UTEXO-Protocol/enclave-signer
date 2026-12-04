@@ -1,7 +1,9 @@
 //! AWS Nitro Enclave attestation, enclave side.
 //!
-//! Production gets attestation documents and the enclave's own PCRs from the
-//! NSM device (`/dev/nsm`).
+//! Production (`nsm-attestation`) gets attestation documents and the enclave's
+//! own PCRs from the NSM device (`/dev/nsm`). A build with neither
+//! `nsm-attestation` nor `mock-attestation` cannot attest: each call returns an
+//! error.
 //!
 //! Peer verification uses the `attestation-verify` crate. Cloning, tests and
 //! the `attest-verify` CLI share that code.
@@ -34,7 +36,7 @@ impl From<attestation_verify::VerifyError> for EnclaveError {
 /// Produce an attestation document that binds `nonce`, `public_key` and
 /// optional `user_data`.
 ///
-/// Non-Linux builds without `mock-attestation` return an error.
+/// A build without `nsm-attestation` or `mock-attestation` returns an error.
 pub fn get_attestation(
     nonce: &[u8; 32],
     public_key: Option<&[u8]>,
@@ -45,16 +47,16 @@ pub fn get_attestation(
         attestation_verify::build_mock_document(nonce, public_key, user_data).map_err(Into::into)
     }
 
-    #[cfg(all(target_os = "linux", not(feature = "mock-attestation")))]
+    #[cfg(feature = "nsm-attestation")]
     {
         nsm::request_nsm_attestation(nonce, public_key, user_data)
     }
 
-    #[cfg(all(not(target_os = "linux"), not(feature = "mock-attestation")))]
+    #[cfg(not(any(feature = "nsm-attestation", feature = "mock-attestation")))]
     {
         let _ = (nonce, public_key, user_data);
         Err(EnclaveError::Attestation(
-            "attestation not available: build for Linux with NSM or enable mock-attestation".into(),
+            "attestation not available: build with nsm-attestation or mock-attestation".into(),
         ))
     }
 }
@@ -66,15 +68,15 @@ pub fn get_own_pcrs() -> Result<ExpectedPcrs> {
         Ok(ExpectedPcrs::zero())
     }
 
-    #[cfg(all(target_os = "linux", not(feature = "mock-attestation")))]
+    #[cfg(feature = "nsm-attestation")]
     {
         nsm::read_own_pcrs()
     }
 
-    #[cfg(all(not(target_os = "linux"), not(feature = "mock-attestation")))]
+    #[cfg(not(any(feature = "nsm-attestation", feature = "mock-attestation")))]
     {
         Err(EnclaveError::Attestation(
-            "NSM not available on this platform; enable mock-attestation for dev builds".into(),
+            "NSM not available in this build: enable nsm-attestation, or mock-attestation for dev builds".into(),
         ))
     }
 }
@@ -88,15 +90,15 @@ pub fn get_own_pcr3() -> Result<[u8; 48]> {
         Ok(attestation_verify::MOCK_PCR3)
     }
 
-    #[cfg(all(target_os = "linux", not(feature = "mock-attestation")))]
+    #[cfg(feature = "nsm-attestation")]
     {
         nsm::read_own_pcr(3)
     }
 
-    #[cfg(all(not(target_os = "linux"), not(feature = "mock-attestation")))]
+    #[cfg(not(any(feature = "nsm-attestation", feature = "mock-attestation")))]
     {
         Err(EnclaveError::Attestation(
-            "NSM not available on this platform; enable mock-attestation for dev builds".into(),
+            "NSM not available in this build: enable nsm-attestation, or mock-attestation for dev builds".into(),
         ))
     }
 }
@@ -148,7 +150,7 @@ pub fn verify_peer_attestation(
     }
 }
 
-#[cfg(all(target_os = "linux", not(feature = "mock-attestation")))]
+#[cfg(feature = "nsm-attestation")]
 mod nsm {
     use super::*;
     use aws_nitro_enclaves_nsm_api::api::{Request, Response};
