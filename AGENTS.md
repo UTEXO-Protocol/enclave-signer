@@ -383,9 +383,13 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   change it.
 - A time, memory or size limit can be runtime configuration only if no accepted
   value lets a compromised parent do more than delay or drop a request or
-  restart the enclave. Such a limit needs no attestation. Keep values that
-  safety depends on in the image, such as the SPV depth, the finality tag, fee
-  limits, and the chain, contract and asset pins. A profile or build argument
+  restart the enclave. Such a limit needs no attestation. The three bounds of a
+  gas transaction are the one exception: within their image ceilings, a
+  compromised parent can raise what one gas transaction may spend, so the
+  ceilings are the safety values. Keep values that safety depends on in the
+  image, such as the SPV depth, the finality tag, the Bitcoin fee limits, the
+  ceilings of the gas-transaction limits, and the chain, contract and asset
+  pins. A profile or build argument
   must not change the SPV depth or the finality tag.
 - A limit that the operator can change needs a runtime check for each relation
   its image value meets, such as a per-call network timeout within the request

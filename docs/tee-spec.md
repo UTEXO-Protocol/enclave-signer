@@ -331,9 +331,10 @@ selected; it does not show that the operator approved it.
 ### Runtime limits and memory
 
 The operator can change the time, memory and size limits of a running
-enclave. Each limit only sets when the enclave refuses a request or how long
-it waits, so the attestation does not cover them. The safety rules stay in the
-image. [runtime-limits.md](runtime-limits.md) lists the limits and their
+enclave. The attestation does not cover them. The rule and its one exception,
+the bounds of a gas transaction, are in
+[runtime-limits.md](runtime-limits.md#what-the-attestation-shows). The safety
+rules stay in the image. [runtime-limits.md](runtime-limits.md) lists the limits and their
 image values.
 
 The enclave has a fixed amount of memory and no swap. So the heap that one
@@ -341,7 +342,10 @@ request can use has a bound that does not depend on the content of the
 request: `REQUEST_MEMORY_FACTOR` times the frame, plus a term for the decoded
 protobuf elements. A parser that can take more has its own size limit. The
 answers of the EVM RPC are outside the model, except a reject list, whose
-entry limit the model counts. On the burn signer, the bound covers the
+entry limit the model counts. A mint request selects which receipt the signer
+fetches, but the pinned provider decides how large the response is, and the
+enclave does not cap the body it reads; that size is part of the trust in the
+provider, not a bound the model counts. On the burn signer, the bound covers the
 enclave process and the validator child of the request together: the
 enclave holds the decoded request, and the child the validation. Each child
 also holds a reserve beside that heap: its process, its stack and the

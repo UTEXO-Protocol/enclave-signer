@@ -54,7 +54,10 @@
 //! `run-enclave --memory` must give at least [`RUN_ENCLAVE_MEMORY_MIB`].
 //!
 //! Responses from the pinned EVM RPC are outside the model. TLS pins their
-//! sender, and the host cannot change them. The reject
+//! sender, and the host cannot change them. The request selects which receipt
+//! the signer fetches, but the provider decides how large it is, and the
+//! enclave does not cap the body it reads: that size is part of the trust in
+//! the pinned provider (`docs/tee-spec.md`). The reject
 //! list is the one exception, because the operator sets its length limit: each
 //! request can hold `max_reject_list_entries` entries, and `Limits::check`
 //! counts them in the heap of a burn, in the enclave and its validator child
@@ -63,10 +66,12 @@
 //! The values here are the values of the image. The operator can change the
 //! frame, element and size limits at run time ([`crate::limits`]). A change
 //! must pass [`check_limits`] and the checks of `Limits::check`, so the model
-//! holds for the new values too.
+//! holds for a request that reads one set of values. A request in progress
+//! during a change can combine two sets, and no check covers that.
 //!
-//! The model is a tested rule, not an estimate. Each parser of a request byte
-//! field has a size limit, a measured factor, or both:
+//! The request terms of the model are tested, not estimated; the baseline is an
+//! estimate ([`BASELINE_BYTES`]). Each parser of a request byte field has a
+//! size limit, a measured factor, or both:
 //!
 //! - the frame (`MAX_MESSAGE_SIZE`) and its elements (`MAX_WIRE_ELEMENTS`),
 //! - consignments (`max_consignment_bytes`),
@@ -174,8 +179,10 @@ pub const fn request_bound(frame: usize) -> usize {
 /// Memory the enclave uses with no request in flight. This covers the binary
 /// and its root file system, the SPV header chain, the schema rules, the
 /// replay guards and the request queue. On the burn signer, each validator
-/// child builds its own schema rules ([`VALIDATOR_BASELINE_BYTES`]). The
-/// value is an estimate with headroom. The binary, the root file system and a
+/// child builds its own schema rules ([`VALIDATOR_BASELINE_BYTES`]). It also
+/// covers allocator overhead and fragmentation, which the tests do not count
+/// because they count requested bytes. The value is an estimate with
+/// headroom. The binary, the root file system and a
 /// mainnet header chain are each well under 200 MiB.
 pub const BASELINE_BYTES: usize = 512 * 1024 * 1024;
 
@@ -329,8 +336,8 @@ fn check(total: Option<usize>, limits: &Limits, ctx: &BuildContext) -> Result<()
 /// Refuses limits whose requests do not fit the usable memory: the check of
 /// [`check_at_boot`], for a change at run time ([`crate::limits`]), with the
 /// scratch file and the validator reserve of each worker (module docs). So a
-/// change cannot make a request that ends the enclave. A debug build only
-/// logs a warning.
+/// request that reads only the new values cannot end the enclave. A debug
+/// build only logs a warning.
 pub fn check_limits(limits: &Limits, ctx: &BuildContext) -> Result<(), String> {
     check_limits_against(limits, total_memory_bytes(), ctx)
 }
