@@ -25,6 +25,11 @@ env:
   # parent/Cargo.toml uses an ssh:// URL for its private dep; force Cargo to use
   # the system git so it honours the SSH setup step.
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  # Every lint warning fails its step: rustc and clippy warnings in `cargo
+  # test` and `cargo check`, and Cargo's own manifest lints, such as
+  # `cargo::unused_dependencies`. `clippy -D warnings` does not cover Cargo's
+  # lints.
+  CARGO_BUILD_WARNINGS: deny
 
 jobs:
 
