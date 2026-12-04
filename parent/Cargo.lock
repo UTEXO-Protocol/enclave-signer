@@ -6390,7 +6390,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "vsock",
  "x25519-dalek",
  "zeroize",
 ]
