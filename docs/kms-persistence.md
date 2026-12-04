@@ -25,6 +25,13 @@ policy approves its image. Burn signers do not use KMS; they
   (`CUSTODY_FLOW`), which is part of the KMS encryption context. No request
   and no environment variable selects the flow. A build with
   `kms-persistence` and without `mint-signer` does not compile.
+- The encryption context also carries the EVM RPC pin of the launch: the host
+  and the SHA-256 of the CA, the two values that a `Production` policy
+  attests. KMS decrypts a seed only under the context that it was encrypted
+  under. So an enclave that the host launched with another RPC host or
+  another CA recovers no saved seed, and the host cannot point a signer that
+  holds the seed at an endpoint of its own. The RPC port and path are not in
+  the context.
 
 The address pin `KMS_EXPECTED_EVM_ADDRESS` selects the mode of an
 initialization:
@@ -62,8 +69,9 @@ with the `--expect-kms-*` flags of `attest-verify`.
 | `KMS_SEED_ID` | Stable signer id: 1 to 128 ASCII letters, digits, `.`, `_`, `-`. |
 | `KMS_EXPECTED_EVM_ADDRESS` | Empty for the first bootstrap. Then the verified EVM address, 40 hex digits with optional `0x`. |
 
-To recover an identity, keep the key ARN, the seed id and the Bitcoin network
-unchanged.
+To recover an identity, keep the key ARN, the seed id, the Bitcoin network,
+the EVM RPC host and the EVM RPC CA unchanged. To change the host or the CA,
+[re-encrypt the seed](#re-encrypt-a-seed-under-another-context).
 
 The mint image also carries `KMS_ALLOWED_ACCOUNT_IDS`: the 12-digit AWS
 account ids that the key may live in, comma-separated. It is a build
@@ -156,12 +164,15 @@ PCR0 of the mint image (`nitro-cli describe-eif --eif-path YOUR_IMAGE.eif`),
 and exactly this encryption context:
 
 ```json
-{"application":"utexo-enclave-signer","flow":"rgb-mint","seed_id":"YOUR_SEED_ID","bitcoin_network":"bitcoin"}
+{"application":"utexo-enclave-signer","flow":"rgb-mint","seed_id":"YOUR_SEED_ID","bitcoin_network":"bitcoin","evm_rpc_host":"YOUR_EVM_RPC_HOST","evm_rpc_ca_sha256":"YOUR_EVM_RPC_CA_SHA256"}
 ```
 
 The enclave supplies the context itself. `bitcoin_network` is `bitcoin`,
 `testnet`, `testnet4`, `signet` or `regtest`; a `signetcustom` image uses
-`signet`.
+`signet`. `evm_rpc_host` is the `EVM_RPC_HOST` of the launch in lowercase.
+`evm_rpc_ca_sha256` is the SHA-256 of the CA file of the launch
+(`EVM_RPC_TLS_CA_DER_FILE`), as 64 lowercase hex digits:
+`sha256sum YOUR_CA.der`.
 
 Rules for the policies:
 
@@ -196,17 +207,21 @@ policy, not a complete policy. Replace every placeholder.
  "Condition":{"StringNotEquals":{"kms:EncryptionContext:seed_id":"YOUR_SEED_ID"}}},
 {"Sid":"DenyExtraContextKeys","Effect":"Deny","Principal":{"AWS":"SIGNER_ROLE_ARN"},
  "Action":["kms:GenerateDataKey","kms:Decrypt"],"Resource":"*",
- "Condition":{"ForAnyValue:StringNotEquals":{"kms:EncryptionContextKeys":["application","flow","seed_id","bitcoin_network"]}}},
+ "Condition":{"ForAnyValue:StringNotEquals":{"kms:EncryptionContextKeys":["application","flow","seed_id","bitcoin_network","evm_rpc_host","evm_rpc_ca_sha256"]}}},
 {"Sid":"DenyPlantedCiphertext","Effect":"Deny","Principal":{"AWS":"*"},
  "Action":["kms:Encrypt","kms:ReEncrypt*","kms:CreateGrant"],"Resource":"*"}
 ]
 ```
 
-Repeat the `DenyUnlessSeedId` shape for `application`, `flow` and
-`bitcoin_network`. The last statement denies `kms:Encrypt`, `kms:ReEncrypt*`
-and grants to every principal: a party with those calls could make a
-ciphertext of a seed that it knows under the mint context, and the pinned
-enclave would decrypt it.
+Repeat the `DenyUnlessSeedId` shape for `application`, `flow`,
+`bitcoin_network`, `evm_rpc_host` and `evm_rpc_ca_sha256`. The two EVM RPC
+statements are the approval of the endpoint: with them, the signer role
+cannot make a new seed under another endpoint either. The last statement
+denies `kms:Encrypt`, `kms:ReEncrypt*` and grants to every principal: a
+party with those calls could make a ciphertext of a seed that it knows under
+the mint context, and the pinned enclave would decrypt it. A party with
+`kms:ReEncrypt*` could also move the saved seed to the context of another
+endpoint.
 
 For the bucket: enable versioning, block public access, and keep an
 independently verified backup of the ciphertext with its key and context
@@ -233,11 +248,74 @@ is deleted.
    parent.
 5. **Upgrade.** Authorize the PCR0 of the new image in the Allow and the
    Deny conditions, next to the old one. Remove the old measurement when the
-   rollout is complete.
+   rollout is complete. If the new image supplies a context with other
+   entries, [re-encrypt the seed](#re-encrypt-a-seed-under-another-context)
+   before its first initialization.
+6. **Another EVM RPC host or CA.**
+   [Re-encrypt the seed](#re-encrypt-a-seed-under-another-context). A new
+   port, path or API key needs only a new launch.
 
 Before production use, test the real denials of recipient attestation, the
-conditional-write race and a recovery from backup on Nitro hardware. A local
-build does not prove these service boundaries.
+conditional-write race and a recovery from backup on Nitro hardware. Test
+also that a launch with another EVM RPC CA recovers no seed. A local build
+does not prove these service boundaries.
+
+## Re-encrypt a seed under another context
+
+A saved seed decrypts only under the context it was encrypted under. Do this
+when the EVM RPC host or CA of a signer changes, or when a new image supplies
+a context with other entries than the saved seed has. The seed and the keys
+stay the same. KMS does the work: no party sees the plaintext seed.
+
+Who can do this approves the endpoint of the signer. Use an administrator
+principal that is not the signer role and has no access from the signer host.
+
+The replicas of one signer share one seed object, and the parent reads only
+its current version. So all replicas of a signer change together.
+
+1. Stop every replica of the signer. Back up the saved S3 ciphertext.
+2. For this one principal, lift the `DenyPlantedCiphertext` statement for
+   `kms:ReEncryptFrom` and `kms:ReEncryptTo`, and allow both on the key, with
+   the condition `"Bool":{"kms:ReEncryptOnSameKey":"true"}`. The condition
+   refuses a ciphertext that comes from another key.
+3. Re-encrypt under the same key, from the context of the saved seed to the
+   new one. Name every entry of both contexts. The example changes the host
+   and the CA of a context with the same entries. For a saved seed with
+   other entries, the source context has exactly the entries of that seed.
+
+   ```bash
+   aws kms re-encrypt \
+     --ciphertext-blob fileb://seed.kms \
+     --source-key-id YOUR_KEY_ARN --destination-key-id YOUR_KEY_ARN \
+     --source-encryption-context 'application=utexo-enclave-signer,flow=rgb-mint,seed_id=YOUR_SEED_ID,bitcoin_network=bitcoin,evm_rpc_host=OLD_HOST,evm_rpc_ca_sha256=OLD_CA_SHA256' \
+     --destination-encryption-context 'application=utexo-enclave-signer,flow=rgb-mint,seed_id=YOUR_SEED_ID,bitcoin_network=bitcoin,evm_rpc_host=NEW_HOST,evm_rpc_ca_sha256=NEW_CA_SHA256' \
+     --query CiphertextBlob --output text | base64 -d > seed.new.kms
+   ```
+
+   Check that `seed.new.kms` is not empty before the next step. A failed
+   `aws` call still leaves an empty file, because the exit status of the
+   pipe is that of `base64`.
+4. Write `seed.new.kms` as a new version of the seed object, with the
+   administrator principal: a `PutObject` to the same key without
+   `If-None-Match`. The `If-None-Match: *` rule binds the signer role. If
+   the bucket policy applies it to every principal, exempt this one
+   principal for this write. Keep the earlier version.
+5. Make the key policy require the new context: one `DenyUnless` statement
+   for each entry, with its new value, and every entry name in
+   `DenyExtraContextKeys` ([AWS permissions](#aws-permissions)). Restore the
+   `DenyPlantedCiphertext` statement and the S3 rule.
+6. Launch the signer with the new endpoint and the same address pin, and
+   initialize it. Check that its keys match the earlier ones. Back up the
+   new ciphertext independently, with its key and its context. Keep the
+   backup of the earlier ciphertext with the earlier context: each one
+   decrypts only under its own context.
+
+To go back, do the steps in the other direction: stop every replica, write
+the backup of the earlier ciphertext as the current version of the object,
+set the earlier context in the key policy, and launch the earlier image or
+endpoint with the same address pin. An image or a launch with the earlier
+context recovers no seed while the current version and the key policy are
+those of the new context.
 
 ## Failures
 
@@ -253,6 +331,13 @@ build does not prove these service boundaries.
 - **A poisoned bootstrap that was never funded.** Quarantine it and set up a
   new signer namespace. Do not reuse an identity of the failed attempt.
 - **Replicas.** A shared ciphertext gives replicas the same keys. It does not
-  coordinate them.
+  coordinate them. The replicas of one signer need the same EVM RPC host and
+  CA, because they share one ciphertext.
+- **Another EVM RPC host or CA.** A launch with a host or CA that the key
+  policy does not pin fails `init` with `access_denied`. A launch with a host
+  or CA that the saved seed is not encrypted under fails with
+  `key_or_ciphertext_error`. The enclave makes no new seed. Launch with the
+  approved endpoint, or
+  [re-encrypt the seed](#re-encrypt-a-seed-under-another-context).
 - **Load.** The custody calls are bounded, and quotas and rate limits per
   CID refuse excess work.

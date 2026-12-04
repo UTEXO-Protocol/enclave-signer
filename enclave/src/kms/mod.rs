@@ -32,6 +32,7 @@ use zeroize::Zeroizing;
 
 use crate::attestation;
 use crate::error::{CustodyFailure, EnclaveError, Result};
+use crate::policy::EvmRpcTlsPin;
 
 mod ber;
 mod recipient;
@@ -240,6 +241,8 @@ pub struct KmsClient {
     config: KmsConfig,
     credentials: AwsCredentials,
     network: Network,
+    /// The EVM RPC pin of this launch. The encryption context carries it.
+    evm_rpc: EvmRpcTlsPin,
     /// Test HTTPS client with canned exchanges, and the fixed recipient key that
     /// opens the canned envelope.
     #[cfg(test)]
@@ -247,12 +250,18 @@ pub struct KmsClient {
 }
 
 impl KmsClient {
-    pub fn new(config: KmsConfig, credentials: AwsCredentials, network: Network) -> Result<Self> {
+    pub fn new(
+        config: KmsConfig,
+        credentials: AwsCredentials,
+        network: Network,
+        evm_rpc: EvmRpcTlsPin,
+    ) -> Result<Self> {
         config.validate()?;
         Ok(Self {
             config,
             credentials,
             network,
+            evm_rpc,
             #[cfg(test)]
             test_transport: None,
         })
@@ -425,8 +434,9 @@ impl KmsClient {
         Ok(seed)
     }
 
-    /// The four public context entries. The key policy must require each one
-    /// exactly (see docs/kms-persistence.md).
+    /// The public context entries. The key policy must require each one
+    /// exactly (see docs/kms-persistence.md). The two EVM RPC entries bind a
+    /// saved seed to the endpoint of this launch.
     fn encryption_context(&self) -> HashMap<String, String> {
         HashMap::from([
             (
@@ -436,6 +446,11 @@ impl KmsClient {
             ("flow".to_string(), CUSTODY_FLOW.to_string()),
             ("seed_id".to_string(), self.config.seed_id.clone()),
             ("bitcoin_network".to_string(), self.network.to_string()),
+            ("evm_rpc_host".to_string(), self.evm_rpc.host.clone()),
+            (
+                "evm_rpc_ca_sha256".to_string(),
+                hex::encode(self.evm_rpc.ca_sha256),
+            ),
         ])
     }
 

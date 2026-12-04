@@ -88,9 +88,9 @@ environment and writes them to `/etc/utexo/enclave-<CID>.env`.
 
 | CLI flag / variable | Build | Description |
 |---------------------|-------|-------------|
-| `--evm-rpc-host` / `EVM_RPC_HOST` | mint, burn | TLS host name of the EVM RPC. No scheme, path, port or IP literal. |
+| `--evm-rpc-host` / `EVM_RPC_HOST` | mint, burn | TLS host name of the EVM RPC. No scheme, path, port or IP literal. On a mint signer it is part of the KMS encryption context: a saved seed decrypts only at a launch with the same host ([kms-persistence.md](kms-persistence.md)). |
 | `--evm-rpc-tls-port` / `EVM_RPC_TLS_PORT` | mint, burn | TLS port, 1 to 65535. |
-| `--evm-rpc-ca-der-file` / `EVM_RPC_TLS_CA_DER_FILE` | mint, burn | DER of the only CA that the EVM RPC connection trusts. |
+| `--evm-rpc-ca-der-file` / `EVM_RPC_TLS_CA_DER_FILE` | mint, burn | DER of the only CA that the EVM RPC connection trusts. On a mint signer its SHA-256 is part of the KMS encryption context: a saved seed decrypts only at a launch with the same CA. |
 | `--evm-rpc-path-file` / `EVM_RPC_PATH_FILE` | mint, burn, optional | A restricted file with the absolute RPC path, such as `/v2/<key>`. Without it the path is `/`. |
 | `--kms-key-arn` / `KMS_KEY_ARN` | mint | Full ARN of the symmetric KMS key. An alias is refused. |
 | `--kms-region` / `KMS_REGION` | mint | Commercial AWS region of the key. |
@@ -113,6 +113,8 @@ mint image only if the list has the account of each member's key.
 **Changes.** The enclave refuses a second `SetEndpoints`. New values need a
 new launch, with the same EIF. A restart removes the keys in memory. A burn
 donor with another attested endpoint policy cannot clone into the new launch.
+On a mint signer a new EVM RPC host or CA also needs a
+[re-encrypted seed](kms-persistence.md#re-encrypt-a-seed-under-another-context).
 
 **The RPC path and provider keys.** A provider such as Alchemy or Infura puts
 an API key in the URL path. Put the path in a restricted file and pass

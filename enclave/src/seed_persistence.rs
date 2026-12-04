@@ -16,7 +16,7 @@ use crate::conn::{remaining_until, DeadlineStream};
 use crate::error::{CustodyFailure, EnclaveError, Result};
 use crate::keys::KeyManager;
 use crate::kms::{deserialize_secret, AwsCredentials, KmsClient, KmsConfig, MAX_CIPHERTEXT_BYTES};
-use crate::policy::KmsPin;
+use crate::policy::{EvmRpcTlsPin, KmsPin};
 
 /// Max size of one framed broker message, in each direction.
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -134,13 +134,15 @@ fn validate_ciphertext(blob: &[u8]) -> Result<()> {
 
 pub struct PersistentSeed {
     config: KmsConfig,
+    /// The EVM RPC pin of this launch. The seed decrypts only under it.
+    evm_rpc: EvmRpcTlsPin,
     broker: SeedBroker,
     expected_evm_address: Option<[u8; 20]>,
 }
 
 impl PersistentSeed {
-    /// Build the source from the KMS pin set at launch.
-    pub fn new(pin: &KmsPin) -> Result<Self> {
+    /// Build the source from the KMS pin and the EVM RPC pin set at launch.
+    pub fn new(pin: &KmsPin, evm_rpc: EvmRpcTlsPin) -> Result<Self> {
         let config = KmsConfig {
             key_arn: pin.key_arn.clone(),
             region: pin.region.clone(),
@@ -154,6 +156,7 @@ impl PersistentSeed {
         };
         Ok(Self {
             config,
+            evm_rpc,
             broker,
             expected_evm_address: pin.expected_evm_address,
         })
@@ -164,7 +167,12 @@ impl SeedSource for PersistentSeed {
     fn load_keys(&self, network: Network, deadline: Instant) -> Result<KeyManager> {
         // Get new short-lived instance-role credentials on every attempt.
         let credentials = self.broker.credentials(deadline)?;
-        let kms = KmsClient::new(self.config.clone(), credentials, network)?;
+        let kms = KmsClient::new(
+            self.config.clone(),
+            credentials,
+            network,
+            self.evm_rpc.clone(),
+        )?;
         let seed = recover_seed(&self.broker, &kms, self.expected_evm_address, deadline)?;
         restore_keys(seed, network, self.expected_evm_address)
     }
