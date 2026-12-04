@@ -283,21 +283,18 @@ pub enum BtcRelayMode {
 }
 
 impl BtcRelayMode {
-    /// Parse the env value. Unset or unknown gives `Required`, so a typo never
-    /// turns the relay check off. Case-insensitive and trimmed.
-    pub fn from_env_value(value: Option<String>) -> Self {
-        match value.as_deref().map(str::trim) {
-            None | Some("") => Self::Required,
-            Some(v) if v.eq_ignore_ascii_case("required") => Self::Required,
-            Some(v) if v.eq_ignore_ascii_case("none") => Self::None,
-            Some(v) => {
-                tracing::warn!(
-                    value = %v,
-                    "{BTC_RELAY_MODE_ENV}: unknown value, keeping `required` (expected `required` \
-                     or `none`)"
-                );
-                Self::Required
-            }
+    /// Parse the env value. Unset or blank gives `Required`. Another value than
+    /// `required` or `none` is an error, so a typo stops the boot.
+    /// Case-insensitive and trimmed.
+    pub fn parse(value: Option<&str>) -> std::result::Result<Self, String> {
+        match value.map(str::trim) {
+            None | Some("") => Ok(Self::Required),
+            Some(v) if v.eq_ignore_ascii_case("required") => Ok(Self::Required),
+            Some(v) if v.eq_ignore_ascii_case("none") => Ok(Self::None),
+            Some(v) => Err(format!(
+                "{BTC_RELAY_MODE_ENV} {v:?} is not valid: set `required` or `none`, or leave \
+                 it unset for `required`"
+            )),
         }
     }
 }
@@ -346,94 +343,67 @@ impl BridgeConfig {
         Ok(())
     }
 
-    /// Load from env. An invalid `EVM_FINALITY_TAG` or `RGB_ASSET_ID` refuses startup.
+    /// Load from env. A set value that does not parse refuses startup: `main`
+    /// panics, so a mistake in the image shows at boot and not at a request.
     pub fn from_env() -> Self {
-        let chain_id = std::env::var("EVM_CHAIN_ID")
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
+        Self::try_from_env().unwrap_or_else(|e| panic!("{e}"))
+    }
 
-        let bridge_contract = std::env::var("EVM_PROXY_CONTRACT_ADDRESS")
-            .ok()
-            .and_then(|s| parse_eth_address(&s).ok())
-            .unwrap_or([0u8; 20]);
+    fn try_from_env() -> std::result::Result<Self, String> {
+        let chain_id = parse_u64_setting("EVM_CHAIN_ID", env_value("EVM_CHAIN_ID")?.as_deref())?;
 
-        let rgb_asset_id = AssetPin::parse(&std::env::var("RGB_ASSET_ID").unwrap_or_default())
-            .unwrap_or_else(|e| panic!("{e}"));
+        let bridge_contract = parse_address_setting(
+            "EVM_PROXY_CONTRACT_ADDRESS",
+            env_value("EVM_PROXY_CONTRACT_ADDRESS")?.as_deref(),
+        )?
+        .unwrap_or([0u8; 20]);
 
-        let gas_tx_allowed_to = std::env::var("GAS_TX_ALLOWED_TO")
-            .ok()
-            .and_then(|s| parse_eth_address(&s).ok());
+        let rgb_asset_id = AssetPin::parse(&std::env::var("RGB_ASSET_ID").unwrap_or_default())?;
 
-        // A malformed selector is dropped and logged. The others stay.
-        let gas_tx_allowed_selectors = std::env::var("GAS_TX_ALLOWED_SELECTORS")
-            .ok()
-            .map(|s| {
-                s.split(',')
-                    .map(str::trim)
-                    .filter(|p| !p.is_empty())
-                    .filter_map(|part| {
-                        let hexpart = part.strip_prefix("0x").unwrap_or(part);
-                        match hex::decode(hexpart)
-                            .ok()
-                            .and_then(|bytes| <[u8; 4]>::try_from(bytes.as_slice()).ok())
-                        {
-                            Some(sel) => Some(sel),
-                            None => {
-                                tracing::warn!(
-                                    entry = %part,
-                                    "GAS_TX_ALLOWED_SELECTORS: dropping malformed selector \
-                                     (expected exactly 4 hex bytes, e.g. 0xdeadbeef)"
-                                );
-                                None
-                            }
-                        }
-                    })
-                    .collect::<Vec<[u8; 4]>>()
-            })
-            .unwrap_or_default();
+        let gas_tx_allowed_to = parse_address_setting(
+            "GAS_TX_ALLOWED_TO",
+            env_value("GAS_TX_ALLOWED_TO")?.as_deref(),
+        )?;
 
-        let btc_max_total_sats = std::env::var("BTC_MAX_TOTAL_SATS")
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
+        let gas_tx_allowed_selectors =
+            parse_gas_tx_selectors(env_value(GAS_TX_ALLOWED_SELECTORS_ENV)?.as_deref())?;
+
+        let btc_max_total_sats = parse_u64_setting(
+            "BTC_MAX_TOTAL_SATS",
+            env_value("BTC_MAX_TOTAL_SATS")?.as_deref(),
+        )?;
 
         let funds_in_contract = parse_funds_in_contract(
             std::env::var("FUNDS_IN_CONTRACT").ok().as_deref(),
             bridge_contract,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+        )?;
 
         let evm_finality_tag = parse_evm_finality_tag(std::env::var("EVM_FINALITY_TAG"))
-            .expect("EVM_FINALITY_TAG must be latest, safe, or finalized");
+            .map_err(|e| format!("EVM_FINALITY_TAG must be latest, safe, or finalized: {e}"))?;
 
-        let token_contract = std::env::var("TOKEN_CONTRACT")
-            .ok()
-            .and_then(|s| parse_eth_address(&s).ok())
-            .unwrap_or([0u8; 20]);
+        let token_contract =
+            parse_address_setting("TOKEN_CONTRACT", env_value("TOKEN_CONTRACT")?.as_deref())?
+                .unwrap_or([0u8; 20]);
 
-        let btc_relay_mode = BtcRelayMode::from_env_value(std::env::var(BTC_RELAY_MODE_ENV).ok());
+        let btc_relay_mode = BtcRelayMode::parse(env_value(BTC_RELAY_MODE_ENV)?.as_deref())?;
 
         // The SPV parser, so the attested network is the one the chain runs.
         let bitcoin_network = crate::networks::rgb::spv::Network::from_env_str(
             &crate::bootstrap::bitcoin_network_str(),
         )
-        .expect("BITCOIN_NETWORK must be a known network")
+        .map_err(|e| format!("BITCOIN_NETWORK must be a known network: {e}"))?
         .attested();
 
         let max_consignment_bytes =
-            parse_consignment_limit(std::env::var("MAX_CONSIGNMENT_BYTES").ok().as_deref())
-                .unwrap_or_else(|e| panic!("{e}"));
+            parse_consignment_limit(env_value("MAX_CONSIGNMENT_BYTES")?.as_deref())?;
 
         let spv_min_confirmations =
-            parse_spv_min_confirmations(std::env::var(SPV_MIN_CONFIRMATIONS_ENV).ok().as_deref())
-                .unwrap_or_else(|e| panic!("{e}"));
+            parse_spv_min_confirmations(std::env::var(SPV_MIN_CONFIRMATIONS_ENV).ok().as_deref())?;
 
         let mint_witness_sat =
-            parse_mint_witness_sat(std::env::var(MINT_WITNESS_SAT_ENV).ok().as_deref())
-                .unwrap_or_else(|e| panic!("{e}"));
+            parse_mint_witness_sat(std::env::var(MINT_WITNESS_SAT_ENV).ok().as_deref())?;
 
-        Self {
+        Ok(Self {
             chain_id,
             bridge_contract,
             rgb_asset_id,
@@ -451,9 +421,8 @@ impl BridgeConfig {
             #[cfg(feature = "kms-persistence")]
             kms_allowed_accounts: parse_kms_allowed_accounts(
                 std::env::var(KMS_ALLOWED_ACCOUNTS_ENV).ok().as_deref(),
-            )
-            .unwrap_or_else(|e| panic!("{e}")),
-        }
+            )?,
+        })
     }
 
     /// True only when all three pin fields are set. Only a full pin allows
@@ -511,18 +480,83 @@ pub fn parse_kms_allowed_accounts(value: Option<&str>) -> std::result::Result<Ve
     Ok(ids)
 }
 
+/// One image env value. Unset and blank are the same: a recipe sets a build
+/// argument that it does not use to an empty string.
+fn env_value(name: &str) -> std::result::Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) if value.trim().is_empty() => Ok(None),
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name} is not valid Unicode")),
+    }
+}
+
+/// Parses a whole number. Unset gives 0, which every such setting reads as
+/// "not set". A value that is not a number is an error.
+fn parse_u64_setting(name: &str, value: Option<&str>) -> std::result::Result<u64, String> {
+    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(0);
+    };
+    raw.parse()
+        .map_err(|_| format!("{name} {raw:?} is not a whole number"))
+}
+
+/// Parses an EVM address. Unset gives `None`. A value that is not an address
+/// is an error.
+fn parse_address_setting(
+    name: &str,
+    value: Option<&str>,
+) -> std::result::Result<Option<[u8; 20]>, String> {
+    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    parse_eth_address(raw)
+        .map(Some)
+        .map_err(|e| format!("{name} {raw:?} is not an address: {e}"))
+}
+
+/// Env var of the selectors that a gas transaction may call.
+const GAS_TX_ALLOWED_SELECTORS_ENV: &str = "GAS_TX_ALLOWED_SELECTORS";
+
+/// Parses `GAS_TX_ALLOWED_SELECTORS`: comma-separated selectors of 4 hex
+/// bytes, with or without `0x`. Unset gives an empty list. A malformed entry
+/// is an error, so a bad image does not boot with a partial list.
+fn parse_gas_tx_selectors(value: Option<&str>) -> std::result::Result<Vec<[u8; 4]>, String> {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            hex::decode(part.strip_prefix("0x").unwrap_or(part))
+                .ok()
+                .and_then(|bytes| <[u8; 4]>::try_from(bytes.as_slice()).ok())
+                .ok_or_else(|| {
+                    format!(
+                        "{GAS_TX_ALLOWED_SELECTORS_ENV} entry {part:?} is not a selector: \
+                         expected 4 hex bytes, such as 0xdeadbeef"
+                    )
+                })
+        })
+        .collect()
+}
+
 /// Parses `MAX_CONSIGNMENT_BYTES`, the image value of `max_consignment_bytes`.
-/// Unset, unparseable or zero gives the default. A value above
-/// [`DEFAULT_MAX_CONSIGNMENT_BYTES`] is refused, because at the image frame the memory
-/// model holds only up to that size (`memory.rs`). `SetLimits` can change it later.
+/// Unset or zero gives the default. A value that is not a number is an error.
+/// A value above [`DEFAULT_MAX_CONSIGNMENT_BYTES`] is refused, because at the image
+/// frame the memory model holds only up to that size (`memory.rs`). `SetLimits`
+/// can change it later.
 pub fn parse_consignment_limit(value: Option<&str>) -> std::result::Result<usize, String> {
-    match value
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
+    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(DEFAULT_MAX_CONSIGNMENT_BYTES);
+    };
+    match raw
+        .parse::<usize>()
+        .map_err(|_| format!("MAX_CONSIGNMENT_BYTES {raw:?} is not a whole number"))?
     {
-        None => Ok(DEFAULT_MAX_CONSIGNMENT_BYTES),
-        Some(n) if n <= DEFAULT_MAX_CONSIGNMENT_BYTES => Ok(n),
-        Some(n) => Err(format!(
+        0 => Ok(DEFAULT_MAX_CONSIGNMENT_BYTES),
+        n if n <= DEFAULT_MAX_CONSIGNMENT_BYTES => Ok(n),
+        n => Err(format!(
             "MAX_CONSIGNMENT_BYTES {n} is above {DEFAULT_MAX_CONSIGNMENT_BYTES}, the largest \
              consignment the request memory model allows (memory.rs); set a smaller value or \
              leave it unset"

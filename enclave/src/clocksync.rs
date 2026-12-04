@@ -4,11 +4,12 @@
 //! reject a certificate as expired or not yet valid.
 //!
 //! This module expects a hypervisor PTP clock at `/dev/ptp0`. The enclave
-//! kernel must expose that device. The module periodically copies its time
-//! into `CLOCK_REALTIME`.
+//! kernel must expose that device. [`start`] copies its time into
+//! `CLOCK_REALTIME` once, then a thread repeats the copy at a fixed interval.
 //!
-//! Fail-soft: if the PTP read fails, the enclave logs and keeps its current
-//! clock. The `attestation-verify` tolerance is the second safety net.
+//! [`start`] reports a failed first copy, and the boot sequence decides what
+//! it means for the build (`bootstrap::check_clock`). A failed later copy is
+//! logged and leaves the clock unchanged.
 
 use std::fs::File;
 use std::os::unix::io::{AsRawFd, RawFd};
@@ -47,41 +48,47 @@ fn sync_from_ptp() -> Result<i64, String> {
     Ok(host.num_seconds() - before.num_seconds())
 }
 
-fn run() {
-    loop {
-        match sync_from_ptp() {
-            Ok(offset) if offset.abs() >= 1 => tracing::info!(
-                offset_secs = offset,
-                device = PTP_DEVICE,
-                "disciplined CLOCK_REALTIME from hypervisor PTP"
-            ),
-            Ok(_) => {
-                tracing::debug!(device = PTP_DEVICE, "clock within 1s of PTP; no adjustment")
-            }
-            Err(e) => tracing::warn!(
-                error = %e,
-                "PTP clock sync failed; continuing on current clock \
-                 (attestation-verify tolerance is the secondary net)"
-            ),
+fn log_sync(result: &Result<i64, String>) {
+    match result {
+        Ok(offset) if offset.abs() >= 1 => tracing::info!(
+            offset_secs = offset,
+            device = PTP_DEVICE,
+            "disciplined CLOCK_REALTIME from hypervisor PTP"
+        ),
+        Ok(_) => {
+            tracing::debug!(device = PTP_DEVICE, "clock within 1s of PTP; no adjustment")
         }
-        thread::sleep(SYNC_INTERVAL);
+        Err(e) => tracing::warn!(
+            error = %e,
+            "PTP clock sync failed; continuing on current clock"
+        ),
     }
 }
 
-/// Start the background clock-sync thread. A spawn failure is logged and
-/// ignored.
-pub fn spawn() {
-    match thread::Builder::new().name("clock-sync".into()).spawn(run) {
-        Ok(_) => tracing::info!(
-            device = PTP_DEVICE,
-            interval_secs = SYNC_INTERVAL.as_secs(),
-            "clock-sync thread started"
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "failed to spawn clock-sync thread; enclave runs on the boot clock"
-        ),
+fn run() {
+    loop {
+        thread::sleep(SYNC_INTERVAL);
+        log_sync(&sync_from_ptp());
     }
+}
+
+/// Copy the PTP clock once, then start the thread that repeats the copy.
+/// An error means that the clock is the boot clock, or that nothing keeps it
+/// from drifting.
+pub fn start() -> Result<(), String> {
+    let first = sync_from_ptp();
+    log_sync(&first);
+    first.map_err(|e| format!("the first copy of the PTP clock failed: {e}"))?;
+    thread::Builder::new()
+        .name("clock-sync".into())
+        .spawn(run)
+        .map_err(|e| format!("the clock-sync thread did not start: {e}"))?;
+    tracing::info!(
+        device = PTP_DEVICE,
+        interval_secs = SYNC_INTERVAL.as_secs(),
+        "clock-sync thread started"
+    );
+    Ok(())
 }
 
 #[cfg(test)]

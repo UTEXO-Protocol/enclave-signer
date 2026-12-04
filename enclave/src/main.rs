@@ -19,10 +19,13 @@ fn main() {
     bootstrap::init_tracing();
     tracing::info!("starting utexo-bridge-enclave");
 
-    // Start first. A drifting clock makes certificate checks fail. No-op if
-    // PTP is not available.
+    let build_ctx = BuildContext::current();
+    // First: every later step reads the clock. Fail closed: a release build
+    // without the hypervisor PTP clock does not start.
     #[cfg(target_os = "linux")]
-    utexo_bridge_enclave::clocksync::spawn();
+    if let Err(msg) = bootstrap::check_clock(&build_ctx, utexo_bridge_enclave::clocksync::start()) {
+        panic!("{msg}");
+    }
 
     let network = bootstrap::resolve_network(&bootstrap::bitcoin_network_str());
     let state = EnclaveState::new(network.bitcoin_network());
@@ -39,7 +42,6 @@ fn main() {
 
     // Validate the build policy before starting the server. SetEndpoints
     // checks endpoint-dependent invariants later.
-    let build_ctx = BuildContext::current();
     let policy = SecurityPolicy::resolve(
         &build_ctx,
         &bridge_config,
