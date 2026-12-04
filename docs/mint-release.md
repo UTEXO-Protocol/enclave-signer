@@ -111,10 +111,11 @@ A failed KMS call, absent object or wrong address must never trigger fresh init.
 For a new Mint image, approve its PCRs in the key policy/verifiers first. Preserve
 the key ARN, seed id, network, EVM RPC host and CA, storage object and approved
 identity. Rollback requires retained compatible artifacts and permitted old
-PCRs, followed by recovery of the same identity. If the seed is re-encrypted
-for the new image, the old image recovers only after the go-back steps in
-[Re-encrypt a seed under another context](kms-persistence.md#re-encrypt-a-seed-under-another-context). No automatic rollback or traffic activation is
-performed. A Burn image upgrade has a different identity lifecycle; follow
+PCRs, followed by recovery of the same identity. To change the RPC host or CA,
+or to deploy an image that requires different context fields, follow the
+[seed re-encryption and rollback procedure](kms-persistence.md#re-encrypt-a-seed-under-another-context).
+The operator controls rollback and traffic activation.
+A Burn image upgrade has a different identity lifecycle; follow
 [restart and upgrade](operations.md#restart-and-upgrade), not the Mint procedure.
 
 ## Isolated validation before using working Stage

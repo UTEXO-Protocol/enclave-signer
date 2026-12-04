@@ -262,60 +262,105 @@ does not prove these service boundaries.
 
 ## Re-encrypt a seed under another context
 
-A saved seed decrypts only under the context it was encrypted under. Do this
-when the EVM RPC host or CA of a signer changes, or when a new image supplies
-a context with other entries than the saved seed has. The seed and the keys
-stay the same. KMS does the work: no party sees the plaintext seed.
+Change the context when the approved EVM RPC host or CA changes, or when the
+new image requires different context fields. KMS re-encrypts the seed under
+the same key. An endpoint-only change uses the same EIF.
 
-Who can do this approves the endpoint of the signer. Use an administrator
-principal that is not the signer role and has no access from the signer host.
-
-The replicas of one signer share one seed object, and the parent reads only
-its current version. So all replicas of a signer change together.
-
-1. Stop every replica of the signer. Back up the saved S3 ciphertext.
-2. For this one principal, lift the `DenyPlantedCiphertext` statement for
-   `kms:ReEncryptFrom` and `kms:ReEncryptTo`, and allow both on the key, with
-   the condition `"Bool":{"kms:ReEncryptOnSameKey":"true"}`. The condition
-   refuses a ciphertext that comes from another key.
-3. Re-encrypt under the same key, from the context of the saved seed to the
-   new one. Name every entry of both contexts. The example changes the host
-   and the CA of a context with the same entries. For a saved seed with
-   other entries, the source context has exactly the entries of that seed.
+1. **Prepare.** Verify TLS using the approved hostname and CA. Check `eth_chainId`
+   and read a block with the configured finality tag. Verify the current Mint
+   identity against its approval record. Save the PCRs, launch settings and
+   policies for rollback. Drain traffic and stop each replica's parent and
+   enclave. All replicas read the same current S3 object. Prevent other writes
+   until recovery is verified.
+2. **Back up the current version.** On the operator machine, use the signer's
+   approved `KMS_REGION`, `KMS_KEY_ARN`, `KMS_S3_BUCKET` and `KMS_S3_KEY`.
+   Run the commands in one Bash session in a private, empty directory, with
+   AWS CLI v2 with `put-object --if-match` support, jq and GNU coreutils.
 
    ```bash
-   aws kms re-encrypt \
-     --ciphertext-blob fileb://seed.kms \
-     --source-key-id YOUR_KEY_ARN --destination-key-id YOUR_KEY_ARN \
-     --source-encryption-context 'application=utexo-enclave-signer,flow=rgb-mint,seed_id=YOUR_SEED_ID,bitcoin_network=bitcoin,evm_rpc_host=OLD_HOST,evm_rpc_ca_sha256=OLD_CA_SHA256' \
-     --destination-encryption-context 'application=utexo-enclave-signer,flow=rgb-mint,seed_id=YOUR_SEED_ID,bitcoin_network=bitcoin,evm_rpc_host=NEW_HOST,evm_rpc_ca_sha256=NEW_CA_SHA256' \
-     --query CiphertextBlob --output text | base64 -d > seed.new.kms
+   set -euo pipefail
+   umask 077
+   export AWS_REGION="$KMS_REGION"
+   obj=(--bucket "$KMS_S3_BUCKET" --key "$KMS_S3_KEY")
+   test "$(aws s3api get-bucket-versioning --bucket "$KMS_S3_BUCKET" --query Status --output text)" = Enabled
+   aws s3api head-object "${obj[@]}" > old-head.json
+   old_version=$(jq -er '.VersionId | select(. != "null")' old-head.json)
+   old_etag=$(jq -er '.ETag' old-head.json)
+   aws s3api get-object "${obj[@]}" --version-id "$old_version" old.kms >/dev/null
+   test -s old.kms
+   sha256sum old.kms > old.kms.sha256
    ```
 
-   Check that `seed.new.kms` is not empty before the next step. A failed
-   `aws` call still leaves an empty file, because the exit status of the
-   pipe is that of `base64`.
-4. Write `seed.new.kms` as a new version of the seed object, with the
-   administrator principal: a `PutObject` to the same key without
-   `If-None-Match`. The `If-None-Match: *` rule binds the signer role. If
-   the bucket policy applies it to every principal, exempt this one
-   principal for this write. Keep the earlier version.
-5. Make the key policy require the new context: one `DenyUnless` statement
-   for each entry, with its new value, and every entry name in
-   `DenyExtraContextKeys` ([AWS permissions](#aws-permissions)). Restore the
-   `DenyPlantedCiphertext` statement and the S3 rule.
-6. Launch the signer with the new endpoint and the same address pin, and
-   initialize it. Check that its keys match the earlier ones. Back up the
-   new ciphertext independently, with its key and its context. Keep the
-   backup of the earlier ciphertext with the earlier context: each one
-   decrypts only under its own context.
+   Verify an independent backup against this hash. Save the version ID, key ARN
+   and exact encryption context from the custody record. Put that context in
+   `old-context.json`. For a four-field source, leave both RPC fields absent.
+3. **Re-encrypt.** Set `NEW_HOST` to the approved lowercase hostname and
+   `NEW_CA_DER` to its approved CA file. Check the resulting host and CA digest
+   against the approval record.
 
-To go back, do the steps in the other direction: stop every replica, write
-the backup of the earlier ciphertext as the current version of the object,
-set the earlier context in the key policy, and launch the earlier image or
-endpoint with the same address pin. An image or a launch with the earlier
-context recovers no seed while the current version and the key policy are
-those of the new context.
+   ```bash
+   ca=$(sha256sum -- "$NEW_CA_DER" | cut -d' ' -f1)
+   jq --arg host "$NEW_HOST" --arg ca "$ca" \
+     '. + {evm_rpc_host:$host, evm_rpc_ca_sha256:$ca}' old-context.json > new-context.json
+   ```
+
+   Use a temporary migration role the signer host cannot assume. Scope its
+   exception to `DenyPlantedCiphertext` to `kms:ReEncryptFrom` with the exact
+   source context and `kms:ReEncryptTo` with the exact destination context.
+   Require `kms:ReEncryptOnSameKey=true` for both. Keep `kms:Encrypt`,
+   `kms:CreateGrant` and fresh seed generation denied. Set `MIGRATION_PROFILE`
+   to the role's AWS CLI profile.
+
+   ```bash
+   aws --profile "$MIGRATION_PROFILE" kms re-encrypt \
+     --source-key-id "$KMS_KEY_ARN" --destination-key-id "$KMS_KEY_ARN" \
+     --source-encryption-context file://old-context.json \
+     --destination-encryption-context file://new-context.json \
+     --ciphertext-blob fileb://old.kms --query CiphertextBlob --output text | base64 -d > new.kms
+   test -s new.kms
+   ```
+
+4. **Publish one new version.** Close the KMS exception. Allow the migration
+   role to write this seed object with `If-Match`. If the bucket requires
+   `If-None-Match: *` for everyone, exempt only this role for this object.
+   Keep the signer's create-only restriction. If the write fails or its outcome is
+   uncertain, inspect the current version and digest before retrying.
+
+   ```bash
+   test "$(aws s3api head-object "${obj[@]}" --query VersionId --output text)" = "$old_version"
+   aws --profile "$MIGRATION_PROFILE" s3api put-object "${obj[@]}" \
+     --if-match "$old_etag" --body new.kms > new-put.json
+   new_version=$(jq -er '.VersionId | select(. != "null")' new-put.json)
+   aws s3api get-object "${obj[@]}" --version-id "$new_version" readback.kms >/dev/null
+   cmp new.kms readback.kms
+   test "$(aws s3api head-object "${obj[@]}" --query VersionId --output text)" = "$new_version"
+   ```
+
+   Close the S3 exception. Require the destination context in the recovery
+   Allow and Deny statements, including the exact set of context keys. Back up
+   the new ciphertext, version and context. See [AWS permissions](#aws-permissions).
+5. **Recover and verify.** Set the host and port with
+   [host-prep-evmrpc.sh](../deploy/host-prep-evmrpc.sh), which configures the
+   host-wide proxy. Set the CA and path in the
+   [per-signer config](mint-release.md#per-signer-configuration). Supply the
+   new provider's path explicitly (use a file containing `/` for the root
+   path) to avoid forwarding a saved API key.
+   Launch in [Mint recovery mode](mint-release.md#recovery-or-update) with the
+   original `KMS_EXPECTED_EVM_ADDRESS`, then run
+   `utexo-bridge-parent-cli --addr "vsock://${CID}:5000" init` for that CID.
+   Before restoring traffic, verify fresh attestation against the approved PCRs,
+   Mint policy, new host and CA, original EVM address, both account xpubs and
+   master fingerprint. Check backend readiness separately. See
+   [operator identity verification](verify-a-signer.md#operator-approve-every-signer-before-routing).
+
+**Rollback.** Drain and stop all replicas. If the new version is current, verify
+its bytes against `new.kms` and run `sha256sum -c old.kms.sha256`. Allow the
+same conditional S3 write for the migration role. Publish `old.kms` as another
+version using the new version's ETag. Verify readback and the current version
+as in step 4, then close the exception. If the original version is still current,
+verify it against the backup and skip the write. Stop on an unexpected version.
+Restore the original KMS policy, image and endpoint settings. Repeat step 5
+with the original identity, host and CA.
 
 ## Failures
 
