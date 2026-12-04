@@ -154,7 +154,8 @@ fn refuses_a_second_unowned_output_beside_the_witness() {
     stripped.outputs[2] = Default::default();
     let mut op_return_sats = witness_psbt(&keys, W, true);
     op_return_sats.unsigned_tx.output[0].value = Amount::from_sat(1);
-    for (psbt, total) in [(extra, 1_501), (stripped, 2_700), (op_return_sats, 1_501)] {
+    // The seal's output is not in the sum.
+    for (psbt, total) in [(extra, 1), (stripped, 1_200), (op_return_sats, 1)] {
         let err = refusal(&psbt, &keys, &witness_at(1));
         assert!(
             err.contains(&format!(
@@ -182,9 +183,11 @@ fn refuses_a_witness_vout_on_the_op_return() {
     assert!(err.contains("vout 0, the OP_RETURN"), "{err}");
 }
 
-/// Our own key-path output on either account: units on it never reach the user.
+/// The enclave does not check whose output the seal is on: the depositor's
+/// wallet checks the script before the lock. An output that the enclave
+/// derives, with its full metadata, passes the sats rule like any other.
 #[test]
-fn refuses_a_witness_output_the_enclave_derives() {
+fn a_witness_output_the_enclave_derives_passes_the_sats_rule() {
     let keys = fx::km();
     let paths = [
         (AccountType::Colored, 0, 5),
@@ -198,18 +201,15 @@ fn refuses_a_witness_output_the_enclave_derives() {
             ChildNumber::from_normal_idx(index).unwrap(),
         ];
         fx::claim_output(&mut psbt, 1, &keys, account, &child);
-        let err = refusal(&psbt, &keys, &witness_at(1));
-        assert!(
-            err.contains("an output of this enclave"),
-            "{account:?}: {err}"
-        );
+        assert_mint_sats(&psbt, &keys, &witness_at(1), W)
+            .unwrap_or_else(|e| panic!("{account:?}: {e}"));
     }
 }
 
-/// The units sit on our own key-path output while a foreign output takes W: the
-/// total check alone passes this, so the ownership check on the seal refuses it.
+/// The seal's output is left out of the sum, whoever it pays. So a foreign
+/// output that takes `MINT_WITNESS_SAT` beside it is not taken for it.
 #[test]
-fn refuses_units_on_our_output_while_a_foreign_output_takes_the_witness_sats() {
+fn refuses_a_foreign_output_that_takes_the_witness_sats_beside_the_seal() {
     let keys = fx::km();
     let mut psbt = witness_psbt(&keys, W, false);
     psbt.unsigned_tx.output.push(bitcoin::TxOut {
@@ -223,24 +223,12 @@ fn refuses_units_on_our_output_while_a_foreign_output_takes_the_witness_sats() {
     ];
     fx::claim_output(&mut psbt, 1, &keys, AccountType::Colored, &ours);
     let err = refusal(&psbt, &keys, &witness_at(1));
-    assert!(err.contains("vout 1, an output of this enclave"), "{err}");
-}
-
-/// The refusal compares scripts, so the right's own script needs no metadata
-/// to be recognised.
-#[test]
-fn refuses_a_witness_output_on_the_right_input_script() {
-    let keys = fx::km();
-    let mut psbt = witness_psbt(&keys, W, true);
-    let input_script = psbt.inputs[0]
-        .witness_utxo
-        .as_ref()
-        .unwrap()
-        .script_pubkey
-        .clone();
-    psbt.unsigned_tx.output[1].script_pubkey = input_script;
-    let err = refusal(&psbt, &keys, &witness_at(1));
-    assert!(err.contains("an output of this enclave"), "{err}");
+    assert!(
+        err.contains(&format!(
+            "pays {W} sat to outputs this enclave does not derive"
+        )),
+        "{err}"
+    );
 }
 
 // ===== M0: the cheap shape check =====

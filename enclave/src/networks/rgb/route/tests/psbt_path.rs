@@ -1158,11 +1158,12 @@ fn binds_a_witness_mint_without_change() {
     );
 }
 
-/// Vout 2 is our change; vout 3 is past the tx's three outputs.
+/// Vout 2 is our change, which does not hold `MINT_WITNESS_SAT`; vout 3 is past
+/// the tx's three outputs.
 #[test]
 fn refuses_a_witness_mint_whose_seal_names_another_vout() {
     for (vout, refusal) in [
-        (2, "vout 2, an output of this enclave"),
+        (2, "sat to its recipient's vout 2"),
         (3, "vout 3, but its tx has 3 outputs"),
     ] {
         let (history, mint) = witness_mint_paying(vout, vec![depositor(WITNESS_SATS)]);

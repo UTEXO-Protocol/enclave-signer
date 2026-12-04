@@ -349,12 +349,9 @@ needs a new image.
     ([section 7](#7-plain-btc-signbtc)), or carries 0 sat, as the `OP_RETURN`
     must.
   - A witness mint pays exactly `MINT_WITNESS_SAT` to the output of its seal.
-    That output must exist, must not be an `OP_RETURN`, and must not be the
-    enclave's own. The host builds the PSBT and its output metadata, so the
-    enclave also refuses an output on the script of an input that it can
-    sign: that comparison needs no metadata, and it matches an input on a
-    script with a tree too. Every other output is the enclave's own, or
-    carries 0 sat. The change may be missing.
+    That output must exist and must not be an `OP_RETURN`. The enclave does
+    not check whose output it is (section 11). Every other output is the
+    enclave's own, or carries 0 sat. The change may be missing.
   - The connector and the enclave must use the same `MINT_WITNESS_SAT`. The
     PSBT pays the connector's value, fixed at `mint_begin`, and a mismatch is
     refused here, after the user's lock. The attestation does not carry the
@@ -364,9 +361,11 @@ needs a new image.
   the wallet. Each output that a side transition assigns state to (F6) must
   be a key-path output that the enclave derives on the Colored account, at
   child path `[0, i]`, the keychain rgb-lib scans, and must carry sats. So it is never the
-  `OP_RETURN`, a 0-sat output, a Vanilla output or the output of a witness
-  recipient. It runs in the core, with F6: a transition that fails it is no
-  side transition, so the signer must read it, and it reads exactly one.
+  `OP_RETURN`, a 0-sat output or a Vanilla output. It can be the output of
+  this mint's witness seal, when that output is such a Colored output of the
+  enclave: M8 does not check whose output the seal is on (section 11). It runs
+  in the core, with F6: a transition that fails it is no side transition, so
+  the signer must read it, and it reads exactly one.
 
 ### Stage 6 - Is the deposit this mint's, and the user the right one?
 
@@ -394,7 +393,9 @@ needs a new image.
   enclave takes the minted amount from the fascia.
 - **S6.3** The deposit binds the user through the mint's lockId (M6). The
   mint transition commits to its seal, and the transaction to the script on
-  the output of a witness seal (section 11).
+  the output of a witness seal. The enclave does not compare that seal or
+  script with the user's invoice: the depositor's wallet does, before the
+  lock (section 11).
 - **S6.4** The mint signer reserves the replay key.
 
 The rule number S6.2 is not used: a deposit carries no invoice, so no invoice
@@ -648,8 +649,34 @@ number, not the script on it. The lockId that the deposit names also commits
 the mint txid. So the same mint in a transaction that pays another script
 names another lock, and M6 refuses it. The user still locks the lockId that
 the bridge hands out, so the bridge must name the transaction that pays the
-user. M8 keeps the units off the enclave's own outputs and bounds the sats
-that leave to `MINT_WITNESS_SAT`.
+user. M8 bounds the sats that leave to `MINT_WITNESS_SAT`.
+
+**The depositor's wallet must check the mint before the lock.** The enclave
+signs the mint that the lock names, whoever it pays. It does not compare the
+seal of a blinded mint or the script of a witness output with the user's
+invoice, and it does not refuse a witness output of its own. So before the
+user locks, the receiving wallet must report the mint with the lockId that
+the user is about to lock (`ReceivedMint.lock_id`). A wallet reports only a
+mint that pays its own seal or script. If this check is skipped, a host that
+controls the bridge can hand out the lockId of a mint that pays another seal
+or script, for a blinded mint and for a witness mint, and nothing in the
+enclave prevents it. The site of the bridge makes this check in
+`utexo/src/mintBurn/verifyMintPayment.ts` of the utexo-bridge-fe repository,
+when the receiving wallet reports its received mints. For a wallet that does
+not, and for an invoice entered by hand, the site compares only values that
+the bridge returned, which does not bind the lock to the user.
+
+A witness mint whose output is the enclave's own leaves its units on an
+output of the mint signer. No rule of the mint signer moves them out of the
+wallet: a side transition only moves state to its own Colored outputs (M9).
+On a Colored output the units stay there until a later mint or refill spends
+that output. Then a side transition moves them to another Colored output of
+the enclave (M9), or, if the host leaves it out, they are lost (section 8).
+On a Vanilla output they stay only until plain BTC signing
+([section 7](#7-plain-btc-signbtc)) spends that output: it does not read RGB
+state, so the spend destroys the units. That path needs `allow_vanilla_psbt`
+and a non-zero `BTC_MAX_TOTAL_SATS`. Either way the deposit that backs the units stays locked. That is more collateral
+than units, not unbacked units.
 
 **The receiving wallet can still refuse a mint.** rgb-lib's receive also
 checks limits on the receiver's own wallet state: the allocations on the
@@ -660,9 +687,9 @@ the connector still signs, broadcasts and completes the mint. After the lock
 this is more than a liveness limit: the user loses the mint. The units sit
 on a seal that the wallet does not track, the deposit stays in the Bridge
 with no refund, and it cannot back another mint, because the lockId commits
-this one. Before the lock a refusal costs nothing. So a caller should lock
-only once the wallet reports the mint with the returned lockId
-(`ReceivedMint.lock_id`). A witness
+this one. Before the lock a refusal costs nothing, which is one more reason
+for the check above: the user locks only once the wallet reports the mint
+with the returned lockId (`ReceivedMint.lock_id`). A witness
 mint pays a new output, which starts with no allocations, so these limits
 apply mainly to blinded mints.
 
