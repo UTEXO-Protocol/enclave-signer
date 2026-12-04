@@ -343,7 +343,11 @@ protobuf elements. A parser that can take more has its own size limit. The
 answers of the EVM RPC are outside the model, except a reject list, whose
 entry limit the model counts. On the burn signer, the bound covers the
 enclave process and the validator child of the request together: the
-enclave holds the decoded request, and the child the validation. Each child
+enclave holds the decoded request, and the child the validation. At boot, before
+the workers start, the enclave fixes the mmap threshold of glibc
+(`M_MMAP_THRESHOLD`), so glibc unmaps a freed frame and it does not stay
+resident beside the next request. A release build refuses to start when
+glibc refuses the setting. Each child
 also holds a reserve beside that heap: its process, its stack and the
 verdict frame that the enclave reads (`validator_reserve`). A change of
 limits counts one reserve for each worker
