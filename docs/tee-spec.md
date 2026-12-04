@@ -796,7 +796,10 @@ deployed.
 - **Request deadline.** The socket deadline cancels no work of a handler
   other than the validator child of the burn signer. A handler with slow RPC
   calls can run past it.
-- **Build reproducibility.** CI does not pin the Docker and BuildKit versions
+- **Build reproducibility.** CI builds each EIF once, with the builder tools
+  pinned in [`build/toolchain.json`](../build/toolchain.json), and no CI job
+  compares two builds. Some builder downloads are not frozen. Approve PCR0,
+  PCR1 and PCR2 only after an independent build gives the same values
   ([building.md](building.md#reproducibility)).
 - **Contract integration.** The Bridge must derive RGB deposit ids as the
   enclave does. Tests compare identifiers, the EIP-712 domain and digests
