@@ -61,8 +61,10 @@ rsa = { version = "0.9", features = ["sha2", "getrandom"], optional = true }
 aes = { version = "0.9", optional = true }
 cbc = { version = "0.2", features = ["alloc"], optional = true }
 
-alloy = { version = "2.1.0", default-features = false, features = ["provider-http", "rpc-types-eth", "reqwest-rustls-tls"], optional = true }
+alloy = { version = "2.1.0", default-features = false, features = ["provider-http", "rpc-types-eth", "reqwest-rustls-tls", "json-rpc"], optional = true }
 tokio = { version = "1.52.3", default-features = false, features = ["rt", "rt-multi-thread", "time"], optional = true }
+# Trait of the capped EVM RPC transport; already in the lock under alloy.
+tower-service = { version = "0.3", optional = true }
 # Check the launch endpoints: host names and the EVM RPC CA. Both crates are
 # already in the lock under reqwest.
 rustls-pki-types = { version = "1.15", optional = true }
@@ -127,7 +129,7 @@ allow-seed-import = []
 #
 # Every witness txid is checked against the enclave's SPV header chain before
 # EVM signing. Builds without RGB validation refuse RGB sources.
-rgb-validation = ["rgb-lib", "dep:alloy", "dep:tokio", "dep:rustls", "dep:rustls-pki-types", "dep:webpki"]
+rgb-validation = ["rgb-lib", "dep:alloy", "dep:tokio", "dep:rustls", "dep:rustls-pki-types", "dep:webpki", "dep:serde_json", "dep:tower-service"]
 # Mock attestation: skip NSM / COSE / cert-chain checks and use raw CBOR docs.
 # Testing only. Never enable in production builds.
 mock-attestation = ["attestation-verify/mock"]

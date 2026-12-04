@@ -115,6 +115,29 @@ pub const GAS_TX_FEE_PER_GAS_CEILING: u64 = 10_000_000_000;
 /// The highest native value in wei a limit change can allow.
 pub const GAS_TX_VALUE_WEI_CEILING: u64 = 50_000_000_000_000_000;
 
+/// The largest EVM JSON-RPC response body the mint signer reads, in bytes
+/// (`networks::evm::capped_http`).
+pub const MAX_EVM_RPC_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The same for the burn signer: a reject-list page of the image's
+/// `reject_list_page_entries`, or a block of about 3,800 transactions.
+pub const MAX_BURN_RPC_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// Heap per byte of an EVM RPC response, above the measured worst case
+/// (`networks::evm::capped_http::tests`).
+pub(crate) const EVM_RPC_RESPONSE_RATE: u64 = 12;
+
+/// The heap of one EVM RPC response of `bytes`.
+const fn evm_rpc_response_heap_bytes(bytes: usize) -> u64 {
+    EVM_RPC_RESPONSE_RATE * bytes as u64
+}
+
+/// The response bytes of one reject-list entry: four ABI words, in hex.
+const REJECT_LIST_ENTRY_RESPONSE_BYTES: u64 = 4 * 32 * 2;
+
+/// The JSON-RPC envelope and ABI head of a reject-list page, with margin.
+const REJECT_LIST_PAGE_OVERHEAD_BYTES: u64 = 4 * 1024;
+
 limits! {
     /// Socket deadline of one request, from accept
     /// ([`crate::conn::TOTAL_REQUEST_TIMEOUT`]). The parent reads the value in
@@ -135,7 +158,7 @@ limits! {
     /// request that reads the list. The list is append-only, so it cannot get
     /// shorter again. Each page takes one RPC call of the request deadline. At
     /// about a second for each page, the value of the image fits that deadline.
-    max_reject_list_entries: 18_000, 1, 1 << 32;
+    max_reject_list_entries: 10_000, 1, 1 << 32;
     /// Entries in one `entries` call of a reject list. The value of the image
     /// is the page of rgb-lib. The page does not change what the enclave reads.
     reject_list_page_entries: 1_000, 1, 1 << 20;
@@ -256,21 +279,39 @@ impl Limits {
         let consignment =
             self.max_consignment_bytes.min(frame) * DENSE_CONSIGNMENT_RATE_TENTHS / 10;
         let list = self.max_reject_list_entries * REJECT_LIST_ENTRY_BYTES;
-        let request = (3 * frame).max(frame + consignment) + elements + list;
+        // The list grows while the burn reads its next page.
+        let request = (3 * frame).max(frame + consignment)
+            + elements
+            + list
+            + evm_rpc_response_heap_bytes(MAX_BURN_RPC_RESPONSE_BYTES);
         if request > held {
             return Err(format!(
                 "max_consignment_bytes is {} and max_reject_list_entries is {}; a burn with the \
-                 densest consignment and a list at those sizes takes {request} bytes, over the \
-                 {held} bytes of a {frame}-byte frame",
+                 densest consignment, a list at those sizes and an EVM RPC response takes \
+                 {request} bytes, over the {held} bytes of a {frame}-byte frame",
                 self.max_consignment_bytes, self.max_reject_list_entries
             ));
         }
-        let psbts = 2 * self.max_psbt_bytes.min(frame) * DENSE_PSBT_RATE + 3 * frame + elements;
+        // A mint holds its PSBT while it reads the deposit receipt.
+        let psbts = 2 * self.max_psbt_bytes.min(frame) * DENSE_PSBT_RATE
+            + 3 * frame
+            + elements
+            + evm_rpc_response_heap_bytes(MAX_EVM_RPC_RESPONSE_BYTES);
         if psbts > held {
             return Err(format!(
-                "max_psbt_bytes is {}; two dense PSBTs at that size take {psbts} bytes, over the \
-                 {held} bytes of a {frame}-byte frame",
+                "max_psbt_bytes is {}; two dense PSBTs at that size and an EVM RPC response \
+                 take {psbts} bytes, over the {held} bytes of a {frame}-byte frame",
                 self.max_psbt_bytes
+            ));
+        }
+        // Each reject-list page is one EVM RPC response.
+        let page = self.reject_list_page_entries * REJECT_LIST_ENTRY_RESPONSE_BYTES
+            + REJECT_LIST_PAGE_OVERHEAD_BYTES;
+        if page > MAX_BURN_RPC_RESPONSE_BYTES as u64 {
+            return Err(format!(
+                "reject_list_page_entries is {}; a page of that many entries takes {page} \
+                 response bytes, over MAX_BURN_RPC_RESPONSE_BYTES, {MAX_BURN_RPC_RESPONSE_BYTES}",
+                self.reject_list_page_entries
             ));
         }
         Ok(())

@@ -18,6 +18,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use utexo_bridge_enclave::config::BridgeConfig;
 use utexo_bridge_enclave::framing;
+use utexo_bridge_enclave::networks::evm::capped_http::EVM_RPC_RESPONSE_CAP;
 #[cfg(evm_to_rgb)]
 use utexo_bridge_enclave::networks::evm::events::verify_funds_in_event;
 use utexo_bridge_enclave::networks::evm::events::{verify_rgb_funds_in, EvmReceiptProvider};
@@ -697,9 +698,6 @@ fn pinned_host_redirect_is_not_followed() {
         "production client followed the redirect"
     );
 }
-
-/// The largest EVM RPC response the enclave should read.
-const EVM_RPC_RESPONSE_CAP: usize = 4 * 1024 * 1024;
 
 /// Answers each request with `result`, padded to `len` bytes; `chunked`
 /// omits Content-Length.

@@ -752,6 +752,11 @@ deployed.
   user locks the lockId that the bridge hands out, so the bridge must name
   the mint that pays the user. The depositor's wallet must check that before
   the lock ([mint flow](mint-flow.md#11-the-main-idea)).
+- **Large RPC responses.** A deposit whose receipt is over
+  `MAX_EVM_RPC_RESPONSE_BYTES` backs no mint. A burn of an asset with a reject
+  list refuses while the latest or finalized block is over
+  `MAX_BURN_RPC_RESPONSE_BYTES`
+  ([runtime limits](runtime-limits.md#the-reject-list)).
 - **Fee after the lock.** The mint transaction cannot change after the lock,
   and no fee bump is implemented. It must confirm at its original fee.
 - **Spent state.** The mint signer does not see which RGB state an input
