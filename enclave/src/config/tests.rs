@@ -215,7 +215,7 @@ fn a_malformed_image_setting_stops_the_boot() {
         return;
     }
 
-    let run = |name: &str, value: &str| {
+    let run = |name: &str, value: &std::ffi::OsStr| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -228,8 +228,14 @@ fn a_malformed_image_setting_stops_the_boot() {
             .output()
             .unwrap()
     };
+    let refused = |name: &str, value: &std::ffi::OsStr, reason: &str| {
+        let output = run(name, value);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name}={value:?} booted");
+        assert!(stderr.contains(reason), "{name}={value:?}: {stderr}");
+    };
     // A blank value is an unset one.
-    assert!(run("EVM_CHAIN_ID", " ").status.success());
+    assert!(run("EVM_CHAIN_ID", " ".as_ref()).status.success());
     for (name, value) in [
         ("EVM_CHAIN_ID", "arbitrum"),
         ("EVM_PROXY_CONTRACT_ADDRESS", "0x1234"),
@@ -240,10 +246,19 @@ fn a_malformed_image_setting_stops_the_boot() {
         ("BTC_RELAY_MODE", "off"),
         ("MAX_CONSIGNMENT_BYTES", "4MiB"),
     ] {
-        let output = run(name, value);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success(), "{name}={value} booted");
-        assert!(stderr.contains(name), "{name}={value}: {stderr}");
+        refused(name, value.as_ref(), name);
+    }
+    // A value that is not Unicode is no unset one, also where unset has a
+    // default.
+    #[cfg(unix)]
+    for name in ["EVM_CHAIN_ID", "SPV_MIN_CONFIRMATIONS", "FUNDS_IN_CONTRACT"] {
+        use std::os::unix::ffi::OsStrExt;
+
+        refused(
+            name,
+            std::ffi::OsStr::from_bytes(&[0xff]),
+            &format!("{name} is not valid Unicode"),
+        );
     }
 }
 
@@ -685,8 +700,17 @@ fn a_set_funds_in_contract_is_used() {
 }
 
 #[test]
+fn a_funds_in_contract_with_spaces_around_it_is_used() {
+    let addr = format!(" 0x{} ", "ab".repeat(20));
+    assert_eq!(
+        parse_funds_in_contract(Some(&addr), [7; 20]),
+        Ok([0xab; 20])
+    );
+}
+
+#[test]
 fn a_malformed_funds_in_contract_is_refused_not_replaced() {
-    for bad in ["", "0x1234", "not-an-address"] {
+    for bad in ["", " ", "0x1234", "not-an-address"] {
         assert!(
             parse_funds_in_contract(Some(bad), [7; 20]).is_err(),
             "{bad}"

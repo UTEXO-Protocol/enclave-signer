@@ -397,13 +397,13 @@ fn install_cloning_secret(
 /// result of `clocksync::start`. SPV freshness, release deadlines and
 /// certificate validity read the wall clock, and without the sync it is the
 /// boot clock, which drifts. `main` panics on the refusal. A dev build runs
-/// without the PTP device, so it only logs.
+/// without the PTP device, so it logs the error and goes on.
 pub fn check_clock(ctx: &BuildContext, started: Result<(), String>) -> Result<(), String> {
     let Err(e) = started else {
         return Ok(());
     };
     if ctx.debug_or_test {
-        tracing::warn!(error = %e, "no clock sync; the enclave runs on the boot clock");
+        tracing::warn!(error = %e, "the clock sync did not start");
         return Ok(());
     }
     Err(format!(

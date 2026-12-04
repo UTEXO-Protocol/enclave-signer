@@ -96,7 +96,7 @@ isolation. No request sets the clock. On Linux the enclave copies the
 hypervisor PTP clock into `CLOCK_REALTIME` at boot and then at a fixed
 interval (`enclave/src/clocksync.rs`). A release build refuses to boot when
 the first copy fails or the sync thread does not start; a dev build logs it
-and runs on the boot clock. A failed later copy is logged and leaves the
+and runs without the sync. A failed later copy is logged and leaves the
 clock unchanged.
 
 ## 3. Architecture
@@ -400,7 +400,8 @@ a first copy of the hypervisor PTP clock (section 2). A release build without
 `UTEXO_CLONING_SECRET` set in its image env
 ([configuration](configuration.md#transport-limits-and-dev-settings)).
 An image setting that is set but does not parse stops the boot of every
-build ([configuration](configuration.md#image-settings)).
+build, with the exceptions that
+[configuration](configuration.md#image-settings) lists.
 A mint or burn signer of any build does not start without `RGB_ASSET_ID`, or
 with one that is not a contract id in canonical form.
 `SetEndpoints` runs the gate again with the launch values and refuses the set

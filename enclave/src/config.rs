@@ -373,10 +373,8 @@ impl BridgeConfig {
             env_value("BTC_MAX_TOTAL_SATS")?.as_deref(),
         )?;
 
-        let funds_in_contract = parse_funds_in_contract(
-            std::env::var("FUNDS_IN_CONTRACT").ok().as_deref(),
-            bridge_contract,
-        )?;
+        let funds_in_contract =
+            parse_funds_in_contract(env_value("FUNDS_IN_CONTRACT")?.as_deref(), bridge_contract)?;
 
         let evm_finality_tag = parse_evm_finality_tag(std::env::var("EVM_FINALITY_TAG"))
             .map_err(|e| format!("EVM_FINALITY_TAG must be latest, safe, or finalized: {e}"))?;
@@ -398,10 +396,9 @@ impl BridgeConfig {
             parse_consignment_limit(env_value("MAX_CONSIGNMENT_BYTES")?.as_deref())?;
 
         let spv_min_confirmations =
-            parse_spv_min_confirmations(std::env::var(SPV_MIN_CONFIRMATIONS_ENV).ok().as_deref())?;
+            parse_spv_min_confirmations(env_value(SPV_MIN_CONFIRMATIONS_ENV)?.as_deref())?;
 
-        let mint_witness_sat =
-            parse_mint_witness_sat(std::env::var(MINT_WITNESS_SAT_ENV).ok().as_deref())?;
+        let mint_witness_sat = parse_mint_witness_sat(env_value(MINT_WITNESS_SAT_ENV)?.as_deref())?;
 
         Ok(Self {
             chain_id,
@@ -420,7 +417,7 @@ impl BridgeConfig {
             mint_witness_sat,
             #[cfg(feature = "kms-persistence")]
             kms_allowed_accounts: parse_kms_allowed_accounts(
-                std::env::var(KMS_ALLOWED_ACCOUNTS_ENV).ok().as_deref(),
+                env_value(KMS_ALLOWED_ACCOUNTS_ENV)?.as_deref(),
             )?,
         })
     }
@@ -480,19 +477,19 @@ pub fn parse_kms_allowed_accounts(value: Option<&str>) -> std::result::Result<Ve
     Ok(ids)
 }
 
-/// One image env value. Unset and blank are the same: a recipe sets a build
-/// argument that it does not use to an empty string.
+/// One image env value, `None` when unset. A value that is not Unicode is an
+/// error: read as unset, it would give a default the operator did not choose.
 fn env_value(name: &str) -> std::result::Result<Option<String>, String> {
     match std::env::var(name) {
-        Ok(value) if value.trim().is_empty() => Ok(None),
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name} is not valid Unicode")),
     }
 }
 
-/// Parses a whole number. Unset gives 0, which every such setting reads as
-/// "not set". A value that is not a number is an error.
+/// Parses a whole number. Unset or blank gives 0, which every such setting
+/// reads as "not set": a recipe sets a build argument that it does not use to
+/// an empty string. A value that is not a number is an error.
 fn parse_u64_setting(name: &str, value: Option<&str>) -> std::result::Result<u64, String> {
     let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(0);
@@ -501,8 +498,8 @@ fn parse_u64_setting(name: &str, value: Option<&str>) -> std::result::Result<u64
         .map_err(|_| format!("{name} {raw:?} is not a whole number"))
 }
 
-/// Parses an EVM address. Unset gives `None`. A value that is not an address
-/// is an error.
+/// Parses an EVM address. Unset or blank gives `None`. A value that is not an
+/// address is an error.
 fn parse_address_setting(
     name: &str,
     value: Option<&str>,
@@ -604,9 +601,8 @@ fn parse_funds_in_contract(
 ) -> std::result::Result<[u8; 20], String> {
     match raw {
         None => Ok(bridge_contract),
-        Some(v) => {
-            parse_eth_address(v).map_err(|e| format!("FUNDS_IN_CONTRACT is not an address: {e}"))
-        }
+        Some(v) => parse_eth_address(v.trim())
+            .map_err(|e| format!("FUNDS_IN_CONTRACT is not an address: {e}")),
     }
 }
 

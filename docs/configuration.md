@@ -19,8 +19,11 @@ The production profile requires explicit measured pins; see
 
 ## Image settings
 
-A blank value is an unset one, and a set value that does not parse stops the
-boot, unless a row says otherwise.
+A set value that does not parse stops the boot, unless a row says otherwise.
+A blank value is an unset one. The exceptions are `FUNDS_IN_CONTRACT`,
+`EVM_FINALITY_TAG`, `BITCOIN_NETWORK`, `CLONE_EXPORT_SOFT_CAP`,
+`CLONE_EXPORT_HARD_CAP`, `SPV_CHECKPOINT` and `ENCLAVE_LISTEN_ADDR`: there a
+blank value is a set value that does not parse.
 
 ### Bridge pins
 
@@ -71,7 +74,7 @@ See the
 | `EVM_RPC_VSOCK_PORT` | `8002` | Host `vsock-proxy` port for the EVM RPC. Read at `SetEndpoints`; a value that is not a number gives the default. |
 | `KMS_VSOCK_PORT` | `8003` | Mint signer: host `vsock-proxy` port for AWS KMS. Read at `SetEndpoints`; a value that is not a number gives the default. |
 | `ENCLAVE_LISTEN_ADDR` | `127.0.0.1:5000` | TCP listen address of a dev build without `vsock`. A release build without `vsock` refuses to boot. |
-| `RUST_LOG` | unset | Log filter. The enclave always turns `alloy_transport_http` logs off: they can hold the full RPC URL. |
+| `RUST_LOG` | unset | Log filter. An invalid directive is ignored. The enclave always turns `alloy_transport_http` logs off: they can hold the full RPC URL. |
 | `MAX_CONSIGNMENT_BYTES` | the image value of `max_consignment_bytes` | It can only lower the image value of that [runtime limit](runtime-limits.md); a larger value or a non-number stops the boot. Unset or zero gives the default. No supplied image sets it. |
 | `CLONE_EXPORT_SOFT_CAP` | unset | Seed exports of one enclave process before a warning. It blocks nothing. |
 | `CLONE_EXPORT_HARD_CAP` | unset | Seed exports of one enclave process. A restart resets the count. Unset or zero means no cap. A set value that is not an unsigned integer stops the boot. No supplied image sets it. |
