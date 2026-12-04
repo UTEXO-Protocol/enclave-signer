@@ -115,14 +115,15 @@ pub fn assert_mint_sats(
     let MintRecipient::Witness { vout } = recipient else {
         return assert_keeps_all_sats(psbt, keys, "mint");
     };
-    assert_witness_output(psbt, keys, *vout, witness_sat)?;
-    // The witness output counts in full, so every other output must be one the
-    // enclave derives, or carry 0 sat.
-    match btc_ownership::unowned_output_sats(psbt, keys) {
-        Some(sats) if sats == witness_sat => Ok(()),
+    assert_witness_output(psbt, *vout, witness_sat)?;
+    // The seal's output is left out, whoever it pays: every other output must
+    // be one the enclave derives, or carry 0 sat.
+    match btc_ownership::unowned_output_sats_beside(psbt, keys, *vout as usize) {
+        Some(0) => Ok(()),
         Some(sats) => Err(EnclaveError::CrossCheck(format!(
-            "mint PSBT pays {sats} sat to outputs this enclave does not derive - a witness mint \
-             pays {witness_sat} sat to its recipient's output and keeps every other sat"
+            "mint PSBT pays {sats} sat to outputs this enclave does not derive, beside its \
+             recipient's output - a witness mint pays {witness_sat} sat to its recipient's \
+             output and keeps every other sat"
         ))),
         None => Err(EnclaveError::CrossCheck(
             "mint PSBT output total overflows u64".into(),
@@ -130,16 +131,11 @@ pub fn assert_mint_sats(
     }
 }
 
-/// M8 on a witness mint's seal: an output of the tx, not the OP_RETURN, not
-/// the enclave's own, and worth exactly `witness_sat`. The host builds the PSBT
-/// and its output metadata, so the output is also compared with the scripts of
-/// the inputs the enclave controls.
-fn assert_witness_output(
-    psbt: &Psbt,
-    keys: &KeyManager,
-    vout: u32,
-    witness_sat: u64,
-) -> Result<()> {
+/// M8 on a witness mint's seal: an output of the tx, not the OP_RETURN, and
+/// worth exactly `witness_sat`. Whose output it is, the enclave does not
+/// check: the lockId commits its script, and the depositor's wallet checks it
+/// before the lock.
+fn assert_witness_output(psbt: &Psbt, vout: u32, witness_sat: u64) -> Result<()> {
     let outputs = &psbt.unsigned_tx.output;
     let Some(txout) = outputs.get(vout as usize) else {
         return Err(EnclaveError::CrossCheck(format!(
@@ -151,16 +147,6 @@ fn assert_witness_output(
         return Err(EnclaveError::CrossCheck(format!(
             "mint pays its units to vout {vout}, the OP_RETURN - a witness recipient is a \
              spendable output"
-        )));
-    }
-    let index = vout as usize;
-    let our_inputs = btc_ownership::controlled_input_scripts(psbt, keys);
-    if btc_ownership::output_is_self_derived(psbt, index, keys, None)
-        || btc_ownership::output_repays_controlled_input(psbt, index, &our_inputs)
-    {
-        return Err(EnclaveError::CrossCheck(format!(
-            "mint pays its units to vout {vout}, an output of this enclave - a witness mint \
-             pays the depositor's output"
         )));
     }
     let sats = txout.value.to_sat();

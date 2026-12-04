@@ -766,7 +766,8 @@ deployed.
   The lockId commits the mint transition with its seal, and the mint
   transaction, and so the script that the output of a witness seal pays. The
   user locks the lockId that the bridge hands out, so the bridge must name
-  the mint that pays the user.
+  the mint that pays the user. The depositor's wallet must check that before
+  the lock ([mint flow](mint-flow.md#11-the-main-idea)).
 - **Fee after the lock.** The mint transaction cannot change after the lock,
   and no fee bump is implemented. It must confirm at its original fee.
 - **Spent state.** The mint signer does not see which RGB state an input

@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::HashSet;
+
 use bitcoin::bip32::{ChildNumber, DerivationPath};
 use bitcoin::blockdata::opcodes::all::{OP_CHECKSIG, OP_CHECKSIGADD, OP_NUMEQUAL};
 use bitcoin::blockdata::script::Builder as ScriptBuilder;
@@ -14,7 +16,9 @@ use bitcoin::{
 
 use crate::config::BridgeConfig;
 use crate::networks::rgb::btc_crosscheck::validate_btc_request;
-use crate::networks::rgb::signing::taproot::{outstanding_job_inputs, sign_taproot_inputs};
+use crate::networks::rgb::signing::taproot::{
+    find_controlled_taproot_inputs, outstanding_job_inputs, sign_taproot_inputs,
+};
 use crate::proto::SignBtcRequest;
 
 /// NUMS internal key: an unspendable key path, for foreign script trees.
@@ -273,35 +277,6 @@ fn an_output_repaying_a_controlled_input_is_owned_with_its_key_path() {
     assert!(owned(&psbt, &keys));
 }
 
-// === The script comparison of the witness mint refusal ===
-
-/// The refusal needs no output metadata: the script of an input the enclave
-/// controls is recognised as it is.
-#[test]
-fn the_script_of_a_controlled_input_is_recognised_without_metadata() {
-    let keys = km();
-    let mut psbt = psbt_with(ScriptBuf::new(), ScriptBuf::new());
-    let spk = make_input_ours(&mut psbt, &keys);
-    psbt.unsigned_tx.output[0].script_pubkey = spk;
-
-    let inputs = controlled_input_scripts(&psbt, &keys);
-    assert!(output_repays_controlled_input(&psbt, 0, &inputs));
-    assert_eq!(inputs, controlled_scripts(&psbt, &keys, None));
-}
-
-/// Only inputs the enclave can sign count. A foreign input gives no sign job,
-/// so an output on its script is not recognised.
-#[test]
-fn the_script_of_a_foreign_input_is_not_recognised() {
-    let keys = km();
-    let foreign_spk = foreign_address(0xB1);
-    let psbt = psbt_with(foreign_spk.clone(), foreign_spk);
-
-    let inputs = controlled_input_scripts(&psbt, &keys);
-    assert!(inputs.is_empty());
-    assert!(!output_repays_controlled_input(&psbt, 0, &inputs));
-}
-
 #[test]
 fn rejects_output_repaying_an_input_we_do_not_control() {
     let keys = km();
@@ -319,6 +294,34 @@ fn rejects_bare_output_repaying_a_colored_input() {
     psbt.unsigned_tx.output[0].script_pubkey = spk;
 
     assert!(!owned(&psbt, &keys));
+}
+
+// === The sum beside one output ===
+
+/// A witness mint leaves the output of its seal out of the sum: only that
+/// output, and whoever it pays.
+#[test]
+fn the_sum_beside_an_output_leaves_out_that_output_only() {
+    let keys = km();
+    let mut psbt = psbt_with_n(
+        1,
+        &[
+            (foreign_address(0xB1), 700),
+            (foreign_address(0xB2), 40),
+            (ScriptBuf::new(), 5_000),
+        ],
+    );
+    let child = [
+        ChildNumber::Normal { index: 0 },
+        ChildNumber::Normal { index: 0 },
+    ];
+    claim_output(&mut psbt, 2, &keys, AccountType::Colored, &child);
+
+    assert_eq!(unowned_output_sats(&psbt, &keys), Some(740));
+    assert_eq!(unowned_output_sats_beside(&psbt, &keys, 0), Some(40));
+    assert_eq!(unowned_output_sats_beside(&psbt, &keys, 1), Some(700));
+    assert_eq!(unowned_output_sats_beside(&psbt, &keys, 2), Some(740));
+    assert_eq!(unowned_output_sats_beside(&psbt, &keys, 9), Some(740));
 }
 
 // === Metadata is not a proof of control ===
