@@ -286,9 +286,7 @@ struct ProofBlock {
 /// 2. Require a header there. This proves the TEE is in sync.
 /// 3. Require the calldata `proof` to name that height.
 /// 4. Require both commitment words to equal the relay record that the
-///    enclave builds from its own chain ([`relay_record`]), and every witness
-///    of the consignment at or below `latest`, so the relay covers each block
-///    (`assert_witnesses_within_relay`).
+///    enclave builds from its own chain ([`relay_record`]).
 ///
 /// The `proof` slot is `abi.encode(uint256 sourceHeight, bytes32 sourceCommit,
 /// uint256 latestHeight, bytes32 latestCommit)` (`RGBVerifier` proof `abi.decode`).
@@ -382,9 +380,7 @@ pub fn verify_btc_relay_agreement(
                 }
             }
             assert_relay_commitment(chain, &source, "source")?;
-            assert_relay_commitment(chain, &latest, "latest")?;
-            // After the `latest` compare, so that a wrong word is named as such.
-            assert_witnesses_within_relay(validated, &latest)
+            assert_relay_commitment(chain, &latest, "latest")
         }
         BtcRelayMode::None => {
             for (block, label) in [(&source, "source"), (&latest, "latest")] {
@@ -409,36 +405,6 @@ pub fn verify_btc_relay_agreement(
             Ok(())
         }
     }
-}
-
-/// Refuses a consignment with a witness above the proof's `latest` block.
-///
-/// The `latest` commitment covers its header and so, by hash linkage, every
-/// header below it: those blocks are in the relay's chain. A block above it
-/// is only in the headers the parent sent. RGB validation does not require a
-/// transfer's witness to be mined before the witness of a later transfer, so
-/// an older transfer can sit in such a block, deep enough on the enclave's
-/// chain but mined in private. A later relay block in the proof covers it.
-/// A witness at or below `latest` is as deep in the relay as `latest` is,
-/// and RGBVerifier requires that depth on chain.
-fn assert_witnesses_within_relay(
-    validated: &ValidatedConsignment,
-    latest: &ProofBlock,
-) -> Result<()> {
-    if let Some(block) = validated
-        .witness_blocks
-        .iter()
-        .find(|block| block.height > latest.height)
-    {
-        return Err(EnclaveError::CrossCheck(format!(
-            "witness tx {} is at height {}, above the relay latest height {} - the relay does \
-             not cover its block, refusing to sign (a proof with a later latest block covers it)",
-            hex::encode(block.txid),
-            block.height,
-            latest.height
-        )));
-    }
-    Ok(())
 }
 
 /// Refuses unless the calldata commitment is `keccak256` of the relay record
