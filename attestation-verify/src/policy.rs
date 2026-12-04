@@ -176,9 +176,10 @@ pub enum AttestationMode {
 ///
 /// [`Production`](AttestedPolicy::Production) is the fail-closed bridge
 /// posture: fully pinned, real attestation, SPV anchors and a known EVM data
-/// source. A debug, dev-feature, public-Signet, unpinned or non-bridge build is
-/// [`Development`](AttestedPolicy::Development). A production verifier must
-/// reject it.
+/// source. A debug, dev-feature, unpinned or non-bridge build, and a build on a
+/// Bitcoin network without checked proof of work, such as a public-Signet
+/// image, is [`Development`](AttestedPolicy::Development). A production
+/// verifier must reject it.
 // Built once at boot, so the variant size difference does not matter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]

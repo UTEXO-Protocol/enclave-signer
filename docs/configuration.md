@@ -72,7 +72,7 @@ See the
 | `MAX_CONSIGNMENT_BYTES` | the image value of `max_consignment_bytes` | It can only lower the image value of that [runtime limit](runtime-limits.md); a larger value stops the boot. Unset, zero or a non-number gives the default. No supplied image sets it. |
 | `CLONE_EXPORT_SOFT_CAP` | unset | Seed exports of one enclave process before a warning. It blocks nothing. |
 | `CLONE_EXPORT_HARD_CAP` | unset | Seed exports of one enclave process. A restart resets the count. Unset or zero means no cap. A set value that is not an unsigned integer stops the boot. No supplied image sets it. |
-| `UTEXO_CLONING_SECRET` | unset | Dev builds without `kms-persistence` only: the donor cloning secret, read from the image env at boot. A value that is not a usable cloning secret stops the boot. A release build refuses to boot when it is set: everyone who has the image can read its env. |
+| `UTEXO_CLONING_SECRET` | unset | Dev builds without `kms-persistence` only: the donor cloning secret, read from the image env at boot. A value that is not a usable cloning secret stops the boot. A release build without `kms-persistence` refuses to boot when it is set: everyone who has the image can read its env. A mint signer does not read it. |
 | `SPV_CHECKPOINT` | unset | Dev builds only: `height:hash:bits:time[:chainwork]` moves the SPV anchor forward. `bits` and `time` are those of that block. Without `chainwork`, a release fails under `BTC_RELAY_MODE=required`. A production-shaped build refuses to boot when it is set. |
 
 ## Launch values
