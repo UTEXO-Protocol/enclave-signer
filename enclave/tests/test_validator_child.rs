@@ -49,7 +49,7 @@ fn the_mode_switch_runs_before_any_boot_step() {
     );
 }
 
-/// Any other arguments boot the enclave, which refuses the network.
+/// Any other arguments boot the enclave, which then refuses to start.
 #[test]
 fn the_mode_needs_exactly_its_one_argument() {
     let (code, output) = run_enclave(&[CHILD_ARG, CHILD_ARG]);
@@ -57,7 +57,11 @@ fn the_mode_needs_exactly_its_one_argument() {
     let panicked = cfg!(debug_assertions).then_some(101);
     assert_eq!(code, panicked, "{output}");
     assert!(output.contains("starting utexo-bridge-enclave"), "{output}");
-    assert!(output.contains("'not-a-network' is not valid"), "{output}");
+    // A release build refuses an earlier boot step where it has no PTP clock,
+    // so only a debug build is sure to reach the network.
+    if cfg!(debug_assertions) {
+        assert!(output.contains("'not-a-network' is not valid"), "{output}");
+    }
 }
 
 /// The enclave binary answers a probe. It confines itself on Linux only.

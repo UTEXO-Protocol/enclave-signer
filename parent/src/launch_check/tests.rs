@@ -82,6 +82,41 @@ fn image_with_the_latest_tag_is_refused() {
     assert!(err.to_string().contains("EVM_FINALITY_TAG=latest"), "{err}");
 }
 
+/// The enclave reads these values as written and refuses to boot on
+/// whitespace around one (`a_malformed_image_setting_stops_the_boot` in the
+/// enclave). The expected policy must refuse the same image.
+#[test]
+fn a_value_with_whitespace_around_it_is_refused_as_in_the_enclave() {
+    for (key, value) in [
+        ("EVM_CHAIN_ID", "42161"),
+        (
+            "EVM_PROXY_CONTRACT_ADDRESS",
+            "0xC985c12bbCECe96A13A72A62FD75d8aB9381ef5A",
+        ),
+        (
+            "FUNDS_IN_CONTRACT",
+            "0x6711f1a319B37847fa0234181C34D883774c4951",
+        ),
+        (
+            "TOKEN_CONTRACT",
+            "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+        ),
+        (
+            "GAS_TX_ALLOWED_TO",
+            "0xC985c12bbCECe96A13A72A62FD75d8aB9381ef5A",
+        ),
+        ("BTC_MAX_TOTAL_SATS", "1000000"),
+    ] {
+        let entry = format!("{key}={value}");
+        assert!(image_env().contains(&entry), "{entry} is in the fixture");
+        for spaced in [format!("{key}= {value}"), format!("{key}={value} ")] {
+            let env = image_env().replace(&entry, &spaced);
+            let err = expected_policy(SignerRole::Combined, &env, &endpoints()).unwrap_err();
+            assert!(err.to_string().contains(key), "{spaced:?}: {err}");
+        }
+    }
+}
+
 #[test]
 fn mint_image_depth_is_taken_from_the_image() {
     let env = image_env().replace("SPV_MIN_CONFIRMATIONS=6", "SPV_MIN_CONFIRMATIONS=3");
