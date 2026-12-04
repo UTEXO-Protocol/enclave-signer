@@ -70,7 +70,7 @@ RUN --mount=type=bind,source=build/apt-snapshot-install.sh,target=/usr/local/bin
 
 WORKDIR /app
 COPY --from=builder /build/target/release/utexo-bridge-enclave /app/utexo-bridge-enclave
-COPY build/entrypoint.sh /app/entrypoint.sh
+COPY --chmod=0755 build/entrypoint.sh /app/entrypoint.sh
 
 RUN chmod +x /app/utexo-bridge-enclave /app/entrypoint.sh
 # Reject missing libraries or incompatible symbol versions before EIF conversion.
