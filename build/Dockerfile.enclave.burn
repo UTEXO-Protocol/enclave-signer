@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # Burn signer enclave image: RGB -> EVM only (vsock + burn-signer).
 # Every dependency of the enclave workspace is public: the build takes no secret.
 # Example: docker build --build-arg RGB_ASSET_ID="$RGB_ASSET_ID" -f build/Dockerfile.enclave.burn .

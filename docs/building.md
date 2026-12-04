@@ -151,7 +151,8 @@ measurements with independent builds before approving them. Every source of the
 enclave workspace is public, so a rebuild needs no credential.
 
 - the Rust toolchain, and the dependencies through `--locked`;
-- both base images, by digest, in both EIF recipes;
+- both base images and the Dockerfile frontend, by digest, in both EIF
+  recipes;
 - the OS packages, from a signed Debian snapshot named in each recipe. APT
   checks the repository signatures; its expiry check is off, because a fixed
   snapshot stays in use after its metadata expires;
