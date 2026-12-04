@@ -32,9 +32,8 @@ pub const MAINNET_EVM_CHAIN_IDS: [u64; 2] = [1, 42161];
 pub enum SecurityPolicy {
     /// A fully pinned, fail-closed bridge-signing enclave.
     Production(ProductionPolicy),
-    /// Not a production bridge signer: a debug build, a dev feature, a
-    /// public-Signet image, a non-bridge build or an unpinned config. The
-    /// reason goes into logs and the fail-closed panic.
+    /// Not a production bridge signer; [`DevReason`] says why. The reason goes
+    /// into logs and the fail-closed panic.
     Development { reason: DevReason },
 }
 

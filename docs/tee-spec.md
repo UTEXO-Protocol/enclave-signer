@@ -394,10 +394,11 @@ resolves to `Development { PublicSignet }`.
 `Production` policy, or to `Development { PublicSignet }`, refuses to boot.
 So a release build on `signetcustom` or `regtest`, or on `signet` with
 `BTC_RELAY_MODE=required`, does not boot with any `EVM_CHAIN_ID`.
-A release build also refuses to boot with `UTEXO_CLONING_SECRET` set in its
-image env, without a vsock listener
-([configuration](configuration.md#transport-limits-and-dev-settings)), and
-without a first copy of the hypervisor PTP clock (section 2).
+A release build also refuses to boot without a vsock listener, and without
+a first copy of the hypervisor PTP clock (section 2). A release build without
+`kms-persistence`, such as the burn signer, refuses to boot with
+`UTEXO_CLONING_SECRET` set in its image env
+([configuration](configuration.md#transport-limits-and-dev-settings)).
 An image setting that is set but does not parse stops the boot of every
 build ([configuration](configuration.md#image-settings)).
 A mint or burn signer of any build does not start without `RGB_ASSET_ID`, or

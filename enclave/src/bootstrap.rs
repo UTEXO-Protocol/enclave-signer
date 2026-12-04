@@ -775,6 +775,22 @@ mod release_refusal_tests {
         assert!(!has_secret(&state));
     }
 
+    /// The extra byte makes the value no UTF-8, and it is long enough to pass
+    /// as a secret if it were read lossily.
+    #[cfg(unix)]
+    #[test]
+    fn a_dev_build_refuses_a_cloning_secret_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let state = state();
+        let mut bytes = SECRET.as_bytes().to_vec();
+        bytes.push(0xff);
+        let err = install_cloning_secret(&state, Some(OsString::from_vec(bytes)), &build(true))
+            .unwrap_err();
+        assert!(err.contains("not valid UTF-8"), "{err}");
+        assert!(!has_secret(&state));
+    }
+
     #[test]
     fn only_a_dev_build_runs_without_clock_sync() {
         for debug_or_test in [true, false] {

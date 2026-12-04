@@ -34,7 +34,7 @@ flowchart TB
 
     %% enclave crate
     subgraph ENC [enclave crate — utexo-bridge-enclave]
-        EMain["main.rs + bootstrap.rs<br/>with --rgb-validator: one validator child job, no boot step.<br/>boot: a release bridge build panics<br/>unless the boot policy is valid Production<br/>or public-Signet Development,<br/>a release burn signer also unless a probe<br/>validator child confines itself,<br/>then listener loop vsock / TCP"]
+        EMain["main.rs + bootstrap.rs<br/>with --rgb-validator: one validator child job, no boot step.<br/>boot: a release bridge build panics<br/>unless the boot policy is valid Production<br/>or public-Signet Development,<br/>a release burn signer also unless a probe<br/>validator child confines itself,<br/>then listener loop: vsock,<br/>or TCP in a dev build"]
         EConn[conn.rs<br/>DeadlineStream: io_idle_timeout_secs, total_request_timeout_secs<br/>4 worker threads, queue of 16]
         ESrv[server/<br/>context.rs ServerContext + dispatch.rs router<br/>+ rate_limit.rs SubmitHeaders budget]
         EPol[policy.rs<br/>SecurityPolicy<br/>Production / Development,<br/>resolved once at SetEndpoints<br/>server/endpoints.rs]
