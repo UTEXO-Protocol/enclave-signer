@@ -58,6 +58,8 @@ cat > /etc/nitro_enclaves/vsock-proxy-evmrpc.yaml <<YAML
 allowlist:
 - {address: ${HOST}, port: ${PORT}}
 YAML
+# The proxy reads the allowlist as a dynamic user (deploy/host-prep-vsock.sh).
+chmod 0644 /etc/nitro_enclaves/vsock-proxy-evmrpc.yaml
 
 # --- 2. systemd unit ---------------------------------------------------------
 log "writing /etc/systemd/system/vsock-proxy-evmrpc.service"
