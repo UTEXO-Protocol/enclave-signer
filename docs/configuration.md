@@ -20,10 +20,15 @@ The production profile requires explicit measured pins; see
 ## Image settings
 
 A set value that does not parse stops the boot, unless a row says otherwise.
-A blank value is an unset one. The exceptions are `FUNDS_IN_CONTRACT`,
+An empty value is an unset one. The exceptions are `FUNDS_IN_CONTRACT`,
 `EVM_FINALITY_TAG`, `BITCOIN_NETWORK`, `CLONE_EXPORT_SOFT_CAP`,
-`CLONE_EXPORT_HARD_CAP`, `SPV_CHECKPOINT` and `ENCLAVE_LISTEN_ADDR`: there a
-blank value is a set value that does not parse.
+`CLONE_EXPORT_HARD_CAP`, `SPV_CHECKPOINT` and `ENCLAVE_LISTEN_ADDR`: there an
+empty value is a set value that does not parse.
+
+The enclave reads `EVM_CHAIN_ID`, the contract addresses, `GAS_TX_ALLOWED_TO`,
+`BTC_MAX_TOTAL_SATS` and `MAX_CONSIGNMENT_BYTES` as written, so a value with
+whitespace around it does not parse. `verify-launch` reads the attested ones
+from `IMAGE-ENV.json` in the same way.
 
 ### Bridge pins
 

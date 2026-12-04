@@ -487,24 +487,25 @@ fn env_value(name: &str) -> std::result::Result<Option<String>, String> {
     }
 }
 
-/// Parses a whole number. Unset or blank gives 0, which every such setting
+/// Parses a whole number. Unset or empty gives 0, which every such setting
 /// reads as "not set": a recipe sets a build argument that it does not use to
-/// an empty string. A value that is not a number is an error.
+/// an empty string. A value that is not a number is an error. The value is
+/// read as written, as `verify-launch` reads it from the image env.
 fn parse_u64_setting(name: &str, value: Option<&str>) -> std::result::Result<u64, String> {
-    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+    let Some(raw) = value.filter(|v| !v.is_empty()) else {
         return Ok(0);
     };
     raw.parse()
         .map_err(|_| format!("{name} {raw:?} is not a whole number"))
 }
 
-/// Parses an EVM address. Unset or blank gives `None`. A value that is not an
-/// address is an error.
+/// Parses an EVM address. Unset or empty gives `None`. A value that is not an
+/// address is an error. The value is read as written.
 fn parse_address_setting(
     name: &str,
     value: Option<&str>,
 ) -> std::result::Result<Option<[u8; 20]>, String> {
-    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+    let Some(raw) = value.filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
     parse_eth_address(raw)
@@ -544,7 +545,7 @@ fn parse_gas_tx_selectors(value: Option<&str>) -> std::result::Result<Vec<[u8; 4
 /// frame the memory model holds only up to that size (`memory.rs`). `SetLimits`
 /// can change it later.
 pub fn parse_consignment_limit(value: Option<&str>) -> std::result::Result<usize, String> {
-    let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+    let Some(raw) = value.filter(|v| !v.is_empty()) else {
         return Ok(DEFAULT_MAX_CONSIGNMENT_BYTES);
     };
     match raw
@@ -601,8 +602,9 @@ fn parse_funds_in_contract(
 ) -> std::result::Result<[u8; 20], String> {
     match raw {
         None => Ok(bridge_contract),
-        Some(v) => parse_eth_address(v.trim())
-            .map_err(|e| format!("FUNDS_IN_CONTRACT is not an address: {e}")),
+        Some(v) => {
+            parse_eth_address(v).map_err(|e| format!("FUNDS_IN_CONTRACT is not an address: {e}"))
+        }
     }
 }
 

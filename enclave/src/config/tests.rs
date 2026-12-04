@@ -143,12 +143,15 @@ fn btc_relay_mode_refuses_an_unknown_value() {
 
 #[test]
 fn a_number_setting_is_zero_when_unset_and_refuses_a_non_number() {
-    for unset in [None, Some(""), Some(" ")] {
+    for unset in [None, Some("")] {
         assert_eq!(parse_u64_setting("EVM_CHAIN_ID", unset), Ok(0));
     }
     assert_eq!(parse_u64_setting("EVM_CHAIN_ID", Some("42161")), Ok(42161));
-    assert_eq!(parse_u64_setting("EVM_CHAIN_ID", Some(" 1 ")), Ok(1));
+    // The value is read as written: `verify-launch` refuses these too.
     for v in [
+        " ",
+        " 42161",
+        "42161 ",
         "0x1",
         "one",
         "-1",
@@ -163,22 +166,27 @@ fn a_number_setting_is_zero_when_unset_and_refuses_a_non_number() {
 
 #[test]
 fn an_address_setting_is_none_when_unset_and_refuses_a_non_address() {
-    for unset in [None, Some(""), Some(" ")] {
+    for unset in [None, Some("")] {
         assert_eq!(parse_address_setting("TOKEN_CONTRACT", unset), Ok(None));
     }
     let address = "11".repeat(20);
-    for v in [
-        address.clone(),
-        format!("0x{address}"),
-        format!(" {address} "),
-    ] {
+    for v in [address.clone(), format!("0x{address}")] {
         assert_eq!(
             parse_address_setting("TOKEN_CONTRACT", Some(&v)),
             Ok(Some([0x11; 20])),
             "{v}"
         );
     }
-    for v in [&address[2..], "0xzz", "token", &format!("{address}00")] {
+    // The value is read as written: `verify-launch` refuses these too.
+    for v in [
+        " ",
+        &format!(" 0x{address}"),
+        &format!("0x{address} "),
+        &address[2..],
+        "0xzz",
+        "token",
+        &format!("{address}00"),
+    ] {
         let err = parse_address_setting("TOKEN_CONTRACT", Some(v)).unwrap_err();
         assert!(err.contains("TOKEN_CONTRACT"), "{v}: {err}");
     }
@@ -234,10 +242,20 @@ fn a_malformed_image_setting_stops_the_boot() {
         assert!(!output.status.success(), "{name}={value:?} booted");
         assert!(stderr.contains(reason), "{name}={value:?}: {stderr}");
     };
-    // A blank value is an unset one.
-    assert!(run("EVM_CHAIN_ID", " ".as_ref()).status.success());
+    // An empty value is an unset one.
+    assert!(run("EVM_CHAIN_ID", "".as_ref()).status.success());
+    let spaced_address = format!(" 0x{}", "11".repeat(20));
     for (name, value) in [
         ("EVM_CHAIN_ID", "arbitrum"),
+        // Surrounding whitespace is not trimmed: `verify-launch` reads the same
+        // values from the image env as written, so it would refuse the image.
+        ("EVM_CHAIN_ID", " 42161"),
+        ("EVM_CHAIN_ID", "42161 "),
+        ("EVM_PROXY_CONTRACT_ADDRESS", spaced_address.as_str()),
+        ("TOKEN_CONTRACT", spaced_address.as_str()),
+        ("FUNDS_IN_CONTRACT", spaced_address.as_str()),
+        ("GAS_TX_ALLOWED_TO", spaced_address.as_str()),
+        ("BTC_MAX_TOTAL_SATS", " 1000000"),
         ("EVM_PROXY_CONTRACT_ADDRESS", "0x1234"),
         ("TOKEN_CONTRACT", "usdt"),
         ("GAS_TX_ALLOWED_TO", "0x1234"),
@@ -287,10 +305,10 @@ fn spv_min_confirmations_rejects_zero_and_garbage() {
 #[test]
 fn the_consignment_limit_cannot_be_raised_above_the_default() {
     let max = DEFAULT_MAX_CONSIGNMENT_BYTES;
-    for unset in [None, Some(""), Some(" "), Some("0")] {
+    for unset in [None, Some(""), Some("0")] {
         assert_eq!(parse_consignment_limit(unset), Ok(max), "{unset:?}");
     }
-    for garbage in ["ten", "-1", "4MiB"] {
+    for garbage in [" ", " 1048576", "ten", "-1", "4MiB"] {
         let err = parse_consignment_limit(Some(garbage)).unwrap_err();
         assert!(err.contains("not a whole number"), "{garbage}: {err}");
     }
@@ -700,17 +718,9 @@ fn a_set_funds_in_contract_is_used() {
 }
 
 #[test]
-fn a_funds_in_contract_with_spaces_around_it_is_used() {
-    let addr = format!(" 0x{} ", "ab".repeat(20));
-    assert_eq!(
-        parse_funds_in_contract(Some(&addr), [7; 20]),
-        Ok([0xab; 20])
-    );
-}
-
-#[test]
 fn a_malformed_funds_in_contract_is_refused_not_replaced() {
-    for bad in ["", " ", "0x1234", "not-an-address"] {
+    let spaced = format!(" 0x{} ", "ab".repeat(20));
+    for bad in ["", " ", "0x1234", "not-an-address", spaced.as_str()] {
         assert!(
             parse_funds_in_contract(Some(bad), [7; 20]).is_err(),
             "{bad}"
