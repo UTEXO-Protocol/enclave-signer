@@ -122,8 +122,8 @@ limits! {
     /// `parent/src/grpc_server.rs`), so the enclave still gives up first.
     total_request_timeout_secs: TOTAL_REQUEST_TIMEOUT.as_secs(), 10, 86_400;
     /// The longest time one read or write on a request socket can block. A
-    /// forwarder also gives this time to a blocked write, and to the second
-    /// direction of a connection after the first has ended
+    /// forwarder also gives this time to a write that moves no byte, and to
+    /// the second direction of a connection after the first has ended
     /// ([`crate::vsock_forwarder`]).
     io_idle_timeout_secs: IO_IDLE_TIMEOUT.as_secs(), 2, 3_600;
     /// Time for the first bytes of an egress client connection.

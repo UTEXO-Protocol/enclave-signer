@@ -42,8 +42,9 @@ values. `limits set --reset` goes back to the image values first. `limits reset`
 goes back to the image values. Each command prints the table of `limits show`.
 
 The next request uses the new values. A request that is in progress reads each
-limit when it needs it, so a change can reach it between two steps. Change the
-limits when the enclave is idle.
+limit when it needs it, so a change can reach it between two steps. A forwarder
+connection keeps the `io_idle_timeout_secs` it started with, and a new
+connection uses the new value. Change the limits when the enclave is idle.
 
 ## After a restart
 
@@ -82,7 +83,7 @@ checks them at launch.
 | Limit | Image | Lowest | Highest | Sets |
 |---|---|---|---|---|
 | `total_request_timeout_secs` | 90 | 10 | 86400 | Socket deadline of a request, from accept. |
-| `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one read or write on a request socket. A forwarder also gives this time to a blocked write, and to the second direction of a connection after the first has ended ([outbound connections](tee-spec.md#outbound-connections)). |
+| `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one read or write on a request socket. A forwarder also gives this time to a write that moves no byte, and to the second direction of a connection after the first has ended ([outbound connections](tee-spec.md#outbound-connections)). |
 | `first_bytes_timeout_secs` | 10 | 1 | 3600 | Time for the first bytes of an egress client. |
 | `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call. |
 | `max_reject_list_entries` | 18000 | 1 | 2^32 | Entries of a reject list. |
@@ -266,7 +267,8 @@ These values also stay constants:
 - The rates of the memory model (`memory.rs`). They describe the code of the
   image, so they change with the code.
 - Small fixed formats, such as a mnemonic, a KMS reply and an attestation document.
-- The KMS and seed recovery timeouts.
+- The KMS and seed recovery timeouts, and the connect timeout of the EVM RPC
+  client.
 
 ## The parent
 

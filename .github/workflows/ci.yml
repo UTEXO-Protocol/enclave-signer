@@ -220,7 +220,7 @@ jobs:
           set -o pipefail
           cargo test --locked $ENCLAVE --features vsock,mint-signer --lib -- \
             vsock_forwarder:: vsock_connect_rejects_expired_deadline_before_opening_a_socket 2>&1 | tee test.log
-          awk '/^test result:/ { n += $4 } END { if (n < 4) { print "::error::expected at least 4 VSOCK tests, ran " n; exit 1 } }' test.log
+          awk '/^test result:/ { n += $4 } END { if (n != 9) { print "::error::expected 9 VSOCK tests, ran " n; exit 1 } }' test.log
 
       # The mint build without `vsock` and without the test-only features: the
       # public-Signet tests, and the mint requests over the wire in that build.

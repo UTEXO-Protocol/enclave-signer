@@ -14,10 +14,15 @@
 //! endpoint does not answer does this too. The client in the enclave gives up
 //! and closes, but the host side stays open. So a forwarder holds at most
 //! [`MAX_CONNECTIONS`] connections, and it closes a connection whose write
-//! blocks, or whose second direction stays open after the first has ended,
-//! for longer than the runtime limit `io_idle_timeout_secs`. A connection
-//! that is open in both directions has no time limit: a client can keep it
-//! for its next call.
+//! moves no byte, or whose second direction stays open after the first has
+//! ended, for longer than the runtime limit `io_idle_timeout_secs`. These
+//! times end a connection that does not move. A host that moves bytes slowly
+//! can keep one for longer, and [`MAX_CONNECTIONS`] is then the bound.
+//!
+//! A connection that is open in both directions has no time limit: a client
+//! can keep it for its next call. So the forwarder relies on each client to
+//! close a connection that the host does not serve. Each client has a connect
+//! timeout and a call timeout for that.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -34,9 +39,10 @@ const PARENT_CID: u32 = 3;
 
 /// Open connections of one forwarder. Each holds two threads and two sockets.
 /// The clients are the request workers ([`crate::conn::WORKER_THREADS`]) and
-/// the seed recovery, and a stalled connection ends by its timeout, so the
-/// enclave's own use stays far below this value. Over it, the forwarder closes
-/// a new connection, and the client's call fails.
+/// the seed recovery. A client closes a connection that the host does not
+/// serve, and the forwarder then ends it by its timeout, so the enclave's own
+/// use stays far below this value. Over it, the forwarder closes a new
+/// connection, and the client's call fails.
 pub const MAX_CONNECTIONS: usize = 32;
 
 /// Start a background thread that forwards each connection on `listener` to
@@ -44,7 +50,7 @@ pub const MAX_CONNECTIONS: usize = 32;
 /// start with a TLS handshake record is closed before the vsock is opened.
 /// Untrusted path: see the module docs.
 ///
-/// Errors are logged and never stop the enclave.
+/// Errors of a connection are logged and never stop the enclave.
 pub fn spawn(listener: TcpListener, vsock_port: u32) {
     let local_port = listener.local_addr().map_or(0, |a| a.port());
     tracing::info!(
@@ -182,8 +188,8 @@ fn forward<H: RelayStream>(
 /// Relay `client` and `host` in both directions until both have ended.
 /// `first` goes to the host first: the bytes the TLS check read.
 ///
-/// A write that blocks for `timeout` ends the connection. So does a direction
-/// that stays open for `timeout` after the other one has ended.
+/// A write that moves no byte for `timeout` ends the connection. So does a
+/// direction that stays open for `timeout` after the other one has ended.
 fn relay<C: RelayStream, H: RelayStream>(
     mut client: C,
     mut host: H,
@@ -439,6 +445,7 @@ mod tests {
         let (right, mut host) = pair();
         for stream in [&left, &right] {
             stream.set_read_timeout(None).unwrap();
+            stream.set_write_timeout(None).unwrap();
         }
         let (done, receive) = mpsc::channel();
         thread::spawn(move || {
@@ -460,8 +467,8 @@ mod tests {
         let (mut client, mut host, done) = relayed();
 
         client.write_all(b"request").unwrap();
-        drop(client);
         let closed = Instant::now();
+        drop(client);
 
         // The host keeps its socket open and sends nothing.
         let mut request = Vec::new();
@@ -483,6 +490,19 @@ mod tests {
         let chunk = [0u8; 64 * 1024];
         while client.write_all(&chunk).is_ok() {}
         drop(client);
+
+        done.recv_timeout(TIMEOUT).unwrap();
+    }
+
+    #[test]
+    fn a_client_that_reads_nothing_does_not_hold_a_blocked_write() {
+        let (_client, mut host, done) = relayed();
+
+        // Fill every buffer on the way to the client, then give up as a host.
+        host.set_write_timeout(Some(STALL)).unwrap();
+        let chunk = [0u8; 64 * 1024];
+        while host.write_all(&chunk).is_ok() {}
+        drop(host);
 
         done.recv_timeout(TIMEOUT).unwrap();
     }
@@ -518,13 +538,39 @@ mod tests {
         (addr, host)
     }
 
-    /// A client connection that has passed the TLS check and reached the host.
-    fn connect(addr: std::net::SocketAddr, host: &TcpListener) -> (TcpStream, TcpStream) {
+    /// The next connection to `host`, if one comes within `wait`.
+    fn accept_within(host: &TcpListener, wait: Duration) -> Option<TcpStream> {
+        host.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        let accepted = loop {
+            match host.accept() {
+                Ok((stream, _)) => break Some(stream),
+                Err(e) if e.kind() != io::ErrorKind::WouldBlock => panic!("accept: {e}"),
+                Err(_) if start.elapsed() >= wait => break None,
+                Err(_) => thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        host.set_nonblocking(false).unwrap();
+        if let Some(stream) = &accepted {
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        }
+        accepted
+    }
+
+    /// A client that has sent its TLS start to the forwarder.
+    fn client_of(addr: std::net::SocketAddr) -> TcpStream {
         let mut client = TcpStream::connect(addr).unwrap();
         client.set_read_timeout(Some(TIMEOUT)).unwrap();
-        client.write_all(&HELLO).unwrap();
-        let mut at_host = host.accept().unwrap().0;
-        at_host.set_read_timeout(Some(TIMEOUT)).unwrap();
+        // The forwarder may have closed a connection over its limit already.
+        let _ = client.write_all(&HELLO);
+        client
+    }
+
+    /// A client connection that has passed the TLS check and reached the host.
+    fn connect(addr: std::net::SocketAddr, host: &TcpListener) -> (TcpStream, TcpStream) {
+        let client = client_of(addr);
+        let mut at_host = accept_within(host, TIMEOUT).expect("the connection reaches the host");
         read_hello(&mut at_host);
         (client, at_host)
     }
@@ -543,33 +589,20 @@ mod tests {
         let mut held: Vec<_> = (0..MAX_CONNECTIONS).map(|_| connect(addr, &host)).collect();
 
         // One more: the forwarder closes it and opens nothing to the host.
-        let mut extra = TcpStream::connect(addr).unwrap();
-        extra.set_read_timeout(Some(TIMEOUT)).unwrap();
-        let _ = extra.write_all(&HELLO);
+        let mut extra = client_of(addr);
         assert!(is_closed(extra.read(&mut [0])));
-        host.set_nonblocking(true).unwrap();
-        assert_eq!(
-            host.accept().unwrap_err().kind(),
-            io::ErrorKind::WouldBlock,
-            "no connection to the host over the limit"
-        );
-        host.set_nonblocking(false).unwrap();
+        assert!(accept_within(&host, Duration::from_millis(100)).is_none());
 
         // A connection that ends gives its place back.
         drop(held.pop());
         let start = Instant::now();
-        let _client = loop {
-            let mut client = TcpStream::connect(addr).unwrap();
-            client
-                .set_read_timeout(Some(Duration::from_millis(50)))
-                .unwrap();
-            let _ = client.write_all(&HELLO);
-            // The forwarder closes a connection over the limit at once.
-            if !is_closed(client.read(&mut [0])) {
-                break client;
+        let mut at_host = loop {
+            let _client = client_of(addr);
+            if let Some(at_host) = accept_within(&host, Duration::from_millis(100)) {
+                break at_host;
             }
             assert!(start.elapsed() < TIMEOUT, "the place did not come back");
         };
-        read_hello(&mut host.accept().unwrap().0);
+        read_hello(&mut at_host);
     }
 }

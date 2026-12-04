@@ -173,10 +173,12 @@ pub const fn request_bound(frame: usize) -> usize {
 
 /// Memory the enclave uses with no request in flight. This covers the binary
 /// and its root file system, the SPV header chain, the schema rules, the
-/// replay guards and the request queue. On the burn signer, each validator
-/// child builds its own schema rules ([`VALIDATOR_BASELINE_BYTES`]). The
-/// value is an estimate with headroom. The binary, the root file system and a
-/// mainnet header chain are each well under 200 MiB.
+/// replay guards, the request queue and the forwarder connections (two
+/// threads each, at most `MAX_CONNECTIONS` for each forwarder). On the burn
+/// signer, each validator child builds its own schema rules
+/// ([`VALIDATOR_BASELINE_BYTES`]). The value is an estimate with headroom. The
+/// binary, the root file system and a mainnet header chain are each well
+/// under 200 MiB.
 pub const BASELINE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Usable memory the enclave needs to serve `WORKER_THREADS` largest requests
