@@ -242,7 +242,9 @@ chain from them. The [specification](tee-spec.md#7-bitcoin-header-chain-spv)
 gives the header rules and the limits of each network.
 
 - **B3.1** The chain tip must be at most `SPV_MAX_TIP_AGE_SECS` old and at
-  most `SPV_MAX_TIP_FUTURE_SECS` in the future.
+  most `SPV_MAX_TIP_FUTURE_SECS` in the future. On mainnet, it may trail the
+  height predicted from the checkpoint time by at most
+  `SPV_MAX_TIP_HEIGHT_LAG_BLOCKS` (2,500).
 - **B3.2** Validation must place every witness transaction of the
   consignment in a block. None missing.
 - **B3.3** Each SPV proof must verify against the header that the enclave
