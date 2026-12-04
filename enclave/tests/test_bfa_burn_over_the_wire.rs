@@ -59,7 +59,7 @@ fn refuses_a_layerzero_pair_that_the_launch_did_not_list() {
             },
         ],
     ] {
-        fixture.ctx.launch.get_mut().unwrap().endpoints.lz_routes = routes;
+        fixture.ctx.launch_mut().unwrap().endpoints.lz_routes = routes;
         assert_refusal(
             exchange(&fixture.ctx, fixture.request(fixture.params.clone())),
             "LayerZero route not allowed",
