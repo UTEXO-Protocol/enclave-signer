@@ -149,7 +149,7 @@ The recipes and builder profile pin the inputs below to support reproducing
 PCR0, PCR1 and PCR2 from the same commit and measured inputs. Confirm matching
 measurements with independent builds before approving them. Every source of the
 enclave workspace is public, so a rebuild needs no credential. No CI job
-compares two builds.
+builds the same commit and profile a second time to check that the PCRs match.
 
 - the Rust toolchain, and the dependencies through `--locked`;
 - both base images, by digest, in both EIF recipes;
