@@ -285,18 +285,25 @@ const IMAGE_VALIDATOR_RESERVE_BYTES: usize = VALIDATOR_BASELINE_BYTES
 /// `main` on macOS. Debug and test builds run in local stacks of any size and
 /// on other operating systems, so they log a warning instead. A pass logs the
 /// total at info level, which is how a deploy reads `MemTotal` (see
-/// [`RUN_ENCLAVE_MEMORY_MIB`]). On glibc it first sets `M_MMAP_THRESHOLD` to
-/// [`MMAP_THRESHOLD_BYTES`], before the workers start, and refuses the same
-/// way when glibc refuses it.
-#[allow(unsafe_code)]
+/// [`RUN_ENCLAVE_MEMORY_MIB`]).
 pub fn check_at_boot(limits: &Limits, ctx: &BuildContext) -> Result<(), String> {
+    check(total_memory_bytes(), limits, ctx)
+}
+
+/// Sets `M_MMAP_THRESHOLD` to [`MMAP_THRESHOLD_BYTES`] and refuses a release
+/// boot when glibc refuses it. glibc marks `mallopt` MT-Unsafe, so `main`
+/// calls this first, before it starts any thread. A no-op without glibc.
+#[allow(unsafe_code)]
+pub fn set_mmap_threshold(ctx: &BuildContext) -> Result<(), String> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: mallopt only sets an allocator parameter.
+    // SAFETY: mallopt only sets an allocator parameter, and no other thread runs yet.
     check_mmap_threshold(
         unsafe { nix::libc::mallopt(nix::libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD_BYTES) } == 1,
         ctx,
     )?;
-    check(total_memory_bytes(), limits, ctx)
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = ctx;
+    Ok(())
 }
 
 /// The boot check for a known total. `None` means `/proc/meminfo` could not
@@ -406,7 +413,7 @@ fn parse_mem_total(meminfo: &str) -> Option<usize> {
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const MMAP_THRESHOLD_BYTES: i32 = 128 * 1024;
 
-/// The threshold step of [`check_at_boot`], given mallopt's result `set`.
+/// The check of [`set_mmap_threshold`], given mallopt's result `set`.
 /// Without the fixed threshold, a freed frame can stay resident beside the next request.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn check_mmap_threshold(set: bool, ctx: &BuildContext) -> Result<(), String> {
