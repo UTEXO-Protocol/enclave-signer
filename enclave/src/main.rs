@@ -50,7 +50,8 @@ fn main() {
         panic!("{msg}");
     }
     // Fail closed: a release build with too little memory for the largest
-    // requests at the limits in force does not start. See `memory.rs`.
+    // requests at the limits in force, or whose allocator can keep a freed
+    // frame resident beside the next request, does not start. See `memory.rs`.
     let limits = utexo_bridge_enclave::limits::in_force(&bridge_config);
     if let Err(msg) = utexo_bridge_enclave::memory::check_at_boot(&limits, &build_ctx) {
         panic!("{msg}");

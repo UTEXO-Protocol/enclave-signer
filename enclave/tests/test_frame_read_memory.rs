@@ -7,6 +7,9 @@
 use std::io::Cursor;
 
 use utexo_bridge_enclave::framing::{read_request, write_message, MAX_MESSAGE_SIZE};
+use utexo_bridge_enclave::limits::Limits;
+use utexo_bridge_enclave::memory::check_at_boot;
+use utexo_bridge_enclave::policy::BuildContext;
 use utexo_bridge_enclave::proto::{enclave_request, EnclaveRequest, SignRawDigestRequest};
 
 // Allowance for the thread, its arena and the readings.
@@ -33,6 +36,13 @@ fn vm_rss() -> u64 {
 /// `Limits::check` counts beside the validation.
 #[test]
 fn the_frame_read_leaves_one_frame_beside_the_decoded_request() {
+    // The boot step of `main`, before any frame. A debug context, so the
+    // memory check of the host does not stop the test.
+    let ctx = BuildContext {
+        debug_or_test: true,
+        ..BuildContext::current()
+    };
+    check_at_boot(&Limits::DEFAULTS, &ctx).unwrap();
     let wire = {
         let req = EnclaveRequest {
             request: Some(enclave_request::Request::SignRawDigest(
