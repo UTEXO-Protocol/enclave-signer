@@ -27,7 +27,7 @@ use bitcoin::block::Header;
 use bitcoin::hashes::Hash;
 
 use crate::error::{EnclaveError, Result};
-use crate::networks::rgb::spv::HeaderChain;
+use crate::networks::rgb::spv::{HeaderChain, Network};
 
 #[cfg(rgb_to_evm)]
 use super::validation::{ValidatedConsignment, WitnessBlock};
@@ -186,7 +186,42 @@ pub fn assert_chain_fresh(chain: &HeaderChain, now: SystemTime) -> Result<()> {
         now,
         Duration::from_secs(SPV_MAX_TIP_AGE_SECS),
         Duration::from_secs(SPV_MAX_TIP_FUTURE_SECS),
-    )
+    )?;
+    assert_tip_height_plausible(chain, now)
+}
+
+/// Most blocks a mainnet tip may trail the height predicted from the
+/// checkpoint time at one block per 600 seconds. Covers a one-in-a-million
+/// random lag a year after the checkpoint (~1,100) plus the 2021 China ban
+/// lag (~1,140), with margin, for a checkpoint under a year old. An image
+/// constant, so a host cannot raise it.
+pub const SPV_MAX_TIP_HEIGHT_LAG_BLOCKS: u32 = 2_500;
+
+/// Refuses a mainnet tip more than [`SPV_MAX_TIP_HEIGHT_LAG_BLOCKS`] below
+/// the predicted height. A host can serve a fork of a stale BtcRelay tip with
+/// fresh timestamps; this catches it once the relay is ~17 days stale, longer
+/// if blocks came faster than every 600 seconds since the checkpoint.
+pub fn assert_tip_height_plausible(chain: &HeaderChain, now: SystemTime) -> Result<()> {
+    if chain.network() != Network::Mainnet {
+        return Ok(());
+    }
+    let now_unix = now
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| EnclaveError::Internal(format!("system clock is before UNIX_EPOCH: {e}")))?
+        .as_secs();
+    let checkpoint = chain.checkpoint();
+    let elapsed = now_unix.saturating_sub(u64::from(checkpoint.time));
+    let lowest = (u64::from(checkpoint.height) + elapsed / 600)
+        .saturating_sub(u64::from(SPV_MAX_TIP_HEIGHT_LAG_BLOCKS));
+    let tip = u64::from(chain.tip_height());
+    if tip < lowest {
+        return Err(EnclaveError::Spv(format!(
+            "spv: chain tip {tip} is below the lowest plausible height {lowest} \
+             (checkpoint {}, {elapsed}s ago) - the headers may be a fork of a stale tip",
+            checkpoint.height
+        )));
+    }
+    Ok(())
 }
 
 /// Full signing precondition on the chain only: fresh, and at least
