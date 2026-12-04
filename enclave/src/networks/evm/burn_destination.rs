@@ -86,7 +86,22 @@ pub struct BurnTarget {
 ///
 /// High 12 bytes zero => V0, and no record is allowed. Otherwise the record is
 /// required, its version must be known, and its hash must equal `reason`.
+/// A zero recipient is refused in each version: the Bridge and the LayerZero
+/// adapter revert a release to it, so its signature could never execute.
 pub fn resolve(
+    reason: &[u8; HASH_LEN],
+    record: Option<&BurnDestinationRecord>,
+) -> Result<BurnTarget> {
+    let target = resolve_version(reason, record)?;
+    if target.recipient == [0u8; HASH_LEN] {
+        return Err(EnclaveError::CrossCheck(
+            "burn names a zero recipient, which the Bridge and the LayerZero adapter refuse".into(),
+        ));
+    }
+    Ok(target)
+}
+
+fn resolve_version(
     reason: &[u8; HASH_LEN],
     record: Option<&BurnDestinationRecord>,
 ) -> Result<BurnTarget> {

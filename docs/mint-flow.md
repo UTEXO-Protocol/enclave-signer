@@ -201,7 +201,7 @@ host. TLS ends inside the enclave. Each call has the timeout
   `funds_in_operation_id`.
 - **S2.5** The event `amount` must equal the request amount. The event
   `tokenCommission` must equal the request commission.
-- **S2.6** `netAmount` must not be more than `amount - commission`.
+- **S2.6** `netAmount` must equal `amount - commission`.
 - **S2.7** Each amount must fit in a u64. The mint signer does not cut a
   larger value. It refuses it.
 - **S2.8** The head that `EVM_FINALITY_TAG` selects must cover the receipt,
