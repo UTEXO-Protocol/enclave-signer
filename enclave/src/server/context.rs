@@ -45,7 +45,7 @@ pub struct ServerContext {
     /// The build that the launch policy applies to.
     pub build_ctx: BuildContext,
     /// Empty until `SetEndpoints`. Written once, under `launch_lock`.
-    pub launch: OnceLock<Launch>,
+    pub(crate) launch: OnceLock<Launch>,
     pub launch_lock: Mutex<()>,
     /// In-enclave Bitcoin header chain for SPV verification.
     /// It starts from the compile-time checkpoint. SubmitHeaders changes it.
@@ -85,11 +85,10 @@ impl ServerContext {
         }
     }
 
-    /// Make a `ServerContext` without feature-gated fields such as
-    /// `rgb_validator`. External callers (for example parent E2E tests) do
-    /// not need the same cfg flags.
-    /// The launch is preset with no endpoints and no chain clients.
-    #[cfg(feature = "rgb-validation")]
+    /// Test support, not compiled by the image feature set. The preset launch
+    /// has no endpoints or chain clients. Its policy is what
+    /// `SecurityPolicy::resolve` gives this build.
+    #[cfg(all(any(test, feature = "test-utils"), feature = "rgb-validation"))]
     pub fn new(
         state: EnclaveState,
         bridge_config: BridgeConfig,
@@ -97,20 +96,20 @@ impl ServerContext {
     ) -> Self {
         let ctx =
             Self::awaiting_launch(state, bridge_config, header_chain, BuildContext::current());
-        ctx.preset_dev_launch();
+        ctx.preset_launch();
         ctx
     }
 
     /// Variant without an SPV header chain.
-    #[cfg(not(feature = "rgb-validation"))]
+    #[cfg(all(any(test, feature = "test-utils"), not(feature = "rgb-validation")))]
     pub fn new(state: EnclaveState, bridge_config: BridgeConfig) -> Self {
         let ctx = Self::awaiting_launch(state, bridge_config, BuildContext::current());
-        ctx.preset_dev_launch();
+        ctx.preset_launch();
         ctx
     }
 
-    fn preset_dev_launch(&self) {
-        // No EVM source exists here, so the policy is `Disabled`.
+    #[cfg(any(test, feature = "test-utils"))]
+    fn preset_launch(&self) {
         let policy = SecurityPolicy::resolve(
             &self.build_ctx,
             &self.bridge_config,
@@ -132,5 +131,17 @@ impl ServerContext {
         self.launch.get().ok_or_else(|| EnclaveError::NotReady {
             state: "endpoints-unset".into(),
         })
+    }
+
+    /// Test support: the launch values in the slot, to change in a fixture.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn launch_mut(&mut self) -> Option<&mut Launch> {
+        self.launch.get_mut()
+    }
+
+    /// Test support: the launch values in the slot.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn into_launch(self) -> Option<Launch> {
+        self.launch.into_inner()
     }
 }

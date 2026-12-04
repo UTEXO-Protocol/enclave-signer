@@ -6136,6 +6136,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "utexo-bridge-enclave",
  "vsock",
  "x25519-dalek",
  "zeroize",
