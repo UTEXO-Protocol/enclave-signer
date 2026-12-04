@@ -1,7 +1,10 @@
 //! The time, memory and size limits, and how the operator changes them.
 //!
-//! A value here only sets when the enclave refuses a request or how long it
-//! waits. So these values are configuration, not policy. The operator changes
+//! A value here sets when the enclave refuses a request or how long it waits,
+//! so these values are configuration, not policy. The three bounds of a gas
+//! transaction are the exception: they also set what one signed gas
+//! transaction may spend, up to their image ceilings
+//! (`docs/runtime-limits.md#what-the-attestation-shows`). The operator changes
 //! them with `SetLimits` (`utexo-bridge-parent-cli limits`), and a change needs
 //! no new image. The attestation does not cover them. Safety rules stay in the
 //! image: the SPV depth, the Bitcoin fee limits, the clone replay guard and the
@@ -20,7 +23,8 @@
 //! clears the guard anyway.
 //!
 //! The image sets the start values. [`Limits::DEFAULTS`] holds the constants of
-//! the image, and [`Limits::image`] adds the request limits of `BridgeConfig`.
+//! the image, and [`Limits::image`] takes one limit from `BridgeConfig`:
+//! `max_consignment_bytes`.
 //! A change holds only until the enclave restarts. The deploy scripts send the
 //! values of `/etc/utexo/enclave-limits.conf` again at each launch.
 //!
@@ -189,8 +193,10 @@ limits! {
     gas_tx_max_gas_limit: 3_000_000, 21_000, GAS_TX_GAS_LIMIT_CEILING;
     /// The highest fee in wei for each unit of gas of a gas transaction:
     /// `maxFeePerGas` and `maxPriorityFeePerGas`, or `gasPrice` of a legacy
-    /// transaction. When the gas price of the chain is above it, the gas key
-    /// signs nothing. The highest value is `GAS_TX_FEE_PER_GAS_CEILING`.
+    /// transaction. A block can include the transaction only while its base
+    /// fee is at or below this fee, so while the base fee is above it the
+    /// signed transaction waits until the base fee falls. The highest value is
+    /// `GAS_TX_FEE_PER_GAS_CEILING`.
     gas_tx_max_fee_per_gas: 1_000_000_000, 1, GAS_TX_FEE_PER_GAS_CEILING;
     /// The highest native value in wei of a gas transaction. Only the payable
     /// `lzFundsOutCall` carries a value: the LayerZero fee. The `TeeLzFundsOut`
@@ -370,8 +376,9 @@ pub(crate) fn change_for_test(edit: impl FnOnce(&mut Limits)) {
         .expect("the test changes the limits to values that pass the checks");
 }
 
-/// The values in force. The three request limits of `BridgeConfig` show their
-/// constants here, so read those with [`in_force`].
+/// The values in force, on the constants of the image. `max_consignment_bytes`
+/// is the image constant here unless a runtime change sets it, so a reader of
+/// that field uses [`in_force`].
 pub fn get() -> Limits {
     Limits::DEFAULTS.with(&store::read())
 }

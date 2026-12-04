@@ -362,9 +362,10 @@ endpoint.
 ### Runtime limits and memory
 
 The operator can change the time, memory and size limits of a running
-enclave. Each limit only sets when the enclave refuses a request or how long
-it waits, so the attestation does not cover them. The safety rules stay in the
-image. [runtime-limits.md](runtime-limits.md) lists the limits and their
+enclave. The attestation does not cover them. The rule and its one exception,
+the bounds of a gas transaction, are in
+[runtime-limits.md](runtime-limits.md#what-the-attestation-shows). The safety
+rules stay in the image. [runtime-limits.md](runtime-limits.md) lists the limits and their
 image values.
 
 The enclave has a fixed amount of memory and no swap. So the heap that one
