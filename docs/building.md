@@ -166,12 +166,16 @@ enclave workspace is public, so a rebuild needs no credential.
   blobs.
 
 **CI check.** For a pull request that changes more than documentation,
-[`reproducible-eif.yml`](../.github/workflows/reproducible-eif.yml) builds each
-role twice, each time on a fresh runner with the builder profile, and fails
-when PCR0, PCR1 or PCR2 differ. The second build checks the source out at
-another path with group-writable files. On a mismatch the check lists the image
-layers and files that differ. Both builds run on one runner type with test
-inputs, so a pass does not replace an independent build.
+[`reproducible-eif.yml`](../.github/workflows/reproducible-eif.yml) builds the
+mint and burn EIFs twice, a `standard` build and a `varied` build, each on a
+fresh GitHub-hosted Ubuntu 22.04 runner with the tools in
+`build/toolchain.json`. `reproducible-eif.yml` fails when PCR0, PCR1 or PCR2 of
+the `standard` and `varied` builds differ. The `varied` build checks the source
+out at another path with group-writable files. On a mismatch,
+`build/eif-reproducibility.py` lists the image layers and files that differ.
+The `standard` and `varied` builds run on one runner type with a test asset id
+and a test KMS account, so a pass of `reproducible-eif.yml` does not replace an
+independent build.
 
 Limits:
 

@@ -796,12 +796,15 @@ deployed.
 - **Request deadline.** The socket deadline cancels no work of a handler
   other than the validator child of the burn signer. A handler with slow RPC
   calls can run past it.
-- **Build reproducibility.** CI builds each EIF twice for a pull request, with
-  the builder tools pinned in [`build/toolchain.json`](../build/toolchain.json),
-  and fails when the PCRs differ. Both builds run on one runner type, and some
-  builder downloads are not frozen, so a pass does not show that another host
-  gives the same values. Approve PCR0, PCR1 and PCR2 only after an independent
-  build gives the same values ([building.md](building.md#reproducibility)).
+- **Build reproducibility.** For a pull request, `reproducible-eif.yml` builds
+  the mint and burn EIFs twice, with the tools pinned in
+  [`build/toolchain.json`](../build/toolchain.json), and fails when the PCRs of
+  the two builds differ. The two builds run on GitHub-hosted Ubuntu 22.04
+  runners only. The APT packages of the builder host and the packages that the
+  Nitro CLI helper image installs are not frozen. So a pass of
+  `reproducible-eif.yml` does not show that another builder host gives the
+  same PCRs. Approve PCR0, PCR1 and PCR2 only after an independent build gives
+  the same values ([building.md](building.md#reproducibility)).
 - **Contract integration.** The Bridge must derive RGB deposit ids as the
   enclave does. Tests compare identifiers, the EIP-712 domain and digests
   with [independent protocol vectors](burn-vector-provenance.md). They do

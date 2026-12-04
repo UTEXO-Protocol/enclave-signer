@@ -1,9 +1,11 @@
 name: "Reproducible EIF"
 
-# Builds each signer EIF twice, each time on a fresh runner with the builder
-# profile in build/toolchain.json, and fails when PCR0, PCR1 or PCR2 differ.
-# The varied build checks the source out at another path with group-writable
-# files. The asset and KMS account are test values, the same in both builds.
+# Builds the mint and burn EIFs twice, a standard and a varied build, each on a
+# fresh runner with the tools in build/toolchain.json, and fails when PCR0, PCR1
+# or PCR2 of the standard and varied builds differ. The varied build checks the
+# source out at another path with group-writable files. RGB_ASSET_ID and
+# KMS_ALLOWED_ACCOUNT_IDS are test values, the same in the standard and varied
+# builds.
 
 on:
   pull_request:
