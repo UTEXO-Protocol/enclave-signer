@@ -219,19 +219,22 @@ jobs:
           done
 
       # The features of the shipped image. The VSOCK tests compile only with
-      # `vsock` on Linux, and the KMS Recipient envelope tests only with
-      # `kms-recipient`, which excludes the mock attestation of the step above.
-      # They need no VSOCK or NSM device: the forwarder tests use TCP socket
-      # pairs, and the envelope tests seal with a test key.
-      - name: Test (VSOCK forwarder, custody deadline and KMS envelope)
+      # `vsock` on Linux, and the KMS Recipient tests (the envelope and its BER
+      # conversion) only with `kms-recipient`, which excludes the mock
+      # attestation of the step above. They need no VSOCK or NSM device: the
+      # forwarder tests use TCP socket pairs, and the envelope tests seal with a
+      # test key.
+      - name: Test (VSOCK forwarder, custody deadline and KMS Recipient)
         run: |
           set -o pipefail
           cargo test --locked $ENCLAVE --features vsock,kms-recipient,mint-signer --lib -- \
             vsock_forwarder:: vsock_connect_rejects_expired_deadline_before_opening_a_socket \
-            kms::tests::envelope:: 2>&1 | tee test.log
+            kms::tests::envelope:: kms::ber:: 2>&1 | tee test.log
           sed 's/\x1b\[[0-9;]*m//g' test.log > test.txt
-          grep -q '^test kms::tests::envelope::.* \.\.\. ok$' test.txt || { echo "::error::no KMS envelope test ran"; exit 1; }
-          awk '/^test result:/ { n += $4 } END { if (n < 6) { print "::error::expected at least 6 VSOCK and envelope tests, ran " n; exit 1 } }' test.log
+          for module in kms::tests::envelope:: kms::ber::; do
+            grep -q "^test $module.* \.\.\. ok$" test.txt || { echo "::error::$module ran no test"; exit 1; }
+          done
+          awk '/^test result:/ { n += $4 } END { if (n < 10) { print "::error::expected at least 10 VSOCK and KMS Recipient tests, ran " n; exit 1 } }' test.log
 
       # The mint build without `vsock` and without the test-only features: the
       # public-Signet tests, and the mint requests over the wire in that build.
