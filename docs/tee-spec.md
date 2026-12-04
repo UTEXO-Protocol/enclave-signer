@@ -406,7 +406,8 @@ A release public-Signet image needs at least one confirmation in
 `TOKEN_CONTRACT`. It boots and signs on `Development { PublicSignet }`.
 Each dev feature (`mock-attestation`, `allow-seed-import`, `allow-debug-pcrs`)
 fails to compile in a release build. A build with both signer roles, or with
-`rgb-validation` and no role, fails to compile.
+`rgb-validation` and no role, fails to compile. A `vsock` build needs one
+attestation source: `nsm-attestation` or `mock-attestation`, not both.
 
 **Commitment.** The attestation carries
 `user_data = sha256(canonical_pubkey_bundle || policy_commitment)`. The

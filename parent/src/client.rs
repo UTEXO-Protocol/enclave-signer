@@ -13,6 +13,8 @@ use crate::framing;
 use crate::grpc_server::{is_timeout, ENCLAVE_WAIT_MARGIN_SECS, IMAGE_DEADLINE_SECS};
 
 /// TCP connect timeout. It matters only across a network or a bad vsock proxy.
+/// A vsock build connects over vsock and has no TCP path.
+#[cfg(not(all(feature = "vsock", target_os = "linux")))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Read and write timeout for one socket operation of `GetLimits`. The enclave

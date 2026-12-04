@@ -42,7 +42,9 @@ ENV CARGO_INCREMENTAL=0 \
 # carries no mint PSBT rule at all - the mint signer is
 # Dockerfile.enclave.mint. Two roles, two PCR0s, two seeds, two running
 # enclaves.
-ARG ENCLAVE_FEATURES=vsock,burn-signer
+#
+# `nsm-attestation` attests with the NSM device.
+ARG ENCLAVE_FEATURES=vsock,nsm-attestation,burn-signer
 RUN cargo build --release --locked --no-default-features --features "$ENCLAVE_FEATURES"
 
 

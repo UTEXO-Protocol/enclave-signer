@@ -14,7 +14,10 @@ policy approves its image. Burn signers do not use KMS; they
 - Both KMS calls use recipient attestation: the NSM makes an attestation
   document with a one-use RSA-2048 key, and KMS encrypts its answer to that
   key as a CMS envelope (RSAES-OAEP-SHA-256, AES-256-CBC). The plaintext
-  seed exists only in KMS and in the enclave.
+  seed exists only in KMS and in the enclave. This path is the
+  `kms-recipient` feature of the production mint image. A
+  `mock-attestation` dev build sends no Recipient, and KMS returns the seed
+  in plaintext.
 - Signing stays inside the enclave. It does not use KMS `Sign`.
 - The KMS client runs inside the enclave
   ([`enclave/src/kms/mod.rs`](../enclave/src/kms/mod.rs)). TLS to KMS ends in
@@ -24,7 +27,8 @@ policy approves its image. Burn signers do not use KMS; they
 - The mint image compiles in the custody flow `rgb-mint`
   (`CUSTODY_FLOW`), which is part of the KMS encryption context. No request
   and no environment variable selects the flow. A build with
-  `kms-persistence` and without `mint-signer` does not compile.
+  `kms-persistence` and without `mint-signer` does not compile, nor one with
+  `kms-persistence` and neither `kms-recipient` nor `mock-attestation`.
 
 The address pin `KMS_EXPECTED_EVM_ADDRESS` selects the mode of an
 initialization:
