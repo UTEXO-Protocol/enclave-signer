@@ -714,13 +714,7 @@ fn a_mainnet_evm_chain_requires_bitcoin_mainnet() {
         assert!(boot_policy(chain_id, BitcoinNetwork::Mainnet)
             .assert_valid_at_boot(&ctx)
             .is_ok());
-        for network in [
-            BitcoinNetwork::Testnet3,
-            BitcoinNetwork::Testnet4,
-            BitcoinNetwork::Signet,
-            BitcoinNetwork::SignetCustom,
-            BitcoinNetwork::Regtest,
-        ] {
+        for network in [BitcoinNetwork::Testnet3, BitcoinNetwork::Testnet4] {
             let err = boot_policy(chain_id, network)
                 .assert_valid_at_boot(&ctx)
                 .unwrap_err();
@@ -732,29 +726,92 @@ fn a_mainnet_evm_chain_requires_bitcoin_mainnet() {
     }
 }
 
-/// A test EVM chain may pair with any Bitcoin network.
+/// A test EVM chain may pair with a Bitcoin test network that has proof of
+/// work.
 #[test]
-fn a_test_evm_chain_accepts_a_test_bitcoin_network() {
+fn a_test_evm_chain_accepts_a_bitcoin_testnet() {
     let ctx = release_bridge_ctx();
-    // Arbitrum Sepolia.
-    assert!(boot_policy(421_614, BitcoinNetwork::Signet)
-        .assert_valid_at_boot(&ctx)
-        .is_ok());
+    for network in [BitcoinNetwork::Testnet3, BitcoinNetwork::Testnet4] {
+        // Arbitrum Sepolia.
+        assert!(boot_policy(421_614, network)
+            .assert_valid_at_boot(&ctx)
+            .is_ok());
+    }
+}
+
+/// The host can make headers of a network without checked proof of work, so
+/// no EVM chain and no BtcRelay mode makes such an image a production signer.
+#[test]
+fn a_network_without_proof_of_work_is_never_production() {
+    let ctx = release_bridge_ctx();
+    // Ethereum, Polygon and Arbitrum Sepolia.
+    for chain_id in [1, 137, 421_614] {
+        for (network, relay) in [
+            (BitcoinNetwork::Signet, BtcRelayMode::Required),
+            (BitcoinNetwork::SignetCustom, BtcRelayMode::Required),
+            (BitcoinNetwork::SignetCustom, BtcRelayMode::None),
+            (BitcoinNetwork::Regtest, BtcRelayMode::Required),
+            (BitcoinNetwork::Regtest, BtcRelayMode::None),
+        ] {
+            let cfg = BridgeConfig {
+                chain_id,
+                bitcoin_network: network,
+                btc_relay_mode: relay,
+                ..pinned_config()
+            };
+            let policy = SecurityPolicy::resolve(&ctx, &cfg, EvmDataSource::Disabled, None);
+            assert_eq!(
+                policy,
+                SecurityPolicy::Development {
+                    reason: DevReason::NoProofOfWork
+                },
+                "{network:?} {relay:?} on chain {chain_id}"
+            );
+            assert_eq!(policy.attested(), AttestedPolicy::Development);
+            for err in [
+                policy.assert_valid_at_boot(&ctx).unwrap_err(),
+                policy.assert_valid_for_build(&ctx).unwrap_err(),
+            ] {
+                assert!(err.contains("without checked proof of work"), "got: {err}");
+            }
+        }
+    }
+}
+
+/// The policy and the SPV rules name the same networks as having proof of
+/// work.
+#[test]
+fn the_policy_and_the_spv_rules_agree_on_proof_of_work() {
+    use crate::networks::rgb::spv::Network;
+    for network in [
+        Network::Mainnet,
+        Network::Signet,
+        Network::SignetCustom,
+        Network::Testnet3,
+        Network::Testnet4,
+        Network::Regtest,
+    ] {
+        assert_eq!(
+            checks_proof_of_work(network.attested()),
+            network.enforces_pow(),
+            "{network:?}"
+        );
+    }
 }
 
 /// A verifier sees the Bitcoin network in the commitment.
 #[test]
 fn the_bitcoin_network_is_attested() {
-    let signet = boot_policy(421_614, BitcoinNetwork::Signet);
+    let testnet = boot_policy(421_614, BitcoinNetwork::Testnet4);
     assert!(matches!(
-        signet.attested(),
+        testnet.attested(),
         AttestedPolicy::Production {
-            bitcoin_network: BitcoinNetwork::Signet,
+            bitcoin_network: BitcoinNetwork::Testnet4,
             ..
         }
     ));
     assert_ne!(
-        signet.commitment_bytes(),
+        testnet.commitment_bytes(),
         boot_policy(421_614, BitcoinNetwork::Mainnet).commitment_bytes()
     );
 }

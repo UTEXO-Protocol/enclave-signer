@@ -65,7 +65,9 @@ fn main() {
 
     // No cloning with KMS persistence: every replica recovers its seed from KMS.
     #[cfg(not(feature = "kms-persistence"))]
-    bootstrap::install_env_cloning_secret(&state);
+    if let Err(msg) = bootstrap::install_env_cloning_secret(&state, &build_ctx) {
+        panic!("{msg}");
+    }
 
     // The policy and chain clients come with `SetEndpoints`. Until then the
     // enclave signs nothing.
@@ -90,6 +92,9 @@ fn main() {
 
     #[cfg(not(all(feature = "vsock", target_os = "linux")))]
     {
+        if let Err(msg) = bootstrap::check_tcp_listener(&build_ctx) {
+            panic!("{msg}");
+        }
         let listen_addr =
             std::env::var("ENCLAVE_LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:5000".into());
         let listener = TcpListener::bind(&listen_addr)

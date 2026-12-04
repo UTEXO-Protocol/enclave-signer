@@ -611,11 +611,21 @@ pub struct EvmRpcTls {
     pub path: String,
 }
 
+impl EvmRpcTls {
+    /// SHA-256 of the root's DER, as the attested pin and the logs name it.
+    pub fn ca_sha256(&self) -> [u8; 32] {
+        use sha2::Digest;
+        sha2::Sha256::digest(&self.ca_der).into()
+    }
+}
+
+// The certificate is named by its hash: its DER would make a log line as long
+// as `MAX_EVM_RPC_CA_DER_BYTES` allows.
 impl std::fmt::Debug for EvmRpcTls {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EvmRpcTls")
             .field("host", &self.host)
-            .field("ca_der", &self.ca_der)
+            .field("ca_sha256", &hex::encode(self.ca_sha256()))
             .field("tls_port", &self.tls_port)
             .field("path", &"[REDACTED]")
             .finish()

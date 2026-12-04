@@ -42,7 +42,7 @@ sequenceDiagram
     opt cloning_secret non-empty
         Srv->>State: set_donor_cloning_secret(secret) - kept in SecretBox,<br/>arms this enclave as a clone donor
     end
-    Note over Srv,State: An empty cloning_secret keeps any donor secret<br/>loaded at boot from UTEXO_CLONING_SECRET.
+    Note over Srv,State: An empty cloning_secret keeps any donor secret<br/>that a dev image loaded at boot from UTEXO_CLONING_SECRET.
 
     Srv->>State: get_keys()
     State-->>Srv: KeyInfo

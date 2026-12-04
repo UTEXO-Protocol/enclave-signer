@@ -379,13 +379,22 @@ SecurityPolicy = Production {
 ```
 
 **Resolution** (`enclave/src/policy.rs`). Only a release bridge build with
-`EVM_CHAIN_ID`, `EVM_PROXY_CONTRACT_ADDRESS` and `RGB_ASSET_ID` set resolves
-to `Production`. A debug or test build, a build with a dev feature, a
-public-Signet image (`BITCOIN_NETWORK=signet` with `BTC_RELAY_MODE=none`) and
-a build with a missing pin resolve to `Development`.
+`EVM_CHAIN_ID`, `EVM_PROXY_CONTRACT_ADDRESS` and `RGB_ASSET_ID` set, on a
+Bitcoin network whose proof of work the enclave checks (`bitcoin`, `testnet3`
+or `testnet4`), resolves to `Production`. A debug or test build, a build with
+a dev feature, a build with a missing pin and a build on `signet`,
+`signetcustom` or `regtest` resolve to `Development`. Of the last three, only
+the public-Signet image (`BITCOIN_NETWORK=signet` with `BTC_RELAY_MODE=none`)
+resolves to `Development { PublicSignet }`.
 
 **Boot gate.** A release bridge build that does not resolve to a valid
 `Production` policy, or to `Development { PublicSignet }`, refuses to boot.
+So a release build on `signetcustom` or `regtest`, or on `signet` with
+`BTC_RELAY_MODE=required`, does not boot with any `EVM_CHAIN_ID`.
+A release build also refuses to boot without a vsock listener. A release
+build without `kms-persistence`, such as the burn signer, refuses to boot
+with `UTEXO_CLONING_SECRET` set in its image env
+([configuration](configuration.md#transport-limits-and-dev-settings)).
 A mint or burn signer of any build does not start without `RGB_ASSET_ID`, or
 with one that is not a contract id in canonical form.
 `SetEndpoints` runs the gate again with the launch values and refuses the set
@@ -793,7 +802,8 @@ deployed.
 - **Test networks.** Testnet4 SPV is test-grade: a host can make
   min-difficulty blocks at almost no cost, and they count for depth and
   freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
-  the same rule. The signets and regtest check no proof of work (section 7).
+  the same rule. The signets and regtest check no proof of work (section 7),
+  so they never resolve to `Production`.
 - **Request deadline.** The socket deadline cancels no work of a handler
   other than the validator child of the burn signer. A handler with slow RPC
   calls can run past it.

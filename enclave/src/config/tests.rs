@@ -461,6 +461,18 @@ fn rpc_path_is_parsed_and_debug_redacted() {
     assert!(format!("{e:?}").contains("[REDACTED]"));
 }
 
+/// The CA can be as long as its limit allows, and `SetEndpoints` logs this
+/// form.
+#[cfg(feature = "rgb-validation")]
+#[test]
+fn the_ca_is_debug_printed_as_its_hash() {
+    let tls = parse_with(|_| {}).unwrap().evm_rpc_tls.unwrap();
+    let printed = format!("{tls:?}");
+    assert!(printed.contains(&hex::encode(tls.ca_sha256())), "{printed}");
+    assert!(!printed.contains(&format!("{:?}", tls.ca_der)), "{printed}");
+    assert!(printed.len() < 512, "{} bytes", printed.len());
+}
+
 #[cfg(feature = "rgb-validation")]
 #[test]
 fn rpc_path_rejects_authority_query_fragment_and_normalization() {
