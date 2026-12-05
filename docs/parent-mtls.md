@@ -71,7 +71,7 @@ connection by force at age plus grace.
 `deploy/deploy-host.sh` reads `server.pem`, `server.key`, `client-ca.pem` and
 `clients.acl` from `$PARENT_TLS_DIR/<CID>/` (default `/etc/utexo/tls`). It
 stops before it changes a service if one of them is missing, empty or not
-readable by the `ubuntu` user.
+readable by the `utexo` user.
 
 ## Access matrix
 
@@ -80,8 +80,8 @@ readable by the `ubuntu` user.
 | Parent gRPC with mTLS | A client with a certificate from the client CA whose SHA-256 is in the ACL | TLS handshake, ACL pin, role, `Clone` and `AttestedPublicKey` budgets, connection cap, concurrency limit, request timeout (`parent/src/main.rs`) | The RPCs of its role |
 | Parent gRPC, insecure loopback | Any process on the parent instance | Connection cap, concurrency limit, request timeout. No TLS, ACL, role or budget. | Every parent RPC. `SubmitHeaders` is still refused. |
 | Parent `GET /health` (`HEALTH_HOST:HEALTH_PORT`, default `127.0.0.1:5001`) | Any process that reaches that address | None | `Health` only |
-| Parent CLI `utexo-bridge-parent-cli --addr vsock://<CID>:5000` | Any process on the parent instance | None. The CLI opens the vsock connection itself. | Its fixed commands: `init`, `init-seed`, `init-mnemonic`, `get-keys`, `sign-evm`, `sign-psbt`, `get-last-saved-block`, `health`, `set-endpoints`, `verify-launch`, `export-attestation`, `clone`, `limits`, `interactive` |
-| Direct vsock, port 5000 (`enclave/src/main.rs`) | Any process on the parent instance with its own client | None. The enclave does not identify the caller (`enclave/src/server/wire.rs`). | Every `EnclaveRequest` in `enclave-proto/proto/enclave.proto` |
+| Parent CLI `utexo-bridge-parent-cli --addr vsock://<CID>:5000` | A process in `utexo.slice`, such as root through `utexo-run`, on a host with the vsock guard ([operations.md](operations.md#vsock-access)). Any process on a host without it. | None. The CLI opens the vsock connection itself. | Its fixed commands: `init`, `init-seed`, `init-mnemonic`, `get-keys`, `sign-evm`, `sign-psbt`, `get-last-saved-block`, `health`, `set-endpoints`, `verify-launch`, `export-attestation`, `clone`, `limits`, `interactive` |
+| Direct vsock, port 5000 (`enclave/src/main.rs`) | A process in `utexo.slice` with its own client, on a host with the vsock guard. Any process on a host without it. | None. The enclave does not identify the caller (`enclave/src/server/wire.rs`). | Every `EnclaveRequest` in `enclave-proto/proto/enclave.proto` |
 
 The enclave applies the same checks on every path
 (`enclave/src/server/dispatch.rs`):

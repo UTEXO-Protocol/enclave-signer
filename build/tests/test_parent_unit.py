@@ -8,7 +8,7 @@ HOST = Path(__file__).resolve().parents[2] / 'deploy/deploy-host.sh'
 
 def parent_unit():
     match = re.search(
-        r"cat > \"/etc/systemd/system/utexo-parent@\$ENCLAVE_CID\.service\" <<'EOF'\n(.*?)\nEOF\n",
+        r"stage 0644 \"/etc/systemd/system/utexo-parent@\$ENCLAVE_CID\.service\" <<'EOF'\n(.*?)\nEOF\n",
         HOST.read_text(), re.S)
     assert match, 'parent unit not found in deploy-host.sh'
     return match.group(1).splitlines()

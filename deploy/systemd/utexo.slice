@@ -1,0 +1,4 @@
+# The vsock guard (utexo-vsock-guard.service) lets only the processes in this
+# slice open a vsock socket. Only root can start a unit or a process in it.
+[Unit]
+Description=UTEXO services that can open a vsock socket

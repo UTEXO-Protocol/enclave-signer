@@ -34,7 +34,7 @@ class VerifyIdentityTests(unittest.TestCase):
         self.ca.write_bytes(CA)
         self.env = dict(
             PATH=f'{self.base}:{os.environ["PATH"]}',
-            CLUSTER_DIR=str(self.base), ENCLAVE_ENV=str(self.launch), EVM_RPC_ENV='',
+            CLUSTER_DIR=str(self.base), ENCLAVE_ENV=str(self.launch),
             CIDS='16 18 20', EXPECTED_EVM=APPROVED, SIGNER_ROLE='mint',
             PCR_FILE='PCR.json', IMAGE_ENV='IMAGE-ENV.json', CALLS=str(self.calls),
             ADDRESSES=json.dumps(ADDRESSES),
@@ -58,6 +58,9 @@ with open(os.environ['CALLS'], 'a') as f:
     f.write(json.dumps(args) + '\\n')
 cid = args[args.index('--addr') + 1].split('://')[1].split(':')[0]
 address = json.loads(os.environ['ADDRESSES'])[cid]
+if 'SEEN_HOST' in os.environ:
+    with open(os.environ['SEEN_HOST'], 'a') as f:
+        f.write(os.environ.get('EVM_RPC_HOST', '<unset>') + '\\n')
 if 'export-attestation' in args and os.environ.get('NO_BUNDLE') != '1':
     pathlib.Path(args[args.index('--out') + 1]).write_text('{}')
 print(os.environ.get('CLI_OUTPUT', '  EVM address:         ' + address))
@@ -189,6 +192,51 @@ os.execvp(sys.argv[2], sys.argv[2:])
         self.assertFalse(marker.exists())
         self.assertFalse(self.calls.exists())
 
+    def test_root_runs_the_cli_through_utexo_run_with_the_launch_values(self):
+        # export-attestation reads the launch values from its environment.
+        text = (ROOT / 'deploy/verify-identity.sh').read_text()
+        root_branch = 'if [ "$(id -u)" = 0 ]; then\n  RUN_AS=(runuser -u utexo --)'
+        self.assertIn(root_branch, text)
+        # utexo-run runs the guard check first; the stub passes it.
+        self.stub('vsock-guard', '')
+        run = self.base / 'utexo-run'
+        run.write_text((ROOT / 'deploy/systemd/utexo-run.sh').read_text()
+                       .replace('/usr/local/lib/utexo/vsock-guard', str(self.base / 'vsock-guard')))
+        run.chmod(0o700)
+        script = self.base / 'verify-identity-as-root.sh'
+        script.write_text(text.replace(root_branch, 'if true; then\n  RUN_AS=(runuser -u utexo --)')
+                          .replace('/usr/local/sbin/utexo-run', str(run)))
+        wrapped = self.base / 'wrapped.jsonl'
+        for name in ('systemd-run', 'runuser'):
+            self.stub(name, f'''
+import json, os, sys
+with open({str(wrapped)!r}, 'a') as f:
+    f.write(json.dumps([{name!r}] + sys.argv[1:]) + '\\n')
+command = sys.argv[sys.argv.index('--') + 1:]
+os.execvp(command[0], command)
+''')
+        seen = self.base / 'seen-host'
+        result = subprocess.run(['bash', str(script)], capture_output=True, text=True, timeout=15,
+                                env=dict(self.env, SEEN_HOST=str(seen)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(seen.read_text().splitlines(), ['rpc.example.test'] * 3)
+        scopes = [json.loads(line) for line in wrapped.read_text().splitlines()
+                  if line.startswith('["systemd-run"')]
+        self.assertEqual(len(scopes), 3)
+        self.assertTrue(all(call[1:5] == ['--quiet', '--scope', '--slice=utexo.slice', '--expand-environment=no']
+                            and 'export-attestation' in call for call in scopes))
+        # As root, nitro-cli follows a link that the ne group can put in its log directory.
+        self.assertIn(['runuser', '-u', 'utexo', '--', 'nitro-cli', 'describe-enclaves'],
+                      [json.loads(line) for line in wrapped.read_text().splitlines()])
+
+    def test_the_cli_of_the_launch_env_runs_in_place_of_the_cluster_dir_cli(self):
+        copy = self.base / 'root-owned-cli'
+        copy.write_text((self.base / 'utexo-bridge-parent-cli').read_text())
+        copy.chmod(0o755)
+        (self.base / 'utexo-bridge-parent-cli').write_text('#!/bin/sh\nexit 9\n')
+        self.launch.write_text(self.launch.read_text() + f'CLI={copy}\n')
+        self.assertEqual(self.run_gate().returncode, 0)
+
     def test_unset_cids_defaults_but_empty_does_not(self):
         del self.env['CIDS']
         self.assertEqual(self.run_gate().returncode, 0)
@@ -264,6 +312,11 @@ os.execvp(sys.argv[2], sys.argv[2:])
             with self.subTest(values=values):
                 self.assert_denied(self.run_gate(**values), 2)
         self.assert_denied(self.run_gate('--unknown'), 2)
+
+    def test_the_launch_values_come_only_from_the_enclave_env(self):
+        # deploy-host.sh copies the EVM RPC host and port into the enclave env,
+        # from which the enclave got them at launch.
+        self.assertNotIn('vsock-proxy-evmrpc.env', (ROOT / 'deploy/verify-identity.sh').read_text())
 
 
 if __name__ == '__main__':

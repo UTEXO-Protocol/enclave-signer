@@ -79,18 +79,32 @@ See the
 
 The operator sends these once after launch, with
 `utexo-bridge-parent-cli set-endpoints` (`SetEndpoints`). A build requires
-the values that it uses and refuses the others. `deploy-host.sh` reads
-`EVM_RPC_TLS_CA_DER_FILE`, `EVM_RPC_PATH_FILE` and the KMS values from its
-environment and writes them to `/etc/utexo/enclave-<CID>.env`.
-`EVM_RPC_HOST` and `EVM_RPC_TLS_PORT` come from
+the values that it uses and refuses the others. `deploy-host.sh` reads the
+KMS values from its environment and writes them to
+`/etc/utexo/enclave-<CID>.env`. It reads the files that
+`EVM_RPC_TLS_CA_DER_FILE` and `EVM_RPC_PATH_FILE` name as `utexo`, checks
+them with the rules below before it stops the enclave, copies them into the
+release directory, and writes the paths of the copies to the same file. Both
+signer roles need the CA: a deploy without `EVM_RPC_TLS_CA_DER_FILE` copies
+the CA of the current release, and stops when there is none. It copies
+`EVM_RPC_HOST` and `EVM_RPC_TLS_PORT` into the same file from
 `/etc/nitro_enclaves/vsock-proxy-evmrpc.env`, which
-`deploy/host-prep-evmrpc.sh` writes.
+`deploy/host-prep-evmrpc.sh` writes. After `host-prep-evmrpc.sh` changes
+them, run `deploy-host.sh` again for each CID.
+
+Use regular files for both inputs. Supply exactly one DER certificate for
+the CA. If you omit the private path, deployment copies the active release's
+path when present. On a host with `/etc/utexo/evm-rpc-path-<CID>` owned by
+`ubuntu` with mode `0600`, the deploy can read that fixed file as `ubuntu`
+when `utexo` lacks access. It requires a single link and root-controlled
+directories. The new copy belongs to `utexo`. An explicit input remains
+available for the next deployment with the same configuration.
 
 | CLI flag / variable | Build | Description |
 |---------------------|-------|-------------|
 | `--evm-rpc-host` / `EVM_RPC_HOST` | mint, burn | TLS host name of the EVM RPC. No scheme, path, port or IP literal. |
 | `--evm-rpc-tls-port` / `EVM_RPC_TLS_PORT` | mint, burn | TLS port, 1 to 65535. |
-| `--evm-rpc-ca-der-file` / `EVM_RPC_TLS_CA_DER_FILE` | mint, burn | DER of the only CA that the EVM RPC connection trusts. |
+| `--evm-rpc-ca-der-file` / `EVM_RPC_TLS_CA_DER_FILE` | mint, burn | DER of the only CA that the EVM RPC connection trusts, within `MAX_EVM_RPC_CA_DER_BYTES` of `enclave/src/config.rs`. |
 | `--evm-rpc-path-file` / `EVM_RPC_PATH_FILE` | mint, burn, optional | A restricted file with the absolute RPC path, such as `/v2/<key>`. Without it the path is `/`. |
 | `--kms-key-arn` / `KMS_KEY_ARN` | mint | Full ARN of the symmetric KMS key. An alias is refused. |
 | `--kms-region` / `KMS_REGION` | mint | Commercial AWS region of the key. |
@@ -126,12 +140,14 @@ an API key in the URL path. Put the path in a restricted file and pass
 - To rotate a key, replace the file and launch again with the same public
   values. No rebuild and no change of a PCR allowlist is needed.
 - The parent supplies the file, so a compromised parent can read the key.
-- `deploy-host.sh` keeps a copy in `/etc/utexo/evm-rpc-path-<CID>`, with mode
-  0600 and the service user as owner, and the launch reads that copy. A
-  deploy without the variable keeps the copy of that CID. To rotate a key on such a host,
-  replace the copy and restart the enclave, or deploy again with
-  `EVM_RPC_PATH_FILE`. To go back to the path `/`, delete the copy and deploy
-  again.
+- `deploy-host.sh` reads the file as `utexo` and checks the path with these
+  rules before it stops the enclave. Make `utexo` its owner, with mode 0600.
+  The release keeps a copy with the same owner and mode, and the launch reads
+  that copy. A deploy without the variable copies the path of the current
+  release of that CID. The legacy fixed path follows the migration rule
+  above. To rotate a key, deploy again with
+  `EVM_RPC_PATH_FILE`. To go back to the path `/`, deploy again with a file
+  that holds `/`.
 
 ## Parent settings
 
