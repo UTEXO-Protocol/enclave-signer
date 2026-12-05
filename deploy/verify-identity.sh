@@ -16,16 +16,14 @@
 # registration, readiness, or successful signing.
 #
 # Launch values (PCR_FILE, IMAGE_ENV, SIGNER_ROLE, EVM_RPC_HOST, ...) come from
-# ENCLAVE_ENV and EVM_RPC_ENV (defaulting to
-# /etc/nitro_enclaves/vsock-proxy-evmrpc.env), as
-# utexo-enclave-ctl.sh reads them. deploy-host.sh writes one env per CID
-# (/etc/utexo/enclave-<CID>.env), so check one CID per run.
+# ENCLAVE_ENV, as utexo-enclave-ctl.sh reads them. deploy-host.sh writes one env
+# per CID (/etc/utexo/enclave-<CID>.env), so check one CID per run.
 #
 # Runs ON a node (as root, e.g. via SSM — same model as deploy-host.sh).
 # Self-contained; no infra identifiers baked in — pass them via env.
 #
 # Usage (run as root):
-#   CLUSTER_DIR=<dir-with-utexo-bridge-parent-cli> \
+#   CLUSTER_DIR=<directory of the CID that deploy-host.sh prints, for the bundles> \
 #   EXPECTED_EVM="16=0x.. 18=0x.. 20=0x.." \
 #   CIDS=<cid> ENCLAVE_ENV=/etc/utexo/enclave-<cid>.env bash verify-identity.sh
 #
@@ -88,12 +86,10 @@ except (OSError, ValueError):
     sys.exit(1)
 PY_ROOT_ENV
 }
-for f in "${ENCLAVE_ENV:-}" "${EVM_RPC_ENV-/etc/nitro_enclaves/vsock-proxy-evmrpc.env}"; do
-  if [ -n "$f" ] && [ -r "$f" ]; then
-    check_root_env "$f" || fatal "launch env paths must be root-owned, not writable by others, and contain no symlinks"
-    set -a; . "$f"; set +a
-  fi
-done
+if [ -n "${ENCLAVE_ENV:-}" ] && [ -r "$ENCLAVE_ENV" ]; then
+  check_root_env "$ENCLAVE_ENV" || fatal "launch env paths must be root-owned, not writable by others, and contain no symlinks"
+  set -a; . "$ENCLAVE_ENV"; set +a
+fi
 
 # An explicitly empty list is an error; only an unset CIDS gets the default.
 CIDS="$requested_cids"
@@ -175,22 +171,32 @@ if [ "$mode" = identity ]; then
   fi
 fi
 
-[ -n "${CLUSTER_DIR:-}" ] || fatal "CLUSTER_DIR required (dir containing utexo-bridge-parent-cli)"
-CLI="$CLUSTER_DIR/utexo-bridge-parent-cli"
+[ -n "${CLUSTER_DIR:-}" ] || fatal "CLUSTER_DIR required (the directory of the CID that deploy-host.sh prints, for the bundles)"
+# ENCLAVE_ENV names the root-owned CLI of the release that the units run, so a
+# process with the UID of utexo cannot change the CLI that root runs.
+CLI="${CLI:-$CLUSTER_DIR/utexo-bridge-parent-cli}"
 [ -x "$CLI" ] || fatal "CLI not found/executable at $CLI"
-# The CLI and its output directory are service-user controlled. Root runs no
-# artifact code and performs no bundle-file operations with its own privileges.
+if [ "$(id -u)" = 0 ]; then
+  check_root_env "$CLI" || fatal "the CLI must be root-owned, not writable by others, and reached without symlinks: use the CLI of ENCLAVE_ENV"
+fi
+# The output directory is service-user controlled: root performs no bundle-file
+# operations with its own privileges. Only utexo.slice can open a vsock socket,
+# so root runs the CLI there. root runs nitro-cli as utexo: as root, nitro-cli
+# follows a link that the ne group can put in its log directory.
 RUN_AS=()
-[ "$(id -u)" = 0 ] && RUN_AS=(runuser -u ubuntu --)
-RUN_CLI=("${RUN_AS[@]}" "$CLI")
+RUN_CLI=("$CLI")
+if [ "$(id -u)" = 0 ]; then
+  RUN_AS=(runuser -u utexo --)
+  RUN_CLI=(/usr/local/sbin/utexo-run "$CLI")
+fi
 if [ "$mode" = identity ]; then
-  actual_ca="$("${RUN_AS[@]}" python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$EVM_RPC_TLS_CA_DER_FILE" 2>/dev/null)" || fatal "cannot read EVM_RPC_TLS_CA_DER_FILE as the service user"
+  actual_ca="$("${RUN_AS[@]}" python3 -I -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$EVM_RPC_TLS_CA_DER_FILE" 2>/dev/null)" || fatal "cannot read EVM_RPC_TLS_CA_DER_FILE as the service user"
   [ "$actual_ca" = "${approved_rpc_ca,,}" ] || fatal "EVM RPC CA differs from the approved endpoint"
 fi
 fail=0
 
 # --- 1. every configured enclave must be RUNNING ----------------------------
-if ! running="$(nitro-cli describe-enclaves 2>/dev/null | python3 -c '
+if ! running="$("${RUN_AS[@]}" nitro-cli describe-enclaves 2>/dev/null | python3 -I -c '
 import json, sys
 try:
     d = json.load(sys.stdin)

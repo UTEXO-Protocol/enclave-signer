@@ -155,13 +155,12 @@ bash deploy/verify-identity.sh
   independent endpoint approval. The gate compares them with the launch host
   and SHA-256 of `EVM_RPC_TLS_CA_DER_FILE` before querying the enclave. The
   attestation then binds those endpoint values to the measured code.
-- The script also reads `/etc/nitro_enclaves/vsock-proxy-evmrpc.env` for the
-  launch host and port. `EVM_RPC_ENV` can select an approved alternative;
-  an explicitly empty value omits that file. When run as root, the gate
-  requires both files and their parent directories to be root-owned, not
-  writable by group/others, and free of symlinks. These files describe launch
-  values; the gate retains the caller's identity and endpoint approval maps
-  and CID selection before reading them.
+- `ENCLAVE_ENV` also gives the launch host and port of the EVM RPC, which
+  `deploy-host.sh` copied from `/etc/nitro_enclaves/vsock-proxy-evmrpc.env`.
+  When run as root, the gate requires the file and its parent directories to
+  be root-owned, not writable by group/others, and free of symlinks. The file
+  describes launch values; the gate retains the caller's identity and endpoint
+  approval maps and CID selection before reading it.
 - Mint requires `EXPECTED_XPUB_VANILLA`, `EXPECTED_XPUB_COLORED` and
   `EXPECTED_MASTER_FINGERPRINT`, each a complete `CID=value` map. The first
   two values are the approved account xpubs; fingerprints are eight hex

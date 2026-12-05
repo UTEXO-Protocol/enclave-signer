@@ -14,7 +14,9 @@
 #
 # All HOST-SIDE (describe-enclaves + a port check + a read-only get-keys over
 # vsock straight to the enclave — does NOT touch the parent or the EIF). PCR0
-# unchanged, no rebuild. Reboot-safe (systemd timer enabled).
+# unchanged, no rebuild. Reboot-safe (systemd timer enabled). The reporter runs
+# as utexo in utexo.slice, the only slice that can open a vsock socket
+# (deploy/host-prep-vsock.sh).
 #
 # ── IAM (attach ONCE to the hosts' instance role) ──────────────
 # Least-privilege policy `utexo-stage-enclave-metrics-put` (PutMetricData cannot
@@ -45,7 +47,8 @@ log "writing $REPORTER"
 cat > "$REPORTER" <<'REPORTER_EOF'
 #!/usr/bin/env bash
 # Emit enclave/parent liveness metrics to CloudWatch. Installed by
-# deploy/host-prep-metrics.sh; run by utexo-enclave-metrics.timer every 60s.
+# deploy/host-prep-metrics.sh; run by utexo-enclave-metrics.timer as utexo in
+# utexo.slice.
 set -uo pipefail
 REGION="${AWS_REGION:-eu-central-1}"
 NS="${METRIC_NAMESPACE:-Utexo/EnclaveHost}"
@@ -71,13 +74,11 @@ for CID in "${CIDS[@]}"; do
   P=${PORT[$CID]}
   if printf '%s' "$SS" | grep -qE ":${P}([^0-9]|$)"; then LIS=1; else LIS=0; fi
 
-  # Each CID has its own parent env, and its CLUSTER_DIR holds that CID's cli binary.
-  CLUSTER_DIR=$(sed -n 's/^CLUSTER_DIR=//p' "/etc/utexo/parent-${CID}.env" 2>/dev/null | head -1)
-  CLI="${CLUSTER_DIR:+$CLUSTER_DIR/utexo-bridge-parent-cli}"
+  # The root-owned CLI of the release that the enclave env of this CID names.
+  CLI=$(sed -n 's/^CLI=//p' "/etc/utexo/enclave-${CID}.env" 2>/dev/null | tail -n 1) || CLI=
   RESP=0
   if [ "$RUN" = "1" ] && [ -n "$CLI" ] && [ -x "$CLI" ]; then
-    # The CLI is ubuntu-owned, so never run it as root.
-    if runuser -u ubuntu -- "$CLI" --addr "vsock://${CID}:5000" get-keys >/dev/null 2>&1; then RESP=1; fi
+    if "$CLI" --addr "vsock://${CID}:5000" get-keys >/dev/null 2>&1; then RESP=1; fi
   fi
 
   D="Dimensions=[{Name=Host,Value=${IID}},{Name=Cid,Value=${CID}}]"
@@ -105,14 +106,26 @@ log "writing utexo-enclave-metrics.service + .timer (every ${INTERVAL_SEC}s)"
 cat > /etc/systemd/system/utexo-enclave-metrics.service <<EOF
 [Unit]
 Description=Publish enclave/parent liveness metrics to CloudWatch (Utexo/EnclaveHost)
-After=network-online.target nitro-enclaves-allocator.service
-Wants=network-online.target
+After=network-online.target nitro-enclaves-allocator.service utexo-vsock-guard.service
+Wants=network-online.target utexo-vsock-guard.service
 
 [Service]
 Type=oneshot
+# get-keys needs a vsock socket, which only utexo.slice can open.
+User=utexo
+Slice=utexo.slice
+ExecStartPre=+/usr/local/lib/utexo/vsock-guard check
 Environment=AWS_REGION=${REGION}
 Environment=METRIC_NAMESPACE=${NS}
 ExecStart=${REPORTER}
+# nitro-cli writes its log.
+ReadWritePaths=-/var/log/nitro_enclaves
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Without netlink, ss reads the TCP listeners from /proc/net.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_VSOCK
 EOF
 
 cat > /etc/systemd/system/utexo-enclave-metrics.timer <<EOF
@@ -132,11 +145,12 @@ systemctl daemon-reload
 systemctl enable --now utexo-enclave-metrics.timer >/dev/null 2>&1 || true
 
 # --- 3. run once now + show what would be published ------------------------
-log "running the reporter once (foreground)"
-if AWS_REGION="$REGION" METRIC_NAMESPACE="$NS" "$REPORTER"; then
+# Run the unit, not the script: root outside utexo.slice cannot open a vsock socket.
+log "running the reporter once (utexo-enclave-metrics.service)"
+if systemctl start utexo-enclave-metrics.service; then
   log "put-metric-data OK"
 else
-  log "NOTE: reporter run failed — if it is 'AccessDenied', attach utexo-stage-enclave-metrics-put to the instance role, then: systemctl start utexo-enclave-metrics.service"
+  log "NOTE: reporter run failed (journalctl -u utexo-enclave-metrics.service) — if it is 'AccessDenied', attach utexo-stage-enclave-metrics-put to the instance role, then: systemctl start utexo-enclave-metrics.service"
 fi
 
 log "timer status:"
