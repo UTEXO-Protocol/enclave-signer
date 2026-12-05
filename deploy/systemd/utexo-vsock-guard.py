@@ -53,7 +53,6 @@ BPF_OBJ_GET = 7
 BPF_PROG_GET_FD_BY_ID = 13
 BPF_MAP_GET_FD_BY_ID = 14
 BPF_OBJ_GET_INFO_BY_FD = 15
-BPF_RAW_TRACEPOINT_OPEN = 17
 BPF_LINK_CREATE = 28
 BPF_LINK_GET_FD_BY_ID = 30
 BPF_LINK_GET_NEXT_ID = 31
@@ -71,7 +70,7 @@ BTF_KIND_FUNC = 12
 BTF_KIND_FIXED = {1: 4, 3: 12, 14: 4, 17: 4}
 BTF_KIND_MEMBER = {4: 12, 5: 12, 6: 8, 13: 8, 15: 12, 19: 12}
 BTF_KIND_LAST = 19
-SYS_BPF = {'x86_64': 321, 'aarch64': 280}
+X86_64_SYS_BPF = 321
 
 u32, u64 = ctypes.c_uint32, ctypes.c_uint64
 # The map that the program reads: a hash of cgroup IDs, with the cgroup of
@@ -110,10 +109,6 @@ class ObjAttr(ctypes.Structure):
 
 class LinkCreateAttr(ctypes.Structure):
     _fields_ = [('prog_fd', u32), ('target_fd', u32), ('attach_type', u32), ('flags', u32)]
-
-
-class RawTracepointAttr(ctypes.Structure):
-    _fields_ = [('name', u64), ('prog_fd', u32)]
 
 
 class IdAttr(ctypes.Structure):
@@ -199,12 +194,11 @@ def btf_func_id(data, name):
 
 
 def bpf(cmd, attr):
-    number = SYS_BPF.get(os.uname().machine)
-    if number is None:
-        raise GuardError(f'no bpf system call number for {os.uname().machine}')
+    if os.uname().machine != 'x86_64':
+        raise GuardError('the vsock guard requires an x86_64 host')
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
-    result = libc.syscall(ctypes.c_long(number), ctypes.c_int(cmd), ctypes.byref(attr),
+    result = libc.syscall(ctypes.c_long(X86_64_SYS_BPF), ctypes.c_int(cmd), ctypes.byref(attr),
                           ctypes.c_uint(ctypes.sizeof(attr)))
     if result < 0:
         error = ctypes.get_errno()
@@ -416,14 +410,7 @@ def load():
     # Fill the map before the program runs, so utexo.slice is never refused.
     allow_only(map_fd, cgroup_id)
     prog_fd = load_program(map_fd, hook)
-    try:
-        link_fd = bpf(BPF_LINK_CREATE, LinkCreateAttr(prog_fd=prog_fd, attach_type=BPF_LSM_MAC))
-    except OSError as error:
-        if error.errno != errno.EINVAL:
-            raise
-        # Older kernels attach an LSM program through RAW_TRACEPOINT_OPEN.
-        # A null name uses the BTF hook fixed when the kernel loaded this same program.
-        link_fd = bpf(BPF_RAW_TRACEPOINT_OPEN, RawTracepointAttr(prog_fd=prog_fd))
+    link_fd = bpf(BPF_LINK_CREATE, LinkCreateAttr(prog_fd=prog_fd, attach_type=BPF_LSM_MAC))
     os.makedirs(PIN_DIR, mode=0o700, exist_ok=True)
     # The new link runs before the old pin goes, so no socket call is unguarded.
     pin(link_fd, LINK_PIN)

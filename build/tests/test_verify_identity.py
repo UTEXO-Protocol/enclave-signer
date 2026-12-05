@@ -208,11 +208,8 @@ os.execvp(sys.argv[2], sys.argv[2:])
                           .replace('/usr/local/sbin/utexo-run', str(run)))
         wrapped = self.base / 'wrapped.jsonl'
         for name in ('systemd-run', 'runuser'):
-            # utexo-run reads the options of systemd-run in its --help.
             self.stub(name, f'''
 import json, os, sys
-if sys.argv[1:] == ['--help']:
-    sys.exit(0)
 with open({str(wrapped)!r}, 'a') as f:
     f.write(json.dumps([{name!r}] + sys.argv[1:]) + '\\n')
 command = sys.argv[sys.argv.index('--') + 1:]
@@ -226,7 +223,7 @@ os.execvp(command[0], command)
         scopes = [json.loads(line) for line in wrapped.read_text().splitlines()
                   if line.startswith('["systemd-run"')]
         self.assertEqual(len(scopes), 3)
-        self.assertTrue(all(call[1:4] == ['--quiet', '--scope', '--slice=utexo.slice']
+        self.assertTrue(all(call[1:5] == ['--quiet', '--scope', '--slice=utexo.slice', '--expand-environment=no']
                             and 'export-attestation' in call for call in scopes))
         # As root, nitro-cli follows a link that the ne group can put in its log directory.
         self.assertIn(['runuser', '-u', 'utexo', '--', 'nitro-cli', 'describe-enclaves'],

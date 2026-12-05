@@ -111,7 +111,7 @@ class FakeKernel:
 
     def __init__(self, pin_dir):
         self.pin_dir, self.objects, self.fds, self.log = pin_dir, {}, {}, []
-        self.attach_errors = {}
+        self.link_error = None
 
     def new(self, kind, **fields):
         obj = dict(kind=kind, id=len(self.objects) + 1, **fields)
@@ -174,16 +174,13 @@ class FakeKernel:
                 if op == 0x18 and regs >> 4 == g.BPF_PSEUDO_MAP_FD:
                     maps.append(self.fds[imm]['id'])
                     struct.pack_into('<i', code, at + 4, 0)
-            return self.new('prog', type=attr.prog_type, name=attr.prog_name, maps=maps, attach=attr.expected_attach_type,
+            return self.new('prog', type=attr.prog_type, name=attr.prog_name, maps=maps,
                             hook=attr.attach_btf_id, tag=hashlib.sha256(code).digest()[:8])
-        if cmd in (g.BPF_LINK_CREATE, g.BPF_RAW_TRACEPOINT_OPEN):
+        if cmd == g.BPF_LINK_CREATE:
             prog = self.fds[attr.prog_fd]
-            if cmd in self.attach_errors:
-                raise OSError(self.attach_errors[cmd], 'link attachment failed')
-            if cmd == g.BPF_RAW_TRACEPOINT_OPEN and attr.name:
-                raise OSError(errno.EINVAL, 'LSM link takes its target from the program')
-            attach_type = attr.attach_type if cmd == g.BPF_LINK_CREATE else prog['attach']
-            return self.new('link', type=g.BPF_LINK_TYPE_TRACING, attach_type=attach_type,
+            if self.link_error:
+                raise OSError(self.link_error, 'link attachment failed')
+            return self.new('link', type=g.BPF_LINK_TYPE_TRACING, attach_type=attr.attach_type,
                             target_btf_id=prog['hook'], prog_id=prog['id'])
         if cmd == g.BPF_OBJ_PIN:
             Path(ctypes.string_at(attr.pathname).decode()).write_text(
@@ -314,7 +311,6 @@ class LayoutTests(unittest.TestCase):
             (guard.ProgLoadAttr, 'attach_btf_id', 108),
             (guard.ProgLoadAttr, 'attach_btf_obj_fd', 112),
             (guard.ObjAttr, 'bpf_fd', 8), (guard.LinkCreateAttr, 'attach_type', 8),
-            (guard.RawTracepointAttr, 'prog_fd', 8),
             (guard.InfoAttr, 'info', 8),
             (guard.LinkInfo, 'prog_id', 8), (guard.LinkInfo, 'attach_type', 16),
             (guard.LinkInfo, 'target_btf_id', 24),
@@ -393,33 +389,14 @@ class GuardStateTests(unittest.TestCase):
         self.assertEqual(self.allowed(), [self.SLICE_ID])
         self.assertEqual(guard.check(), self.SLICE_ID)
 
-    def test_kernel_that_needs_the_older_attach_command_uses_the_same_program(self):
-        self.kernel.attach_errors[guard.BPF_LINK_CREATE] = errno.EINVAL
-        self.assertEqual(guard.load(), self.SLICE_ID)
-        modern, older = [attr for cmd, attr, _ in self.kernel.log
-                         if cmd in (guard.BPF_LINK_CREATE, guard.BPF_RAW_TRACEPOINT_OPEN)]
-        self.assertEqual((older.name, older.prog_fd), (0, modern.prog_fd))
-        self.assertEqual(self.allowed(), [self.SLICE_ID])
-        self.assertEqual(guard.check(), self.SLICE_ID)
-
-    def test_permission_failure_cannot_select_another_attach_command(self):
-        self.kernel.attach_errors[guard.BPF_LINK_CREATE] = errno.EPERM
-        with self.assertRaises(PermissionError):
-            guard.load()
-        self.assertNotIn(guard.BPF_RAW_TRACEPOINT_OPEN, self.commands())
-        self.assertFalse(self.pins.exists())
-
     def test_failed_attachment_preserves_the_existing_pinned_guard(self):
         guard.load()
         link = self.pinned()[0]
-        self.kernel.attach_errors = {
-            guard.BPF_LINK_CREATE: errno.EINVAL,
-            guard.BPF_RAW_TRACEPOINT_OPEN: errno.EOPNOTSUPP,
-        }
+        self.kernel.link_error = errno.EINVAL
         # A different expected program tag makes the loader try to replace the guard.
         with mock.patch.object(guard, 'program_tag', return_value=bytes(8)), self.assertRaises(OSError) as failure:
             guard.load()
-        self.assertEqual(failure.exception.errno, errno.EOPNOTSUPP)
+        self.assertEqual(failure.exception.errno, errno.EINVAL)
         self.assertEqual(self.kernel.attached(), [link])
         self.assertEqual(self.pinned()[0], link)
         self.assertEqual(guard.check(), self.SLICE_ID)
@@ -730,11 +707,7 @@ with open(os.environ['CALLS'], 'a') as out:
                                        "os.execvp(command[0], command)\n"),
                            ('vsock-guard', "sys.exit(int(os.environ.get('GUARD_RC', '0')))\n")):
             stub = self.base / name
-            # systemd-run answers --help with the option for literal arguments, or without it.
-            help_text = ("if sys.argv[1:] == ['--help']:\n"
-                         "    print('  --expand-environment=BOOL' if os.environ.get('EXPAND') else '  --quiet')\n"
-                         "    sys.exit(int(os.environ.get('HELP_RC', '0')))\n") if name == 'systemd-run' else ''
-            stub.write_text(log.replace('with open', help_text + 'with open') + body)
+            stub.write_text(log + body)
             stub.chmod(0o755)
         text = (SYSTEMD / 'utexo-run.sh').read_text()
         self.assertIn(GUARD_PATH, text)
@@ -757,30 +730,17 @@ with open(os.environ['CALLS'], 'a') as out:
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         self.assertEqual([name for name, _ in calls], ['systemd-run', 'vsock-guard', 'runuser'])
         # A fixed description: systemd logs it, and the command can hold a secret.
-        self.assertEqual(calls[0][1][:7], ['--quiet', '--scope', '--slice=utexo.slice',
-                                          '--description=utexo-run',
+        self.assertEqual(calls[0][1][:8], ['--quiet', '--scope', '--slice=utexo.slice',
+                                          '--expand-environment=no', '--description=utexo-run',
                                           '--property=Wants=utexo-vsock-guard.service',
                                           '--property=After=utexo-vsock-guard.service', '--'])
         self.assertEqual(calls[1][1], ['check'])
         self.assertEqual(calls[2][1][:4], ['-u', 'utexo', '--', 'sh'])
 
-    def test_a_systemd_run_that_expands_arguments_gets_them_literal(self):
-        for expand, options in (('', ['--quiet', '--scope', '--slice=utexo.slice']),
-                                ('1', ['--quiet', '--scope', '--expand-environment=no', '--slice=utexo.slice'])):
-            with self.subTest(expand=expand):
-                self.calls.unlink(missing_ok=True)
-                result = self.run_wrapper('printf', '%s\\n', '${HOME}', EXPAND=expand)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, '${HOME}\n')
-                first = json.loads(self.calls.read_text().splitlines()[0])
-                self.assertEqual(first[1][:len(options)], options)
-
-    def test_a_failed_help_of_systemd_run_stops_the_wrapper(self):
-        result = self.run_wrapper('sh', '-c', 'echo ran', EXPAND='1', HELP_RC='1')
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, '')
-        self.assertIn('cannot read the options of systemd-run', result.stderr)
-        self.assertFalse(self.calls.exists())
+    def test_the_command_receives_literal_arguments(self):
+        result = self.run_wrapper('printf', '%s\\n', '${HOME}')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '${HOME}\n')
 
     def test_the_command_does_not_run_when_the_guard_check_fails(self):
         result = self.run_wrapper('sh', '-c', 'echo ran', GUARD_RC='1')
@@ -835,7 +795,9 @@ users_file = base / 'users.json'
 users = json.loads(users_file.read_text())
 def gid_of(group):
     return users.get('gids', {}).get(group, 986 if group == 'ne' else 999)
-if name == 'id':
+if name == 'uname' and args == ['-m']:
+    print(os.environ.get('TEST_ARCH', 'x86_64'))
+elif name == 'id':
     if args == ['-u']: print(os.environ.get('TEST_UID', '0'))
     elif args[0] == '-nG':
         if args[1] not in users['passwd']: sys.exit(1)
@@ -909,7 +871,7 @@ elif name == 'journalctl':
 users_file.write_text(json.dumps(users))
 ''')
         stub.chmod(0o755)
-        for name in ('id', 'getent', 'groupadd', 'useradd', 'usermod', 'gpasswd', 'install',
+        for name in ('id', 'uname', 'getent', 'groupadd', 'useradd', 'usermod', 'gpasswd', 'install',
                      'systemctl', 'guard-check', 'stat', 'journalctl', 'udevadm', 'systemd-tmpfiles',
                      'access-check'):
             (self.bin / name).symlink_to(stub)
@@ -1127,6 +1089,7 @@ users_file.write_text(json.dumps(users))
     def test_refusals_change_nothing(self):
         cases = (
             ('non-root', lambda: None, {'TEST_UID': '1000'}, 'run as root'),
+            ('unsupported architecture', lambda: None, {'TEST_ARCH': 'unknown'}, 'requires an x86_64 host'),
             ('no BPF LSM', lambda: self.lsm('lockdown,capability,yama,apparmor'), {},
              'then add bpf to the lsm= kernel parameter, reboot'),
             ('no BTF', lambda: (self.root / 'sys/kernel/btf/vmlinux').unlink(), {}, 'no BTF'),
@@ -1146,7 +1109,7 @@ users_file.write_text(json.dumps(users))
                                  before)
                 self.assertEqual([tool for tool, _ in map(json.loads,
                                   self.calls.read_text().splitlines())
-                                  if tool != 'id'] if self.calls.exists() else [], [])
+                                  if tool not in ('id', 'uname')] if self.calls.exists() else [], [])
 
     def test_a_utexo_account_with_other_rights_is_refused_before_it_gets_the_device(self):
         for entry, groups, message in ((['/usr/sbin/nologin', 0, 999], [], 'a GID other than 0'),

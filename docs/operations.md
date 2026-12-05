@@ -206,6 +206,9 @@ must report a `total_mib` of at least the usable minimum.
 
 ## Vsock access
 
+The signer host uses the Ubuntu Server 26.04.1 LTS amd64 EC2 AMI. The guard
+was verified on its `7.0.0-1018-aws` kernel with systemd 259.
+
 A process that can open a vsock socket on the parent instance can send every
 enclave request to the enclave
 ([parent-mtls.md](parent-mtls.md#access-matrix)). On a host that
@@ -226,8 +229,6 @@ enclave request to the enclave
   `utexo-vsock-guard.service` loads it at boot. The kernel must run the BPF
   LSM: `bpf` in its `lsm=` parameter at every boot. A process keeps a vsock
   socket that it opened before the guard, so the guard attaches only at boot.
-  The unit starts from the host root filesystem. A systemd-based initrd runs
-  before this unit and must not carry an open vsock socket into the host.
   When `utexo.slice` starts again, the guard unit starts before the units and
   the `utexo-run` commands in the slice, and changes the allowed cgroup to the
   new slice cgroup.
@@ -268,12 +269,8 @@ mint signer through KMS, and a burn signer from a live donor on another host
 with the same PCRs and attested policy ([Restart and upgrade](#restart-and-upgrade)).
 
 1. When `/sys/kernel/security/lsm` has no `bpf`, add `bpf` at the end of the
-   `lsm=` kernel parameter and reboot. The kernel needs BTF,
-   `CONFIG_BPF_LSM` and BPF trampoline support for its architecture to attach
-   the guard to `socket_create`. Ubuntu 22.04's arm64 generic kernel
-   `5.15.0-203` cannot attach it. Its arm64 HWE kernel `6.8.0-149` can.
-   The amd64 generic kernel `5.15.0-203` supports the older LSM attachment
-   operation. With GRUB, a file in `/etc/default/grub.d` can append
+   `lsm=` kernel parameter and reboot. On this AMI, a GRUB drop-in under
+   `/etc/default/grub.d/` can append
    `lsm=<list>,bpf` to `GRUB_CMDLINE_LINUX_DEFAULT`, then run `update-grub`.
    For `<list>`, take the `lsm=` that the GRUB settings give, or else the
    content of `/sys/kernel/security/lsm`.
