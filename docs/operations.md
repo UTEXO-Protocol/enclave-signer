@@ -102,9 +102,10 @@ the artifacts of that commit from S3.
   CID, stops before it changes anything.
 - It does a cold deployment. It does not initialize keys, and it is not a
   rolling restart.
-- One run deploys one enclave. The default CID is 16; `ENCLAVE_CID=18`,
-  `20` or `24` selects another supported CID. Parent ports are 50051, 50052,
-  50053 and 50055 respectively.
+- `ENCLAVE_CID` sets the enclave's VSOCK context ID, its address on this host.
+  The default is `16`. The supported CIDs `16`, `18`, `20` and `24` use parent
+  gRPC ports `50051`, `50052`, `50053` and `50055`, respectively. `SIGNER_ROLE`
+  selects the Burn or Mint image independently of the CID.
 
 Each CID has its own files, and a deploy changes only those:
 
@@ -225,6 +226,8 @@ enclave request to the enclave
   `utexo-vsock-guard.service` loads it at boot. The kernel must run the BPF
   LSM: `bpf` in its `lsm=` parameter at every boot. A process keeps a vsock
   socket that it opened before the guard, so the guard attaches only at boot.
+  The unit starts from the host root filesystem. A systemd-based initrd runs
+  before this unit and must not carry an open vsock socket into the host.
   When `utexo.slice` starts again, the guard unit starts before the units and
   the `utexo-run` commands in the slice, and changes the allowed cgroup to the
   new slice cgroup.
@@ -265,8 +268,12 @@ mint signer through KMS, and a burn signer from a live donor on another host
 with the same PCRs and attested policy ([Restart and upgrade](#restart-and-upgrade)).
 
 1. When `/sys/kernel/security/lsm` has no `bpf`, add `bpf` at the end of the
-   `lsm=` kernel parameter and reboot. The kernel needs BTF and
-   `CONFIG_BPF_LSM`. With GRUB, a file in `/etc/default/grub.d` can append
+   `lsm=` kernel parameter and reboot. The kernel needs BTF,
+   `CONFIG_BPF_LSM` and BPF trampoline support for its architecture to attach
+   the guard to `socket_create`. Ubuntu 22.04's arm64 generic kernel
+   `5.15.0-203` cannot attach it. Its arm64 HWE kernel `6.8.0-149` can.
+   The amd64 generic kernel `5.15.0-203` supports the older LSM attachment
+   operation. With GRUB, a file in `/etc/default/grub.d` can append
    `lsm=<list>,bpf` to `GRUB_CMDLINE_LINUX_DEFAULT`, then run `update-grub`.
    For `<list>`, take the `lsm=` that the GRUB settings give, or else the
    content of `/sys/kernel/security/lsm`.
