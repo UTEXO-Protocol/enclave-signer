@@ -3,22 +3,37 @@ Description=UTEXO Nitro enclave (CID %i)
 # Enclaves need the allocator (CPU/memory pool) up first.
 After=nitro-enclaves-allocator.service
 Requires=nitro-enclaves-allocator.service
+# Only utexo.slice can open a vsock socket. The proxies take their vsock ports
+# before the enclave starts.
+Wants=utexo-vsock-guard.service
+After=utexo-vsock-guard.service vsock-proxy-evmrpc.service vsock-proxy-kms.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-User=ubuntu
+User=utexo
+Slice=utexo.slice
+# Refuse to start while the vsock guard does not run.
+ExecStartPre=+/usr/local/lib/utexo/vsock-guard check
 # Allow for the serialized start lock (flock -w 180), run-enclave retries,
 # 60 s for the endpoint set and 50 s for the launch check.
 TimeoutStartSec=390
-# EIF path, cpu/memory, CLI, EVM RPC CA and private RPC path file come from
-# the deploy-written env file. The EVM RPC host and port come from
-# host-prep-evmrpc.sh.
+# The deploy-written env file gives the release (EIF, CLI and manifests), the
+# cpu/memory, and the EVM RPC host, port, CA and private RPC path file.
 EnvironmentFile=/etc/utexo/enclave-%i.env
-EnvironmentFile=-/etc/nitro_enclaves/vsock-proxy-evmrpc.env
 ExecStart=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh start %i
 # Also runs after a failed or timed-out start, so no enclave stays up.
 ExecStopPost=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh stop %i
+# /run/utexo holds the start lock of all enclave units until reboot.
+RuntimeDirectory=utexo
+RuntimeDirectoryPreserve=yes
+# nitro-cli writes its sockets and its log.
+ReadWritePaths=/run/nitro_enclaves -/var/log/nitro_enclaves
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_VSOCK
 
 [Install]
 WantedBy=multi-user.target

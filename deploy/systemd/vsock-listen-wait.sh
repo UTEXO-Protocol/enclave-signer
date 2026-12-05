@@ -4,17 +4,20 @@
 # Exits 1 for a unit with no known port, or when the process does not listen on
 # that port in time.
 set -u
-# The vsock ports of deploy/host-prep-evmrpc.sh and deploy/host-prep-kms.sh.
+# The endpoint proxy units use these fixed host ports.
 case "$1" in
+  vsock-proxy-electrs) port=8001 ;;
   vsock-proxy-evmrpc) port=8002 ;;
   vsock-proxy-kms) port=8003 ;;
   *) echo "vsock-listen-wait: $1 has no known vsock port" >&2; exit 1 ;;
 esac
 for try in $(seq 100); do
-  # The port and the process must be on the same listener record.
-  ss -H -l --vsock -p | awk -v port="$port" -v pid="pid=$2," '
-    $0 ~ "(^|[ \t])[^ \t]*:" port "([ \t]|$)" && index($0, pid) { found = 1 }
-    END { exit !found }' && exit 0
+  # Inspect the local endpoint and PID on the same row of a complete dump.
+  if rows=$(ss -H -n -l --vsock -p); then
+    printf '%s\n' "$rows" | awk -v port="$port" -v pid="\",pid=$2,fd=" '
+      $2 == "LISTEN" && $5 ~ (":" port "$") && index($0, pid) { found = 1 }
+      END { exit !found }' && exit 0
+  fi
   sleep 0.1
 done
 echo "$1 does not listen on vsock port $port" >&2

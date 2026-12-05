@@ -548,6 +548,29 @@ class UnitTests(unittest.TestCase):
     def unit(self, name):
         return (SYSTEMD / name).read_text().splitlines()
 
+    def test_vsock_services_run_in_the_slice_only_while_the_guard_runs(self):
+        for name, user in (('utexo-enclave@.service', 'User=utexo'),
+                           ('utexo-parent@.service', 'User=utexo'),
+                           ('vsock-proxy-sandbox.conf', 'DynamicUser=yes')):
+            unit = self.unit(name)
+            with self.subTest(unit=name):
+                for line in (user, 'Slice=utexo.slice', 'Wants=utexo-vsock-guard.service',
+                             f'ExecStartPre=+{GUARD_PATH} check', 'NoNewPrivileges=yes',
+                             'ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes'):
+                    self.assertIn(line, unit)
+                self.assertTrue(any(re.fullmatch(r'After=utexo-vsock-guard\.service.*', line)
+                                    for line in unit))
+                families = [line for line in unit if line.startswith('RestrictAddressFamilies=')]
+                self.assertEqual(len(families), 1)
+                self.assertIn('AF_VSOCK', families[0].split('=')[1].split())
+
+    def test_the_enclave_units_share_a_start_lock_that_outlives_each_unit(self):
+        unit = self.unit('utexo-enclave@.service')
+        self.assertIn('RuntimeDirectory=utexo', unit)
+        self.assertIn('RuntimeDirectoryPreserve=yes', unit)
+        for ctl in ((SYSTEMD / 'utexo-enclave-ctl.sh').read_text(), HOST.read_text()):
+            self.assertIn('LOCK="${UTEXO_ENCLAVE_LOCK:-/run/utexo/enclave-start.lock}"', ctl)
+
     def test_the_guard_loads_in_the_slice_before_sysinit(self):
         unit = self.unit('utexo-vsock-guard.service')
         for line in ('Slice=utexo.slice', 'DefaultDependencies=no', 'RemainAfterExit=yes',
@@ -592,7 +615,9 @@ if '-l' in args and '--vsock' in args:
                     ('vsock-proxy-evmrpc', [('3:8002', 12345)], 1),
                     ('vsock-proxy-evmrpc', [('3:8002', 999), ('3:8003', 1234)], 1),
                     ('vsock-proxy-kms', [], 1),
-                    ('vsock-proxy-electrs', [('3:8001', 1234)], 1)):
+                    ('vsock-proxy-electrs', [('3:8001', 1234)], 0),
+                    ('vsock-proxy-electrs', [('3:8002', 1234)], 1),
+                    ('unknown-proxy', [('3:8001', 1234)], 1)):
                 with self.subTest(unit=unit, records=records):
                     result = subprocess.run(['/bin/sh', str(SYSTEMD / 'vsock-listen-wait.sh'), unit, '1234'],
                                             capture_output=True, text=True, timeout=60,
@@ -1160,8 +1185,10 @@ users_file.write_text(json.dumps(users))
         result = self.run_prep(ACTIVE_UNITS='utexo-enclave-metrics.timer utexo-enclave-metrics.service')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         dropin = Path(f'{service}.d/50-utexo-user.conf')
-        self.assertEqual([line for line in dropin.read_text().splitlines() if line and line[0] != '#'],
-                         ['[Service]', 'User=utexo', 'Slice=utexo.slice'])
+        directives = ['[Unit]', 'Wants=utexo-vsock-guard.service', 'After=utexo-vsock-guard.service',
+                      '[Service]', 'User=utexo', 'Slice=utexo.slice',
+                      f'ExecStartPre=+{self.root}/usr/local/lib/utexo/vsock-guard check']
+        self.assertEqual([line for line in dropin.read_text().splitlines() if line and line[0] != '#'], directives)
         make_dir = ['install', '-d', '-m', '0755', f'{service}.d']
         calls = [call for call in self.ordered_calls('systemctl', 'usermod', 'install')
                  if call[0] != 'install' or call == make_dir]
@@ -1171,8 +1198,7 @@ users_file.write_text(json.dumps(users))
                                      ['systemctl', 'stop', 'utexo-enclave-metrics.service'],
                                      ['usermod', '-aG', 'ne', 'utexo']])
         first_reload = json.loads((self.base / 'reloads.jsonl').read_text().splitlines()[0])
-        self.assertEqual([line for line in first_reload.splitlines() if line and line[0] != '#'],
-                         ['[Service]', 'User=utexo', 'Slice=utexo.slice'])
+        self.assertEqual([line for line in first_reload.splitlines() if line and line[0] != '#'], directives)
         self.assertEqual(self.timer_calls(), [])
 
     def timer_calls(self):

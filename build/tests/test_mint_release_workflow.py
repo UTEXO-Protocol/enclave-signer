@@ -1,5 +1,6 @@
 """Exercise the release SSM payload with fake AWS; never contact a host."""
 import base64
+import gzip
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ import unittest
 import textwrap
 
 ROOT = Path(__file__).resolve().parents[2]
+# The SSM size limit of a command document, its parameters included.
+SSM_DOCUMENT_LIMIT = 64 * 1024
 
 
 class MintReleaseWorkflowTests(unittest.TestCase):
@@ -52,7 +55,9 @@ elif args[args.index('--query') + 1] == 'Status': print('Success')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         parameters = (self.base / 'parameters').read_text()
         encoded = parameters.split('echo ', 1)[1].split(' |', 1)[0]
-        payload = base64.b64decode(encoded).decode()
+        payload = gzip.decompress(base64.b64decode(encoded)).decode()
+        # A margin below the limit leaves room for the script to grow.
+        self.assertLess(len(parameters.encode()), SSM_DOCUMENT_LIMIT * 3 // 4)
         for line in ('export ENCLAVE_CID=24', 'export MINT_MODE=recovery',
                      'export DEPLOY_CONFIG_FILE=/etc/utexo/release-config/mint-24.json',
                      'export AWS_REGION=eu-north-1', 'export BUCKET=isolated-artifacts',
@@ -63,6 +68,27 @@ elif args[args.index('--query') + 1] == 'Status': print('Success')
         self.assertNotIn('i-stage-do-not-use', calls)
         self.assertIn('DEPLOY_CONFIG_FILE: ${{ inputs.deployment_config }}', self.step)
         self.assertIn('environment: ${{ inputs.deployment_environment }}', self.workflow)
+
+    def test_each_dispatch_runs_its_own_copy_of_the_script(self):
+        result = self.run_step()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        commands = json.loads((self.base / 'parameters').read_text())['commands']
+        # Run the commands as AWS-RunShellScript does, twice, with a bash that keeps its script.
+        stubs = self.base / 'ssm-bin'
+        stubs.mkdir()
+        (stubs / 'bash').write_text(f'#!/bin/sh\necho "$1" >> {self.base}/ran\ncat "$1" > "$1.kept"\n')
+        (stubs / 'bash').chmod(0o755)
+        for _ in range(2):
+            subprocess.run(['sh', '-c', '\n'.join(commands)], check=True, timeout=20,
+                           env=dict(os.environ, PATH=f'{stubs}:{os.environ["PATH"]}'))
+        scripts = (self.base / 'ran').read_text().split()
+        self.assertEqual(len(set(scripts)), 2)
+        for script in scripts:
+            kept = Path(script + '.kept')
+            self.addCleanup(kept.unlink)
+            self.assertFalse(Path(script).exists())
+            self.assertEqual(kept.read_text(), (self.base / 'payload.sh').read_text())
+        self.assertNotIn('/tmp/_dh.sh', self.step)
 
     def test_missing_config_or_test_target_fails_before_ssm(self):
         for extra in ({'DEPLOY_CONFIG_FILE': ''}, {'INSTANCES_INPUT': ''}, {'TEST_BUCKET': ''}, {'TEST_REGION': ''}):
