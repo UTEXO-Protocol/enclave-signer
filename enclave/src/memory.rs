@@ -55,12 +55,11 @@
 //! readable total. The kernel keeps part of the launch value for itself, so
 //! `run-enclave --memory` must give at least [`RUN_ENCLAVE_MEMORY_MIB`].
 //!
-//! Responses from the pinned EVM RPC are outside the model. TLS pins their
-//! sender, and the host cannot change them. The reject
-//! list is the one exception, because the operator sets its length limit: each
-//! request can hold `max_reject_list_entries` entries, and `Limits::check`
-//! counts them in the heap of a burn, in the enclave and its validator child
-//! together.
+//! An EVM RPC response is at most `MAX_EVM_RPC_RESPONSE_BYTES` on the mint
+//! signer and `MAX_BURN_RPC_RESPONSE_BYTES` on the burn signer.
+//! `Limits::check` counts one in the heap of a request. Reject-list entries
+//! are counted apart, in the heap of a burn (enclave and validator child
+//! together).
 //!
 //! The values here are the values of the image. The operator can change the
 //! frame, element and size limits at run time ([`crate::limits`]). A change
@@ -77,6 +76,7 @@
 //! - attestation documents (`attestation_verify::MAX_DOCUMENT_BYTES`),
 //! - fundsOut calldata (`max_funds_out_call_data_bytes`),
 //! - the EVM RPC CA certificate (`MAX_EVM_RPC_CA_DER_BYTES`),
+//! - EVM RPC responses (`EVM_RPC_RESPONSE_CAP`),
 //! - the `SetEndpoints` strings (`MAX_ENDPOINT_STRING_BYTES`),
 //! - an imported mnemonic, on `allow-seed-import` builds only,
 //! - headers (`max_headers_per_submit`).
