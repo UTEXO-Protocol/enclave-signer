@@ -300,6 +300,122 @@ fn no_broker_call_before_or_after_a_refused_set() {
     assert_eq!(connections.load(Ordering::SeqCst), 1);
 }
 
+/// SHA-256 of the DER in `tests/fixtures/evm_rpc_tls/ca_a.der.hex`.
+#[cfg(all(feature = "kms-persistence", feature = "mock-attestation"))]
+const CA_A_SHA256_HEX: &str = "58c6acf2c15d81e939016026ec90047f88282fb3bef4d19dd2a1ff893f2349a8";
+
+/// A seed broker that answers the two calls of a recovery: the credentials,
+/// then the stored `ciphertext`.
+#[cfg(all(feature = "kms-persistence", feature = "mock-attestation"))]
+fn broker_with(ciphertext: &[u8]) -> std::net::SocketAddr {
+    use base64::Engine;
+    use std::io::{Read, Write};
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let stored = base64::engine::general_purpose::STANDARD.encode(ciphertext);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.unwrap();
+            let mut prefix = [0; 4];
+            stream.read_exact(&mut prefix).unwrap();
+            let mut body = vec![0; u32::from_be_bytes(prefix) as usize];
+            stream.read_exact(&mut body).unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let reply = match request["op"].as_str() {
+                Some("credentials") => serde_json::json!({
+                    "access_key_id": "AKIDEXAMPLE",
+                    "secret_access_key": "secret",
+                    "session_token": "token",
+                }),
+                Some("load") => serde_json::json!({ "ciphertext": stored }),
+                other => panic!("unexpected broker call {other:?}"),
+            };
+            let reply = serde_json::to_vec(&reply).unwrap();
+            stream
+                .write_all(&(reply.len() as u32).to_be_bytes())
+                .unwrap();
+            stream.write_all(&reply).unwrap();
+        }
+    });
+    address
+}
+
+/// The seed of a launch decrypts only under the EVM RPC pin of that launch.
+/// So the host and the CA of the set must reach KMS: a recovery after the set
+/// sends them as the encryption context of its `Decrypt` request.
+#[cfg(all(feature = "kms-persistence", feature = "mock-attestation"))]
+#[test]
+fn the_rpc_pin_of_the_set_reaches_the_kms_decrypt_request() {
+    use aws_sdk_kms::config::SharedHttpClient;
+    use aws_smithy_http_client::test_util::{ReplayEvent, StaticReplayClient};
+    use aws_smithy_types::body::SdkBody;
+    use base64::Engine;
+
+    let seed = [42u8; 64];
+    let address = *crate::keys::KeyManager::from_seed(seed, bitcoin::Network::Regtest)
+        .unwrap()
+        .evm_address();
+    let ciphertext = [9u8; 100];
+    let decrypted = serde_json::json!({
+        "KeyId": KEY_ARN,
+        "EncryptionAlgorithm": "SYMMETRIC_DEFAULT",
+        "Plaintext": base64::engine::general_purpose::STANDARD.encode(seed),
+    });
+    let kms = StaticReplayClient::new(vec![ReplayEvent::new(
+        http::Request::builder()
+            .method("POST")
+            .uri("https://kms.eu-west-1.amazonaws.com/")
+            .body(SdkBody::empty())
+            .unwrap(),
+        http::Response::builder()
+            .status(200)
+            .header("content-type", "application/x-amz-json-1.1")
+            .body(SdkBody::from(decrypted.to_string()))
+            .unwrap(),
+    )]);
+    crate::seed_persistence::test_backend::set(
+        broker_with(&ciphertext),
+        SharedHttpClient::new(kms.clone()),
+    );
+
+    let ctx = awaiting(BuildContext::current());
+    let set = SetEndpointsRequest {
+        evm_rpc_host: "RPC.Member-One.Test".into(),
+        kms_expected_evm_address: hex::encode(address),
+        ..valid(1)
+    };
+    handle_set_endpoints(&ctx, set).unwrap();
+    let init = call(
+        &ctx,
+        Request::InitializeKey(InitializeKeyRequest::default()),
+    );
+    assert!(matches!(init, Response::InitializeKey(_)), "{init:?}");
+    assert!(ctx.state.is_initialized());
+
+    let request = kms.actual_requests().next().expect("one KMS request");
+    assert_eq!(
+        request.headers().get("x-amz-target"),
+        Some("TrentService.Decrypt")
+    );
+    let body: serde_json::Value =
+        serde_json::from_slice(request.body().bytes().expect("in-memory body")).unwrap();
+    assert_eq!(
+        body["CiphertextBlob"],
+        base64::engine::general_purpose::STANDARD.encode(ciphertext)
+    );
+    assert_eq!(
+        body["EncryptionContext"],
+        serde_json::json!({
+            "application": "utexo-enclave-signer",
+            "flow": "rgb-mint",
+            "seed_id": "seed-1",
+            "bitcoin_network": "regtest",
+            "evm_rpc_host": "rpc.member-one.test",
+            "evm_rpc_ca_sha256": CA_A_SHA256_HEX,
+        })
+    );
+}
+
 #[test]
 fn a_second_set_is_refused_and_the_first_values_stay() {
     let ctx = awaiting(BuildContext::current());

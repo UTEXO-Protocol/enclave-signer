@@ -217,6 +217,9 @@ approved keyset. The old PCRs must still be permitted by KMS and verifiers.
 Redeploy in recovery mode and verify the same full identity before restoring
 traffic. Do not overwrite the seed or bootstrap a replacement on recovery
 failure. Remove old PCR permissions only after the rollback window ends.
+If the seed is re-encrypted for the new image, the old image recovers only
+after the go-back steps in
+[Re-encrypt a seed under another context](kms-persistence.md#re-encrypt-a-seed-under-another-context).
 
 **Burn:** persistence means retaining compatible live donors, not a disk seed.
 Keep an old-image donor alive and out of candidate deployment. A new-image

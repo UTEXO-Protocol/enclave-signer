@@ -52,6 +52,9 @@ pub(super) fn handle_set_endpoints(
     let (evm_source, evm_rpc_tls) = crate::bootstrap::resolve_evm_data_source(tls);
     #[cfg(not(feature = "rgb-validation"))]
     let (evm_source, evm_rpc_tls) = (crate::policy::EvmDataSource::Disabled, None);
+    // The seed source binds the seed to the EVM RPC pin of this launch.
+    #[cfg(feature = "kms-persistence")]
+    let seed_evm_rpc = evm_rpc_tls.clone();
     let policy =
         SecurityPolicy::resolve(&ctx.build_ctx, &ctx.bridge_config, evm_source, evm_rpc_tls)
             .with_kms(endpoints.kms.clone())
@@ -67,7 +70,14 @@ pub(super) fn handle_set_endpoints(
     let seed_source = endpoints
         .kms
         .as_ref()
-        .map(crate::seed_persistence::PersistentSeed::new)
+        .map(|kms| {
+            let evm_rpc = seed_evm_rpc.ok_or_else(|| {
+                EnclaveError::InvalidRequest(
+                    "a KMS key needs the EVM RPC endpoint: the seed is bound to it".into(),
+                )
+            })?;
+            crate::seed_persistence::PersistentSeed::new(kms, evm_rpc)
+        })
         .transpose()?;
 
     // Unit tests cannot do the loopback binds and the /etc/hosts pin

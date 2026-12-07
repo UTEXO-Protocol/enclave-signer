@@ -67,8 +67,10 @@ code and its validation libraries, the compiled-in Bitcoin checkpoint, the
 pinned EVM RPC, and the Bridge contract with its governance. The enclave pins
 the Bridge address, not its code: an upgraded Bridge could emit false
 `FundsIn` events and so back mints that have no deposit. Mint seed recovery
-also trusts AWS KMS and its key policy. A public-Signet image also trusts the
-parent for its Bitcoin headers.
+also trusts AWS KMS, its key policy and the administrators of that key: a
+principal that can change the policy or re-encrypt a seed selects the EVM RPC
+endpoint of the signer. A public-Signet image also trusts the parent for its
+Bitcoin headers.
 
 **EVM RPC (accepted by design).** TLS ends inside the enclave and
 authenticates the configured host against the pinned CA. The host relay can
@@ -331,6 +333,17 @@ Endpoint approval is a deployment duty. The enclave checks no operator
 signature on these values. TLS authenticates the endpoint that the launch
 selected; it does not show that the operator approved it.
 
+A mint signer binds its seed to the EVM RPC endpoint. The KMS encryption
+context carries the EVM RPC host and the CA hash, and KMS decrypts a seed
+only under the context it was encrypted under
+([kms-persistence.md](kms-persistence.md)). So a host that launches the mint
+image with another host or CA gets no saved seed, whatever the policy of the
+image is. The key policy pins the two values, and that is where the endpoint
+is approved. A burn signer keeps no seed across a launch. It gets the seed of
+its cluster only from a clone donor, which requires the same policy
+commitment ([cloning.md](cloning.md)). A `Development` commitment holds no
+endpoint.
+
 ### Runtime limits and memory
 
 The operator can change the time, memory and size limits of a running
@@ -491,7 +504,8 @@ session. See the [phase diagram](diagrams/09-state-phase.md).
 
 **Upgrade.** A new image runs as a new enclave process, with measurements that
 must be approved before use. A mint signer recovers its seed through KMS when
-the key policy permits the new image. A burn signer on a new image cannot
+the key policy permits the new image and the encryption context of its
+launch ([kms-persistence.md](kms-persistence.md)). A burn signer on a new image cannot
 take the seed of an old image, because cloning needs equal PCR0, PCR1 and
 PCR2 ([cloning.md](cloning.md)). It makes a new seed, or it clones from
 another enclave of the new image.
@@ -803,7 +817,9 @@ deployed.
   pins with the intended deployment.
 - **Public Signet.** A public-Signet image attests `Development`, which
   commits no endpoint and no KMS value, so a compromised host can launch it
-  with its own endpoints. Its header checks skip proof of work, `nBits` and
+  with its own endpoints. A mint signer recovers no saved seed at such a
+  launch (section 3, launch values); a burn signer can still get a clone.
+  Its header checks skip proof of work, `nBits` and
   the signet challenge (section 7), so the host can also feed headers of its
   own. `attest-verify` and `verify-launch` refuse this policy. The stage
   profile (`build/profiles/stage-signet.sh`) pins Arbitrum One mainnet
