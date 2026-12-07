@@ -15,8 +15,9 @@ use super::assert_keeps_all_sats;
 use crate::error::{EnclaveError, Result};
 use crate::keys::KeyManager;
 
-/// Inputs a mint spends (F7).
-pub const MINT_INPUTS: usize = 1;
+/// Most fee inputs a mint may spend beside its right (F7). Each input can
+/// destroy the state it carries (`docs/mint-flow.md`, F7).
+pub const MAX_MINT_FEE_INPUTS: usize = 1;
 
 // The limits of the image, for the tests. `Limits` holds them and says why.
 #[cfg(test)]

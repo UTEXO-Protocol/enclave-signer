@@ -138,7 +138,7 @@ one of them and no fascia fails F4.
 | `GS_ISSUED_SUPPLY` | 2010 | Mint global: the units it issues. |
 | `MS_BEFORE_BLOCK` | 1003 | Mint metadata: the lock must be in an earlier EVM (L2) block. |
 | `RGB_CHAIN_ID` | 827166 | The bridge's id for the RGB network. Compiled in. |
-| `MINT_INPUTS` | 1 | Inputs of a mint (F7). |
+| `MAX_MINT_FEE_INPUTS` | 1 | Fee inputs a mint may spend beside its right (F7). |
 | `MAX_FEE_RATE_SAT_VB` | 200 | Maximum fee rate, over the unsigned size. |
 | `MAX_FEE_SATS` | 100,000 | Maximum fee. |
 | `MAX_FASCIA_BYTES` | 65,536 | Size of a fascia (F4). Compiled in, not a runtime limit. |
@@ -308,11 +308,17 @@ rules around it are the enclave's.
   carries state is still refused by the inspection, which pairs each
   assignment type with the kind of state it holds and gives an `OS_MINT` none
   (RR7).
-- **F7** The PSBT spends exactly one input (`MINT_INPUTS`), a Colored
-  key-path input of the enclave. So the UTXO of the right must pay the fee
-  and, for a witness mint, `MINT_WITNESS_SAT`. If that UTXO is too small for
-  the fee rate, rgb-lib adds a second input and F7 refuses the mint. The
-  bridge must refuse such a mint before `mint_begin`.
+- **F7** The PSBT spends 1 or 2 inputs: the UTXO of the right and at most
+  one fee input (`MAX_MINT_FEE_INPUTS`). Every input is a Colored key-path
+  input of the enclave. rgb-lib adds the fee input when the UTXO of the
+  right is too small for the fee and, for a witness mint,
+  `MINT_WITNESS_SAT`. This rule counts the inputs only: the enclave does not
+  see the RGB state on the fee input. A hostile host can name any Colored
+  UTXO of the enclave as the fee input, and the state on it that the mint
+  does not move is lost. One UTXO can hold more than one right, so one mint
+  can destroy several (accepted residual,
+  [tee-spec](tee-spec.md#10-known-limits), Spent state). No rate limit
+  applies: each such mint needs a real deposit (M6).
 - **Fee**:
   - not more than `MAX_FEE_SATS`;
   - not more than `MAX_FEE_RATE_SAT_VB` over the unsigned size, which the
@@ -552,13 +558,16 @@ What a refill does not check, and why that is safe:
 - **Spent state (accepted residual).** The mint signer does not see which
   RGB state an input holds. A hostile host can make it sign a refill whose
   inputs are any Colored UTXOs of the enclave (RR0, RR10). The state on them
-  is lost: up to two UTXOs, such as rights, per refill, with fees from the
-  enclave's Colored sats. The host cannot take a right: every new right is
-  the enclave's (RR9) and every sat stays (RR12). RR15 is an in-memory rate
-  per enclave process, not a total: at `MAX_REFILLS_PER_HOUR` the host can
-  destroy the rights of a full mint wallet within a day, and faster after a
-  relaunch or with a second replica. Minting then stops until the issuer
-  sends new rights.
+  that the refill does not move is lost, such as rights on the fee input or
+  state the wallet holds only once. The refill closes one right and makes at
+  least `MIN_REFILL_RIGHTS` (RR7, RR8), each on its own output, but the fee
+  input can hold several rights ([tee-spec](tee-spec.md#10-known-limits),
+  Spent state). The host cannot take a right:
+  every new right is the enclave's (RR9) and every sat stays (RR12). What
+  the host can drain is the free Colored UTXOs, one per refill, and their
+  sats as fees. A mint whose right cannot pay its fee alone needs one of
+  them as its fee input (F7). RR15 is an in-memory rate per enclave process, not a
+  total; a relaunch or a second replica makes it faster.
 - **Fees.** Each refill signature can burn at most the fee limits of Stage 3
   (RR13). RR15 bounds how many signatures an enclave makes in an hour.
 
