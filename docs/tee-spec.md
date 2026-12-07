@@ -90,8 +90,9 @@ tag.
 The burn signer reads no deposit. It derives each deposit id, and it reads
 the RPC only for a reject list.
 
-**Clock.** The deadline check, the SPV tip-age check, the header time rule,
-the header rate limit and the certificate checks read the system clock.
+**Clock.** The deadline check, the SPV tip-age and tip-height checks, the
+header time rule, the header rate limit and the certificate checks read the
+system clock.
 Inside Nitro this is the hypervisor clock, and the enclave uses no attested
 time. So the AWS hypervisor is trusted for coarse time, as it is for
 isolation. No request sets the clock. On Linux the enclave copies the
@@ -660,6 +661,10 @@ The mint signer checks no witness.
 7. **Freshness.** The chain tip must be at most `SPV_MAX_TIP_AGE_SECS` old
    and at most `SPV_MAX_TIP_FUTURE_SECS` in the future (two hours each). This
    checks timestamps. It does not prove that the parent sent the network tip.
+   On mainnet, the tip may also trail the height predicted from the
+   checkpoint time by at most `SPV_MAX_TIP_HEIGHT_LAG_BLOCKS` (2,500). This
+   refuses a fork of a BtcRelay tip stale for more than about 17 days,
+   longer if blocks came faster than every 10 minutes since the checkpoint.
 8. **Pins until the key is used.** The enclave records the hash and the
    required depth of each block that a check used. It checks both again while
    it holds the lock of the header chain, and keeps the lock until it has
@@ -847,6 +852,9 @@ deployed.
   (`EVM_CHAIN_ID=42161`), so its burn signers sign real mainnet releases: a
   compromised stage host can report forged burns and release up to the
   stage Bridge's outflow limits. The stage token must have no market value.
+- **Tip height lag.** The 2,500-block slack assumes a checkpoint under about
+  a year old. A larger hashrate drop than in 2021, or an older checkpoint,
+  refuses every burn until a new image ships.
 - **Test networks.** Testnet4 SPV is test-grade: a host can make
   min-difficulty blocks at almost no cost, and they count for depth and
   freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
