@@ -455,6 +455,10 @@ is a request of its own: a `Sign` request cannot reach this path.
   0 sat.
 - The fee limits of Stage 3 apply. An input whose size the enclave cannot
   estimate refuses the request.
+- At most `MAX_BTC_SIGNS_PER_HOUR` (12) requests in any sliding hour
+  return a signature. The count is in memory and per enclave, and a restart
+  resets it. A request that the checks refuse, or that signs no input, does
+  not count.
 
 The enclave derives ownership from its keys. There is no configured list of
 scripts. An output is the enclave's own when it is a BIP-86 key-path output
@@ -469,11 +473,13 @@ address each time, and its outputs carry this data.
 An enclave key in one Taproot leaf proves nothing about the rest of the
 tree, so no rule accepts it.
 
-There is no rate limit. Each limit bounds one request, and the change goes
-back to a vanilla output that the host can submit again. So a compromised
-host can turn the whole vanilla balance into fees, at most `MAX_FEE_SATS`
-per signature. It cannot pay an address outside the wallet. The bound on the
-sum belongs outside the enclave.
+No deposit backs a plain-BTC request, and the change goes back to a vanilla
+output that the host can submit again. So a compromised host can turn the
+vanilla balance into fees, at most `MAX_FEE_SATS` per signature and
+`MAX_BTC_SIGNS_PER_HOUR` signatures an hour per enclave process. A relaunch
+or a second replica makes that faster. It cannot pay an address outside the
+wallet. The limit can also lock the connector out for the rest of the hour
+([tee-spec](tee-spec.md#10-known-limits), SignBtc spending).
 
 ## 8. Rights refill (`SignRightsRefill`)
 

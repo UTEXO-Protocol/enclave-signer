@@ -99,7 +99,11 @@ pub struct EnclaveState {
 
     /// RR15: the rate limit on rights refills admitted past the cheap gate.
     #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
-    pub refill_rate: super::RefillRateLimit,
+    pub refill_rate: super::HourlyLimit,
+
+    /// The rate limit on plain-BTC requests admitted past their checks.
+    #[cfg(evm_to_rgb)]
+    pub btc_rate: super::HourlyLimit,
 
     /// Successful exports from this enclave process.
     /// A restart resets the count. The slot counter enforces the hard quota.
@@ -177,7 +181,9 @@ impl EnclaveState {
             replay_guard: NonceReplayGuard::default(),
             op_replay_guard: NonceReplayGuard::for_mint_operations(),
             #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
-            refill_rate: super::RefillRateLimit::default(),
+            refill_rate: super::HourlyLimit::new("rights refill", super::MAX_REFILLS_PER_HOUR),
+            #[cfg(evm_to_rgb)]
+            btc_rate: super::HourlyLimit::new("plain-BTC signing", super::MAX_BTC_SIGNS_PER_HOUR),
             seed_export_count: AtomicU64::new(0),
             seed_export_slots: AtomicU64::new(0),
             seed_export_soft_cap: export_cap_from_env(CLONE_EXPORT_SOFT_CAP_ENV),

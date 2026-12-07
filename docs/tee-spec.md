@@ -548,7 +548,8 @@ state the spent output holds. It then signs with the colored account.
   off unless the image sets `BTC_MAX_TOTAL_SATS`; a `Production` policy
   attests that switch. Each request must pay its
   outputs back into the custody of its inputs, within a value cap, an
-  unowned-sats budget and the fee policy
+  unowned-sats budget and the fee policy, and at most
+  `MAX_BTC_SIGNS_PER_HOUR` requests pass in any hour
   ([mint-flow.md](mint-flow.md#7-plain-btc-signbtc)).
 - **`SignRightsRefill`** signs the mint wallet's own send of one mint right
   to new rights. No deposit backs it, so its rule checks shape only: every
@@ -788,10 +789,16 @@ deployed.
   a day, faster after a relaunch or with a second replica. Minting stops
   until the issuer sends new rights
   ([mint-flow.md](mint-flow.md), section 8).
-- **SignBtc spending.** `SignBtc` has no total or rate limit. A compromised
-  host can submit the change again and again and turn the whole vanilla
-  balance into miner fees, at most `MAX_FEE_SATS` per signature. It cannot
-  pay an address outside the wallet ([mint-flow.md](mint-flow.md), section 7).
+- **SignBtc spending.** `SignBtc` has an hourly rate limit, not a total. A
+  compromised host can submit the change again and again and turn the
+  vanilla balance into miner fees, at most `MAX_FEE_SATS` per signature and
+  `MAX_BTC_SIGNS_PER_HOUR` signatures an hour per enclave process. It cannot
+  pay an address outside the wallet. The enclave does not check that an
+  input exists, and the attested key bundle publishes the vanilla account
+  key. So any caller that reaches the enclave can use up the hour with
+  self-paying PSBTs on made-up inputs, and the connector's own plain-BTC
+  requests, such as making UTXOs for refills, are refused until slots free
+  ([mint-flow.md](mint-flow.md), section 7).
 - **Replay guard.** The EVM -> RGB guard is in memory and per enclave. A
   restart, its expiry or another replica lets a second request through. M6
   is the bound (section 9).

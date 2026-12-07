@@ -205,6 +205,9 @@ pub(super) fn handle_sign_btc(ctx: &ServerContext, req: SignBtcRequest) -> Resul
                 .into(),
         ));
     }
+    // Counts only requests that would return a signature, so a request that
+    // signs nothing cannot use it up. A refused one drops its signature.
+    ctx.state.btc_rate.admit(std::time::Instant::now())?;
 
     tracing::info!(inputs_signed, "plain-BTC PSBT signed");
 
@@ -241,6 +244,9 @@ pub(super) fn handle_sign_raw_digest(
         })),
     })
 }
+
+#[cfg(all(test, feature = "rgb-validation", evm_to_rgb))]
+mod sign_btc_tests;
 
 #[cfg(all(test, feature = "rgb-validation", rgb_to_evm))]
 mod tests {
