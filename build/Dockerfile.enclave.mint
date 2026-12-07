@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # Mint signer enclave image: EVM -> RGB only (vsock + mint-signer).
 # Every dependency of the enclave workspace is public: the build takes no secret.
 # Example: docker build --build-arg RGB_ASSET_ID="$RGB_ASSET_ID" -f build/Dockerfile.enclave.mint .
@@ -40,7 +40,10 @@ ENV CARGO_INCREMENTAL=0 \
 # verifying the EVM lock, and signs create_utxo (`SignBtc`). It carries no
 # `fundsOut` release rule at all - the burn signer is Dockerfile.enclave.burn.
 # Two roles, two PCR0s, two seeds, two running enclaves.
-ARG ENCLAVE_FEATURES=vsock,mint-signer
+#
+# `kms-recipient` (implies `nsm-attestation` and `kms-persistence`) attests
+# with the NSM device and has KMS seal the seed to the enclave's one-use key.
+ARG ENCLAVE_FEATURES=vsock,kms-recipient,mint-signer
 RUN cargo build --release --locked --no-default-features --features "$ENCLAVE_FEATURES"
 
 
@@ -70,7 +73,7 @@ RUN --mount=type=bind,source=build/apt-snapshot-install.sh,target=/usr/local/bin
 
 WORKDIR /app
 COPY --from=builder /build/target/release/utexo-bridge-enclave /app/utexo-bridge-enclave
-COPY build/entrypoint.sh /app/entrypoint.sh
+COPY --chmod=0755 build/entrypoint.sh /app/entrypoint.sh
 
 RUN chmod +x /app/utexo-bridge-enclave /app/entrypoint.sh
 # Reject missing libraries or incompatible symbol versions before EIF conversion.

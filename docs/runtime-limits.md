@@ -42,8 +42,9 @@ values. `limits set --reset` goes back to the image values first. `limits reset`
 goes back to the image values. Each command prints the table of `limits show`.
 
 The next request uses the new values. A request that is in progress reads each
-limit when it needs it, so a change can reach it between two steps. Change the
-limits when the enclave is idle.
+limit when it needs it, so a change can reach it between two steps. A forwarder
+connection keeps the `io_idle_timeout_secs` it started with, and a new
+connection uses the new value. Change the limits when the enclave is idle.
 
 ## After a restart
 
@@ -82,10 +83,10 @@ checks them at launch.
 | Limit | Image | Lowest | Highest | Sets |
 |---|---|---|---|---|
 | `total_request_timeout_secs` | 90 | 10 | 86400 | Socket deadline of a request, from accept. |
-| `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one socket read or write. |
+| `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one read or write on a request socket. A forwarder also gives this time to a write that moves no byte, and to the second direction of a connection after the first has ended ([outbound connections](tee-spec.md#outbound-connections)). |
 | `first_bytes_timeout_secs` | 10 | 1 | 3600 | Time for the first bytes of an egress client. |
 | `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call. |
-| `max_reject_list_entries` | 18000 | 1 | 2^32 | Entries of a reject list. |
+| `max_reject_list_entries` | 10000 | 1 | 2^32 | Entries of a reject list. |
 | `reject_list_page_entries` | 1000 | 1 | 2^20 | Entries in one RPC call that reads a reject list. |
 | `max_message_bytes` | 25165824 | 1048576 | 2^32 - 1 | Size of one frame. |
 | `max_wire_elements` | 524288 | 1024 | 2^32 | Protobuf field occurrences in a request. |
@@ -121,19 +122,24 @@ refuses the request and changes nothing.
 - Each value must be in its range.
 - Each per-call timeout must be at most `total_request_timeout_secs`:
   `io_idle_timeout_secs`, `first_bytes_timeout_secs` and `evm_rpc_timeout_secs`.
-  The deadline does not stop a network call of the enclave, so a longer network
-  timeout lets one stalled call hold a worker past the deadline. With the image
-  timeouts, a deadline below 15 s also needs a lower `evm_rpc_timeout_secs`.
+  The EVM RPC calls of a sign request end 2 s before the deadline, which leaves
+  time to parse the last response. No other network call ends at the deadline,
+  so a longer timeout lets one stalled call hold a worker past it. With the
+  image timeouts, a deadline below 15 s also needs a lower
+  `evm_rpc_timeout_secs`.
 - `mint_replay_ttl_secs` must be above `total_request_timeout_secs`, so an entry
   outlives the request that made it.
 - The densest consignment at `max_consignment_bytes` must fit the heap of a frame
   (`enclave/src/memory.rs`). So a larger consignment needs a larger
   `max_message_bytes`.
-- A densest consignment and a reject list at `max_reject_list_entries` must fit
-  the heap of a frame together. At the image values, the list limit stops at about
-  18,300 entries. Each MiB less of `max_consignment_bytes` gives room for about
-  140,000 more entries.
-- Two dense PSBTs at `max_psbt_bytes` must fit the heap of a frame.
+- A densest consignment, a reject list at `max_reject_list_entries` and one EVM
+  RPC response must fit the heap of a frame together. At the image values, the
+  list limit stops at about 10,400 entries. Each MiB less of
+  `max_consignment_bytes` gives room for about 140,000 more entries.
+- Two dense PSBTs at `max_psbt_bytes` and one EVM RPC response at its size limit
+  must fit the heap of a frame.
+- A reject-list page must fit one EVM RPC response of the burn signer: at most
+  1,008 entries.
 - A release build must have enough usable memory for four requests at the new
   limits, a consignment scratch file for each request, on the burn signer a
   validator reserve for each request, and the baseline. rgb-lib reads a
@@ -162,6 +168,12 @@ Each page is one RPC call, and the calls use the time of the request deadline. A
 about a second for each page, a long list also needs a larger
 `total_request_timeout_secs`. `reject_list_page_entries` does not change what the
 enclave reads.
+
+The enclave refuses an EVM RPC response over a compiled-in size: 4 MiB on the
+mint signer (`MAX_EVM_RPC_RESPONSE_BYTES`), 256 KiB on the burn signer
+(`MAX_BURN_RPC_RESPONSE_BYTES`). An honest deposit receipt is far smaller; only
+a transaction that does little but emit events can reach it. 256 KiB holds a
+page of 1,000 entries or a block of about 3,800 transactions.
 
 ## The mint replay guard
 
@@ -258,13 +270,16 @@ These values also stay constants:
 
 - `WORKER_THREADS` and `MAX_QUEUED_CONNECTIONS`: the enclave sets up the accept
   loop at boot.
+- `MAX_CONNECTIONS` of `enclave/src/vsock_forwarder.rs`: the open connections of
+  one forwarder. The clients of the enclave stay far below it.
 - `MAX_RLP_DEPTH`: it keeps the decoder from using all of the stack.
 - `MAX_STORED_HEADERS`: at the mainnet block rate, the chain reaches it in about
   19 years.
 - The rates of the memory model (`memory.rs`). They describe the code of the
   image, so they change with the code.
 - Small fixed formats, such as a mnemonic, a KMS reply and an attestation document.
-- The KMS and seed recovery timeouts.
+- The KMS and seed recovery timeouts, and the connect timeout of the EVM RPC
+  client.
 
 ## The parent
 

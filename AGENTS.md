@@ -113,6 +113,12 @@ A behavior change is incomplete until its affected descriptions agree with it.
   "The enclave rejects an unknown selector."
 - Use the same term for the same thing. Distinguish the parent, listener,
   enclave, operator, RPC provider and verifier.
+- Name a thing by its exact name: the file path, workflow, image, crate,
+  function, setting or command as the code or the tool names it. A pointing
+  word such as "this", "those" or "there", or a general phrase such as "the
+  images", is fine only when the same or the previous sentence names the thing
+  and nothing else could fit. Name the thing again at the start of a new
+  paragraph, list item or section.
 - State what a check proves and what it does not prove. Avoid vague claims
   such as "secure", "trustless" or "fully verified" without their scope.
 - Explain abbreviations when needed. Keep exact identifiers, units and protocol

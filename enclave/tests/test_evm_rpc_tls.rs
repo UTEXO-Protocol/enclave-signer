@@ -18,6 +18,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use utexo_bridge_enclave::config::BridgeConfig;
 use utexo_bridge_enclave::framing;
+use utexo_bridge_enclave::networks::evm::capped_http::EVM_RPC_RESPONSE_CAP;
 #[cfg(evm_to_rgb)]
 use utexo_bridge_enclave::networks::evm::events::verify_funds_in_event;
 use utexo_bridge_enclave::networks::evm::events::{verify_rgb_funds_in, EvmReceiptProvider};
@@ -123,6 +124,44 @@ fn forged_receipt() -> String {
     )
 }
 
+/// The TLS server config of `leaf`: a certificate and its key, in PEM.
+fn tls_server((cert, key): (&str, &str)) -> Arc<rustls::ServerConfig> {
+    let cert = CertificateDer::from_pem_slice(cert.as_bytes()).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap();
+    Arc::new(
+        rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap(),
+    )
+}
+
+/// One HTTP request that a test server read.
+struct HttpRequest {
+    host: Option<String>,
+    body: Vec<u8>,
+}
+
+/// Reads one HTTP request; `None` if the body is incomplete.
+fn read_request(reader: &mut impl BufRead) -> Option<HttpRequest> {
+    let (mut len, mut host) = (0, None);
+    for line in reader.by_ref().lines().map_while(Result::ok) {
+        let lower = line.to_ascii_lowercase();
+        if let Some(v) = lower.strip_prefix("content-length:") {
+            len = v.trim().parse().unwrap();
+        }
+        if let Some(v) = lower.strip_prefix("host:") {
+            host = Some(v.trim().to_string());
+        }
+        if line.is_empty() || line == "\r" {
+            break;
+        }
+    }
+    let mut body = vec![0; len];
+    reader.read_exact(&mut body).ok()?;
+    Some(HttpRequest { host, body })
+}
+
 /// Answers JSON-RPC on loopback, over TLS with `leaf` when set. With
 /// `truncate` it sends half of each body and closes.
 fn serve(leaf: Option<(&str, &str)>, truncate: bool) -> u16 {
@@ -152,16 +191,7 @@ fn serve_chain(
 ) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let tls = leaf.map(|(cert, key)| {
-        let cert = CertificateDer::from_pem_slice(cert.as_bytes()).unwrap();
-        let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap();
-        Arc::new(
-            rustls::ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(vec![cert], key)
-                .unwrap(),
-        )
-    });
+    let tls = leaf.map(tls_server);
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let stream = stream.unwrap();
@@ -193,14 +223,7 @@ fn serve_hang() -> (u16, Arc<AtomicBool>) {
     let port = listener.local_addr().unwrap().port();
     let received = Arc::new(AtomicBool::new(false));
     let observed = received.clone();
-    let cert = CertificateDer::from_pem_slice(RPC_TEST.0.as_bytes()).unwrap();
-    let key = PrivateKeyDer::from_pem_slice(RPC_TEST.1.as_bytes()).unwrap();
-    let cfg = Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert], key)
-            .unwrap(),
-    );
+    let cfg = tls_server(RPC_TEST);
     std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         stream
@@ -208,17 +231,7 @@ fn serve_hang() -> (u16, Arc<AtomicBool>) {
             .unwrap();
         let conn = rustls::ServerConnection::new(cfg).unwrap();
         let mut reader = BufReader::new(rustls::StreamOwned::new(conn, stream));
-        let mut len = 0;
-        for line in reader.by_ref().lines().map_while(Result::ok) {
-            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                len = value.trim().parse().unwrap();
-            }
-            if line.is_empty() || line == "\r" {
-                break;
-            }
-        }
-        let mut body = vec![0; len];
-        reader.read_exact(&mut body).unwrap();
+        let body = read_request(&mut reader).unwrap().body;
         let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert!(request["method"].is_string());
         observed.store(true, Ordering::SeqCst);
@@ -234,15 +247,7 @@ fn serve_hang() -> (u16, Arc<AtomicBool>) {
 fn serve_redirect(target_port: u16) -> (u16, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let (cert, key) = RPC_TEST;
-    let cert = CertificateDer::from_pem_slice(cert.as_bytes()).unwrap();
-    let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap();
-    let cfg = Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert], key)
-            .unwrap(),
-    );
+    let cfg = tls_server(RPC_TEST);
     let requests = Arc::new(AtomicUsize::new(0));
     let observed = requests.clone();
     std::thread::spawn(move || {
@@ -253,21 +258,9 @@ fn serve_redirect(target_port: u16) -> (u16, Arc<AtomicUsize>) {
                 .unwrap();
             let conn = rustls::ServerConnection::new(cfg.clone()).unwrap();
             let mut tls = rustls::StreamOwned::new(conn, stream);
-            {
-                let mut reader = BufReader::new(&mut tls);
-                let mut len = 0;
-                for line in reader.by_ref().lines().map_while(Result::ok) {
-                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        len = v.trim().parse().unwrap();
-                    }
-                    if line.is_empty() || line == "\r" {
-                        break;
-                    }
-                }
-                let mut body = vec![0; len];
-                if reader.read_exact(&mut body).is_err() || body.is_empty() {
-                    continue;
-                }
+            match read_request(&mut BufReader::new(&mut tls)) {
+                Some(request) if !request.body.is_empty() => {}
+                _ => continue,
             }
             observed.fetch_add(1, Ordering::SeqCst);
             let _ = write!(
@@ -292,23 +285,11 @@ fn answer(
     finality_tag: EvmFinalityTag,
 ) {
     let mut reader = BufReader::new(stream);
-    let mut len = 0;
-    for line in reader.by_ref().lines().map_while(Result::ok) {
-        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap();
-        }
-        if let Some(v) = line.to_ascii_lowercase().strip_prefix("host:") {
-            HOSTS.lock().unwrap().push(v.trim().to_string());
-        }
-        if line.is_empty() || line == "\r" {
-            break;
-        }
-    }
-    let mut body = vec![0; len];
-    if reader.read_exact(&mut body).is_err() {
+    let Some(request) = read_request(&mut reader) else {
         return;
-    }
-    let Ok(body) = serde_json::from_slice::<serde_json::Value>(&body) else {
+    };
+    HOSTS.lock().unwrap().extend(request.host);
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(&request.body) else {
         return;
     };
     let id = &body["id"];
@@ -716,4 +697,78 @@ fn pinned_host_redirect_is_not_followed() {
         before,
         "production client followed the redirect"
     );
+}
+
+/// Answers each request with `result`, padded to `len` bytes; `chunked`
+/// omits Content-Length.
+fn serve_result(result: String, len: usize, chunked: bool) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let cfg = tls_server(RPC_TEST);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let conn = rustls::ServerConnection::new(cfg.clone()).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, stream);
+            let Some(request) = read_request(&mut BufReader::new(&mut tls)) else {
+                continue;
+            };
+            let id =
+                serde_json::from_slice::<serde_json::Value>(&request.body).unwrap()["id"].clone();
+            let head = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}"#);
+            let reply = format!("{head}{}}}", " ".repeat(len - head.len() - 1));
+            // The client may close the connection once it has read enough.
+            let _ = if chunked {
+                write!(
+                    tls,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                )
+                .and_then(|()| {
+                    for chunk in reply.as_bytes().chunks(64 * 1024) {
+                        write!(tls, "{:x}\r\n", chunk.len())?;
+                        tls.write_all(chunk)?;
+                        tls.write_all(b"\r\n")?;
+                    }
+                    tls.write_all(b"0\r\n\r\n")
+                })
+            } else {
+                write!(
+                    tls,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {len}\r\nConnection: close\r\n\r\n{reply}"
+                )
+            };
+        }
+    });
+    port
+}
+
+/// A response at the size limit is read, and one a byte over it is
+/// refused with the size error, with or without Content-Length.
+#[test]
+fn a_response_over_the_size_limit_is_refused() {
+    for chunked in [false, true] {
+        for (len, fits) in [
+            (EVM_RPC_RESPONSE_CAP, true),
+            (EVM_RPC_RESPONSE_CAP + 1, false),
+        ] {
+            let client = pinned_client(serve_result(forged_receipt(), len, chunked), CA_A_HEX);
+            let got = client
+                .get_transaction_receipt(&TX)
+                .map_err(|e| e.to_string());
+            if fits {
+                assert!(got.unwrap().is_some(), "chunked {chunked}");
+            } else {
+                let err = got.unwrap_err();
+                assert!(
+                    err.contains("response over MAX_EVM_RPC_RESPONSE_BYTES"),
+                    "chunked {chunked}: {err}"
+                );
+            }
+        }
+    }
 }

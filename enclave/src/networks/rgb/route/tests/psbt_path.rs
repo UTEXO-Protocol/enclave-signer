@@ -513,6 +513,87 @@ fn refuses_a_mint_beside_a_propagate_that_makes_two_rights_of_one() {
     assert_refuses_a_second_transition(&history, &made);
 }
 
+/// A propagate of `right` to `seal`: the move rgb-lib builds for a right of
+/// the UTXO a mint spends, to a seal of our choosing.
+fn right_moved_to(history: &mut History, right: Utxo, seal: BuilderSeal<GraphSeal>) -> Transition {
+    history
+        .transition("propagate")
+        .add_input(right.opout, AllocatedState::Void)
+        .unwrap()
+        .add_rights("mintRight", seal)
+        .unwrap()
+        .complete_transition()
+        .unwrap()
+}
+
+/// M9: a right is state the enclave must keep, so a side transition may not
+/// hand one to a seal the enclave cannot prove is its own output. The revealed
+/// seal names vout 1 of the depositor's tx, the vout number our own change
+/// sits on, so only the seal's txid keeps the right in the wallet. The blinded
+/// seal is the depositor's invoice, which names no output at all. Either way
+/// the signer has two transitions to read and refuses.
+#[test]
+fn refuses_a_mint_beside_a_right_moved_out_of_the_wallet() {
+    let revealed = GraphSeal::with_blinding(gen::outpoint(0xC0, 0).txid, 1u32, 0x7703);
+    let seals = [
+        (
+            "a revealed utxo of the depositor",
+            BuilderSeal::from(revealed),
+        ),
+        (
+            "the depositor's blinded seal",
+            BuilderSeal::Concealed(recipient()),
+        ),
+    ];
+    for (named, seal) in seals {
+        let (history, made) = mint_beside(|h, right| vec![right_moved_to(h, right, seal)]);
+        let err = mint_refusal(&destination(&made), &history);
+        assert!(
+            err.contains("neither a move of state to this enclave's own outputs"),
+            "{named}: {err}"
+        );
+    }
+}
+
+/// A mint on seed right 0 beside one transfer that closes seed rights 1 and 2,
+/// all three on the UTXO the mint spends. The transfer puts one right on our
+/// change and the other on `second`.
+fn mint_beside_two_rights_moved(second: BuilderSeal<GraphSeal>) -> (History, Made) {
+    let keys = fx::km();
+    let (mut history, rights) = seeded_to(&keys, &[1, 1, 1]);
+    let mint = mint_with(&mut history, rights[0], |mint| mint);
+    let moved = history
+        .transition("transfer")
+        .add_input(rights[1].opout, AllocatedState::Void)
+        .unwrap()
+        .add_input(rights[2].opout, AllocatedState::Void)
+        .unwrap()
+        .add_rights("mintRight", GraphSeal::with_blinded_vout(1u32, 0x7704))
+        .unwrap()
+        .add_rights("mintRight", second)
+        .unwrap()
+        .complete_transition()
+        .unwrap();
+    let made = committed_bundle(&mut history, vec![moved, mint], rights[0]);
+    (history, made)
+}
+
+/// M9 binds every seal of a side transition, not one of them. A transfer that
+/// keeps both of its rights on our change is a side transition, and the mint
+/// is signed. The same transfer with its second right on the depositor's
+/// blinded seal gives that right away behind the one it keeps, so the signer
+/// must read it and refuses.
+#[test]
+fn refuses_a_mint_beside_a_move_that_keeps_one_right_and_gives_one_away() {
+    let kept = BuilderSeal::from(GraphSeal::with_blinded_vout(1u32, 0x7705));
+    let (history, made) = mint_beside_two_rights_moved(kept);
+    assert_signs_the_mint(&history, &made);
+
+    let given_away = BuilderSeal::Concealed(recipient());
+    let (history, made) = mint_beside_two_rights_moved(given_away);
+    assert_refuses_a_second_transition(&history, &made);
+}
+
 /// A link right and units beside the right, each moved to the change by its
 /// own transition: two side transitions on one output, as rgb-lib builds a
 /// UTXO that holds several allocations.
