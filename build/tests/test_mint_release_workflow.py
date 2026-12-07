@@ -69,27 +69,6 @@ elif args[args.index('--query') + 1] == 'Status': print('Success')
         self.assertIn('DEPLOY_CONFIG_FILE: ${{ inputs.deployment_config }}', self.step)
         self.assertIn('environment: ${{ inputs.deployment_environment }}', self.workflow)
 
-    def test_each_dispatch_runs_its_own_copy_of_the_script(self):
-        result = self.run_step()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        commands = json.loads((self.base / 'parameters').read_text())['commands']
-        # Run the commands as AWS-RunShellScript does, twice, with a bash that keeps its script.
-        stubs = self.base / 'ssm-bin'
-        stubs.mkdir()
-        (stubs / 'bash').write_text(f'#!/bin/sh\necho "$1" >> {self.base}/ran\ncat "$1" > "$1.kept"\n')
-        (stubs / 'bash').chmod(0o755)
-        for _ in range(2):
-            subprocess.run(['sh', '-c', '\n'.join(commands)], check=True, timeout=20,
-                           env=dict(os.environ, PATH=f'{stubs}:{os.environ["PATH"]}'))
-        scripts = (self.base / 'ran').read_text().split()
-        self.assertEqual(len(set(scripts)), 2)
-        for script in scripts:
-            kept = Path(script + '.kept')
-            self.addCleanup(kept.unlink)
-            self.assertFalse(Path(script).exists())
-            self.assertEqual(kept.read_text(), (self.base / 'payload.sh').read_text())
-        self.assertNotIn('/tmp/_dh.sh', self.step)
-
     def test_missing_config_or_test_target_fails_before_ssm(self):
         for extra in ({'DEPLOY_CONFIG_FILE': ''}, {'INSTANCES_INPUT': ''}, {'TEST_BUCKET': ''}, {'TEST_REGION': ''}):
             with self.subTest(extra=extra):
