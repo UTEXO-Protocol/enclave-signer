@@ -342,19 +342,24 @@ fn rejects_net_amount_above_gross_minus_commission() {
         ..FakeEvm::default()
     };
     let e = verify(&p).unwrap_err().to_string();
-    assert!(e.contains("exceeds gross - commission"), "got: {e}");
+    assert!(
+        e.contains("netAmount (960) != gross - commission (950)"),
+        "got: {e}"
+    );
 }
 
-/// A lower net is correct for a fee-on-transfer token and is safe. It is
-/// accepted and logged, not refused.
+/// A mint issues exactly gross - commission (M5), and its deposit id hashes
+/// that amount, so a deposit that nets less, as a fee-on-transfer token does,
+/// backs no mint. The deposit check refuses it before any RGB work.
 #[cfg(evm_to_rgb)]
 #[test]
-fn accepts_net_amount_below_gross_minus_commission() {
+fn refuses_net_amount_below_gross_minus_commission() {
     let p = FakeEvm {
         receipt: Some(receipt_with(vec![bridge_log(op_id(7), 1000, 900, 50)], 100)),
         ..FakeEvm::default()
     };
-    assert!(verify(&p).is_ok());
+    let err = verify(&p).unwrap_err().to_string();
+    assert!(err.contains("netAmount (900)"), "{err}");
 }
 
 #[cfg(evm_to_rgb)]

@@ -178,6 +178,41 @@ fn v1_field_limits() {
     }
 }
 
+/// The account a release pays is the last 20 bytes of the padded recipient.
+/// A zero account is refused on each route, also when the whole word is not
+/// zero.
+#[test]
+fn v1_zero_account_fails() {
+    for (chain, eid, recipient) in [
+        // A zero recipient at each length that pads to a zero word: the
+        // Bridge and the LayerZero adapter revert a release to it.
+        (42161, 0, vec![0; 20]),
+        (1, 30101, vec![0; 20]),
+        (1, 30101, vec![0; 32]),
+        (1, 30101, vec![0; 1]),
+        // A TRON account of 20 zero bytes behind its 0x41 prefix, and an EVM
+        // address of zeros under a non-zero high word: each pays the zero
+        // account, though the whole word is not zero.
+        (728126428, 30420, [&[0x41][..], &[0; 20]].concat()),
+        (1, 30101, [&[0x01][..], &[0; 31]].concat()),
+    ] {
+        let (reason, rec) = v1(chain, eid, &recipient);
+        let err = resolve(&reason, Some(&rec)).unwrap_err().to_string();
+        assert!(
+            err.contains("zero account"),
+            "{chain} {eid} {recipient:?}: {err}"
+        );
+    }
+}
+
+/// The Bridge reverts a release to the zero address, so a V0 burn that
+/// names it is refused before it is signed.
+#[test]
+fn v0_zero_address_fails() {
+    let err = resolve(&[0u8; 32], None).unwrap_err().to_string();
+    assert!(err.contains("zero account"), "{err}");
+}
+
 /// `sign.rs` builds the record from the wire type. Every field differs in
 /// this vector, so a swapped or dropped field changes the hash.
 #[test]
