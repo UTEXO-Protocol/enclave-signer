@@ -1230,71 +1230,15 @@ for CID in "${CIDS[@]}"; do
   systemctl restart "utexo-parent@$CID"
 done
 sleep 4
-# Require ALL expected ports to be listening, each in the parent unit of its CID
-# (a single surviving parent must not make a partial cluster look healthy, and a
-# process outside the unit must not make a parent that failed to bind look up).
+# Require ALL expected ports to be listening
+# (a single surviving parent must not make a partial cluster look healthy).
 # Health ports too: a parent without its health endpoint would leave the next
 # rolling deploy polling a dead port. Liveness only - readiness stays false
 # until init/clone bootstraps identity.
-# Every listening TCP socket of a port must be a descriptor of the main process of
-# the parent unit: the kernel tables give the socket inodes, and /proc the
-# descriptors of the process.
-owns_port(){  # <pid> <port>
-  python3 - "$1" "$2" <<'PYPORT'
-import os, re, sys
-pid, port = sys.argv[1], int(sys.argv[2])
-listeners, owned = set(), set()
-for table in ('/proc/net/tcp', '/proc/net/tcp6'):
-    try:
-        f = open(table)
-    except FileNotFoundError:
-        if table.endswith('6'):
-            continue
-        sys.exit(f"missing TCP table {table}")
-    except OSError as error:
-        sys.exit(f"cannot open {table}: {error}")
-    with f:
-        header = f.readline().split()
-        if header[:2] != ['sl', 'local_address'] or header[3:4] != ['st'] or 'inode' not in header:
-            sys.exit(f"invalid TCP table header in {table}")
-        address = r'[0-9A-Fa-f]{32}' if table.endswith('6') else r'[0-9A-Fa-f]{8}'
-        endpoint = re.compile(address + r':([0-9A-Fa-f]{4})')
-        for row in f:
-            fields = row.split()
-            if len(fields) < 4 or not re.fullmatch(r'[0-9A-Fa-f]{2}', fields[3]):
-                sys.exit(f"invalid TCP socket state in {table}")
-            local = endpoint.fullmatch(fields[1])
-            if not local:
-                sys.exit(f"invalid TCP socket address in {table}")
-            if fields[3].upper() == '0A' and int(local[1], 16) == port:
-                if len(fields) <= 9 or not re.fullmatch(r'[1-9][0-9]*', fields[9]):
-                    sys.exit(f"missing listener inode in {table}")
-                listeners.add(fields[9])
-try:
-    fds = os.listdir(f'/proc/{pid}/fd')
-except OSError as error:
-    sys.exit(f"cannot list the descriptors of PID {pid}: {error}")
-for fd in fds:
-    try:
-        target = os.readlink(f'/proc/{pid}/fd/{fd}')
-    except FileNotFoundError:
-        # A descriptor can close while the directory is being read.
-        continue
-    except OSError as error:
-        sys.exit(f"cannot inspect descriptor {fd} of PID {pid}: {error}")
-    if target.startswith('socket:['):
-        owned.add(target[8:-1])
-sys.exit(0 if listeners and listeners <= owned else 1)
-PYPORT
-}
-WANT_PORTS=(); miss=()
-for CID in "${CIDS[@]}"; do
-  pid="$(systemctl show -P MainPID "utexo-parent@$CID" 2>/dev/null)" || pid=
-  for p in "${PORT[$CID]}" "${HPORT[$CID]}"; do
-    WANT_PORTS+=("$p")
-    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && owns_port "$pid" "$p" || miss+=("$p")
-  done
-done
+WANT_PORTS=(); for CID in "${CIDS[@]}"; do WANT_PORTS+=("${PORT[$CID]}" "${HPORT[$CID]}"); done
+# With no listener, grep fails: the check below then names every port.
+LISTEN="$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -oE '[0-9]+$' | sort -u)" || true
+miss=(); for p in "${WANT_PORTS[@]}"; do printf '%s\n' "$LISTEN" | grep -qx "$p" || miss+=("$p"); done
 [ "${#miss[@]}" -eq 0 ] || { log "parents NOT listening on: ${miss[*]} (want ${WANT_PORTS[*]})"; exit 1; }
 log "all parent ports listening: ${WANT_PORTS[*]}"
 

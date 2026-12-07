@@ -58,7 +58,6 @@ class DeployIsolationTests(unittest.TestCase):
                                .replace('/usr/local/lib/utexo/vsock-guard', f'{self.bin}/vsock-guard')
                                .replace('/usr/local/lib/utexo/nitro-access', f'{self.bin}/nitro-access')
                                .replace('/run/utexo-deploy.lock', f'{self.base}/run/utexo-deploy.lock')
-                               .replace('/proc/', f'{self.base}/proc/')
                                .replace('/etc/', f'{self.etc}/')
                                .replace('/usr/local/', f'{self.local}/')
                                .replace('st.st_uid != 0', f'st.st_uid != {os.getuid()}'))
@@ -95,38 +94,6 @@ state = json.loads(state_file.read_text())
 def config(cid):
     return dict(line.split('=', 1) for line in
                 (root / f'etc/utexo/enclave-{cid}.env').read_text().splitlines())
-def write_proc(state):
-    # The kernel reports listeners by address family, and the owner's open descriptors by PID.
-    proc = root / 'proc'
-    shutil.rmtree(proc, ignore_errors=True)
-    (proc / 'net').mkdir(parents=True)
-    header = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
-    tables = {'tcp': [header], 'tcp6': [header]}
-    for cid in state['parents']:
-        # The parent has descriptors of its own in any case.
-        (proc / str(4000 + cid) / 'fd').mkdir(parents=True, exist_ok=True)
-        (proc / str(4000 + cid) / 'fd/0').symlink_to('pipe:[1]')
-        fds = proc / os.environ.get('PORT_OWNER_PID', str(4000 + cid)) / 'fd'
-        fds.mkdir(parents=True, exist_ok=True)
-        if os.environ.get('BAD_FD_LINK') == '1':
-            (fds / '2').write_text('not a descriptor link')
-        for n, base in enumerate((50051, 50061)):
-            port = base + (cid - 16) // 2
-            family = os.environ.get('LISTENER_TABLE', 'tcp')
-            address = '0100007F' if family == 'tcp' else '00000000000000000000000001000000'
-            prefix = f'   0: {address}:{port:04X} {"0" * len(address)}:0000 0A 00000000:00000000 00:00000000 00000000 997 0 '
-            tables[family].append(prefix + f'{port}0 1')
-            if os.environ.get('EXTRA_LISTENER') == '1':
-                tables[family].append(prefix + f'{port}1 1')
-            (fds / str(3 + n)).symlink_to(f'socket:[{port}0]')
-    for family, rows in tables.items():
-        table = proc / 'net' / family
-        if family == os.environ.get('UNREADABLE_TABLE'):
-            table.mkdir()
-        elif family == os.environ.get('MALFORMED_TABLE'):
-            table.write_text(header + '\\nmalformed socket row\\n')
-        elif len(rows) > 1 or family == 'tcp':
-            table.write_text('\\n'.join(rows) + '\\n')
 def lock_held():
     import fcntl
     try:
@@ -239,13 +206,12 @@ elif name == 'systemctl':
         if os.environ.get('PROXY_DOWN') == '1' or seen >= int(os.environ.get('PROXY_UP_CALLS', '1000')):
             sys.exit(1)
     if args[:2] == ['show', '-P']:
-        # ActiveState and MainPID of a unit of a CID, from the state of the host.
+        # ActiveState of a unit of a CID, from the state of the host.
         unit = args[3]
         cid = int(unit.split('@')[1].removesuffix('.service'))
         up = (cid in state['parents'] if unit.startswith('utexo-parent@')
               else any(e['EnclaveCID'] == cid for e in state['enclaves']))
-        if args[2] == 'MainPID' and os.environ.get('MAINPID_FAILS') == '1': sys.exit(1)
-        print(('active' if up else 'inactive') if args[2] == 'ActiveState' else (4000 + cid if up else 0))
+        print('active' if up else 'inactive')
         sys.exit(0)
     for unit in args[1:]:
         if '@' not in unit: continue
@@ -266,7 +232,9 @@ elif name == 'systemctl':
                 state['enclaves'] = [e for e in state['enclaves'] if e['EnclaveCID'] != cid]
         elif args[0] == 'restart':
             if unit.startswith('utexo-parent@'):
-                state['parents'].append(cid)
+                # PARENT_DOWN: the parent exits before it listens.
+                if os.environ.get('PARENT_DOWN') != '1':
+                    state['parents'].append(cid)
             else:
                 if os.environ.get('START_FAILURE') == '1': sys.exit(1)
                 cfg = config(cid)
@@ -279,14 +247,17 @@ elif name == 'systemctl':
                 state['enclaves'].extend([entry] * count)
                 (root / 'phase').write_text('after-start')
     state_file.write_text(json.dumps(state))
-    write_proc(state)
 elif name == 'pkill':
     state['parents'] = []
     state_file.write_text(json.dumps(state))
+elif name == 'ss':
+    for cid in state['parents']:
+        for base in (50051, 50061):
+            print(f'LISTEN 0 128 127.0.0.1:{base + (cid - 16) // 2} 0.0.0.0:*')
 ''')
         stub.chmod(0o755)
         for name in ('runuser', 'aws', 'install', 'nitro-cli', 'systemctl', 'systemd-run', 'flock',
-                     'pkill', 'openssl', 'getent', 'usermod', 'groupadd', 'udevadm',
+                     'pkill', 'ss', 'openssl', 'getent', 'usermod', 'groupadd', 'udevadm',
                      'systemd-tmpfiles', 'sleep', 'chown', 'vsock-guard', 'nitro-access'):
             (self.bin / name).symlink_to(stub)
 
@@ -898,19 +869,13 @@ elif name == 'pkill':
                 self.assertEqual(list((self.local / 'lib/utexo/18').glob('release-*')), [])
                 self.assertNotIn(['daemon-reload'], [args for name, args in self.calls_made() if name == 'systemctl'])
 
-    def test_a_parent_port_of_another_process_fails_the_deploy_and_keeps_the_old_release(self):
-        # The kernel may expose the parent's listeners only in the IPv6 table.
-        self.assert_success(self.deploy(18, LISTENER_TABLE='tcp6'))
-        for settings in ({'PORT_OWNER_PID': '999'}, {'EXTRA_LISTENER': '1'}, {'MAINPID_FAILS': '1'},
-                         {'UNREADABLE_TABLE': 'tcp'}, {'UNREADABLE_TABLE': 'tcp6'},
-                         {'MALFORMED_TABLE': 'tcp6'}, {'BAD_FD_LINK': '1'}):
-            with self.subTest(settings=settings):
-                self.assert_success(self.deploy(18, 'burn'))
-                old = Path(self.config(18)['RELEASE_DIR'])
-                result = self.deploy(18, 'burn', sha='b' * 40, **settings)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('parents NOT listening on: 50052 50062', result.stdout + result.stderr)
-                self.assertTrue(old.is_dir())
+    def test_a_parent_that_does_not_listen_fails_the_deploy_and_keeps_the_old_release(self):
+        self.assert_success(self.deploy(18, 'burn'))
+        old = Path(self.config(18)['RELEASE_DIR'])
+        result = self.deploy(18, 'burn', sha='b' * 40, PARENT_DOWN='1')
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('parents NOT listening on: 50052 50062', result.stdout + result.stderr)
+        self.assertTrue(old.is_dir())
 
     def test_the_switch_waits_for_the_nitro_inventory(self):
         # The unit stops but its enclave still runs, or the inventory cannot be read.

@@ -85,10 +85,8 @@ the artifacts of that commit from S3.
   and Nitro confirms that the selected enclave is absent. A failed check
   keeps the staged release out of service.
 - After startup, the deploy checks the selected enclave's identity, state
-  and PCR0. Debug mode skips the PCR0 comparison. It checks that the main
-  process of the parent unit owns every TCP listener on its gRPC and health
-  ports. An unreadable socket table fails this check. After both checks pass,
-  it removes superseded releases and legacy RPC copies for this CID, while
+  and PCR0. Debug mode skips the PCR0 comparison. It checks that the gRPC and
+  health ports of the parent listen. After both checks pass, it removes superseded releases and legacy RPC copies for this CID, while
   preserving files explicitly named in the deployment configuration and the
   releases containing those files.
 - It checks its inputs before it changes a service: the `utexo` user, the
