@@ -440,6 +440,22 @@ class ImageInputsTests(unittest.TestCase):
                 self.assertRegex(text, r'(?m)^\s*SPV_MIN_CONFIRMATIONS=3\b')
                 self.assertNotRegex(text, r'(?m)^ARG (EVM_FINALITY_TAG|SPV_MIN_CONFIRMATIONS)\b')
 
+    def test_eif_recipes_pin_the_frontend_and_base_images_by_digest(self):
+        for recipe in RGB_RECIPES:
+            text = (ROOT / 'build' / recipe).read_text()
+            with self.subTest(recipe=recipe):
+                self.assertRegex(text.splitlines()[0], r'^# syntax=\S+@sha256:[0-9a-f]{64}$')
+                for image in re.findall(r'(?m)^FROM\s+(\S+)', text):
+                    self.assertRegex(image, r'@sha256:[0-9a-f]{64}$')
+
+    def test_eif_recipes_set_the_mode_of_each_host_file(self):
+        # Without --chmod a copied host file keeps the mode the host's umask gave it.
+        for recipe in RGB_RECIPES:
+            runtime = re.split(r'(?m)^FROM ', (ROOT / 'build' / recipe).read_text())[-1]
+            for copy in re.findall(r'(?m)^COPY .*$', runtime):
+                with self.subTest(recipe=recipe, copy=copy):
+                    self.assertTrue('--from=' in copy or '--chmod=' in copy)
+
     def test_the_burn_recipe_sends_gas_to_the_multisig_proxy(self):
         # Every release calls the MultisigProxy, not the FundsIn contract.
         text = (ROOT / 'build' / 'Dockerfile.enclave.burn').read_text()

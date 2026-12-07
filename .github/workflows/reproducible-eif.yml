@@ -1,0 +1,107 @@
+name: "Reproducible EIF"
+
+# Builds the mint and burn EIFs twice, a standard and a varied build, each on a
+# fresh runner with the tools in build/toolchain.json, and fails when PCR0, PCR1
+# or PCR2 of the standard and varied builds differ. The varied build checks the
+# source out at another path with group-writable files. RGB_ASSET_ID and
+# KMS_ALLOWED_ACCOUNT_IDS are test values, the same in the standard and varied
+# builds.
+
+on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reproducible-eif-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.role }}, ${{ matrix.builder }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [mint, burn]
+        builder: [standard, varied]
+        include:
+          - builder: standard
+            source: "."
+          - builder: varied
+            source: other/checkout
+    env:
+      DOCKERFILE: Dockerfile.enclave.${{ matrix.role }}
+      EIF_NAME: utexo-bridge-enclave-${{ matrix.role }}.eif
+      IMAGE_TAG: utexo-bridge-enclave-${{ matrix.role }}:latest
+      RGB_ASSET_ID: rgb:reproducible-eif-check
+      KMS_ALLOWED_ACCOUNT_IDS: "000000000000"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+          path: ${{ matrix.source }}
+
+      - name: Select the output directory
+        run: echo "OUT_DIR=$RUNNER_TEMP/eif" >> "$GITHUB_ENV"
+
+      - name: Make the source group-writable
+        if: matrix.builder == 'varied'
+        working-directory: ${{ matrix.source }}
+        run: chmod -R g+w .
+
+      - name: Install pinned builder
+        working-directory: ${{ matrix.source }}
+        run: python3 build/prepare-ci-builder.py build/toolchain.json
+
+      - name: Verify and record builder tools
+        working-directory: ${{ matrix.source }}
+        run: python3 build/toolchain.py record build/toolchain.json "$OUT_DIR"
+
+      - name: Build EIF + measurements
+        working-directory: ${{ matrix.source }}
+        run: ./build/build-enclave.sh
+
+      - name: Record image layers
+        working-directory: ${{ matrix.source }}
+        run: python3 build/eif-reproducibility.py layers "$IMAGE_TAG" "$OUT_DIR/layers.json"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reproducible-eif-${{ matrix.role }}-${{ matrix.builder }}
+          path: |
+            ${{ env.OUT_DIR }}/PCR.json
+            ${{ env.OUT_DIR }}/layers.json
+            ${{ env.OUT_DIR }}/builder-info.json
+          if-no-files-found: error
+          retention-days: 14
+
+  compare:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: reproducible-eif-*
+          path: builds
+
+      - name: Compare PCRs of the two builds
+        run: |
+          status=0
+          for role in mint burn; do
+            echo "== $role"
+            python3 build/eif-reproducibility.py compare \
+              "builds/reproducible-eif-$role-standard" "builds/reproducible-eif-$role-varied" || status=1
+          done
+          exit "$status"

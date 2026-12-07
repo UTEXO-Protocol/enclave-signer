@@ -155,11 +155,11 @@ they do not replace the EIF release/deployment workflows.
 The recipes and builder profile pin the inputs below to support reproducing
 PCR0, PCR1 and PCR2 from the same commit and measured inputs. Confirm matching
 measurements with independent builds before approving them. Every source of the
-enclave workspace is public, so a rebuild needs no credential. No CI job
-compares two builds.
+enclave workspace is public, so a rebuild needs no credential.
 
 - the Rust toolchain, and the dependencies through `--locked`;
-- both base images, by digest, in both EIF recipes;
+- both base images and the Dockerfile frontend, by digest, in both EIF
+  recipes;
 - the OS packages, from a signed Debian snapshot named in each recipe. APT
   checks the repository signatures; its expiry check is off, because a fixed
   snapshot stays in use after its metadata expires;
@@ -171,6 +171,18 @@ compares two builds.
 - `nitro-cli` and its kernel and init blobs, by source commit in that profile. PCR0 and
   PCR1 depend on them, so a local rebuild must use the same version and
   blobs.
+
+**CI check.** For a pull request that changes more than documentation,
+[`reproducible-eif.yml`](../.github/workflows/reproducible-eif.yml) builds the
+mint and burn EIFs twice, a `standard` build and a `varied` build, each on a
+fresh GitHub-hosted Ubuntu 22.04 runner with the tools in
+`build/toolchain.json`. `reproducible-eif.yml` fails when PCR0, PCR1 or PCR2 of
+the `standard` and `varied` builds differ. The `varied` build checks the source
+out at another path with group-writable files. On a mismatch,
+`build/eif-reproducibility.py` lists the image layers and files that differ.
+The `standard` and `varied` builds run on one runner type with a test asset id
+and a test KMS account, so a pass of `reproducible-eif.yml` does not replace an
+independent build.
 
 Limits:
 
