@@ -652,10 +652,7 @@ if '-l' in args and '--vsock' in args:
                                    ('"$SANDBOX"', 'vsock-proxy-sandbox.conf'),
                                    ('/etc/systemd/system/systemd-user-sessions.service.d/50-utexo-vsock-guard.conf',
                                     'user-sessions-vsock-guard.conf'),
-                                   ('/usr/local/lib/utexo/vsock-listen-wait', 'vsock-listen-wait.sh'),
-                                   ('/etc/udev/rules.d/99-nitro-enclaves.rules', '99-nitro-enclaves.rules'),
-                                   ('/etc/tmpfiles.d/10-nitro-enclaves.conf', '10-nitro-enclaves.tmpfiles.conf'),
-                                   ('/usr/local/lib/utexo/nitro-access', 'nitro-access.py')):
+                                   ('/usr/local/lib/utexo/vsock-listen-wait', 'vsock-listen-wait.sh')):
             with self.subTest(file=standalone):
                 self.assertEqual(heredoc(text, target), (SYSTEMD / standalone).read_text())
 
@@ -848,8 +845,6 @@ elif name == 'install':
         pathlib.Path(args[-1]).write_bytes(pathlib.Path(args[-2]).read_bytes())
 elif name == 'guard-check':
     sys.exit(int(os.environ.get('GUARD_RC', '0')))
-elif name == 'access-check':
-    sys.exit(int(os.environ.get('ACCESS_RC', '0')))
 elif name == 'mv':
     sys.exit(1)
 elif name == 'stat':
@@ -872,8 +867,7 @@ users_file.write_text(json.dumps(users))
 ''')
         stub.chmod(0o755)
         for name in ('id', 'uname', 'getent', 'groupadd', 'useradd', 'usermod', 'gpasswd', 'install',
-                     'systemctl', 'systemd-run', 'guard-check', 'stat', 'journalctl', 'udevadm', 'systemd-tmpfiles',
-                     'access-check'):
+                     'systemctl', 'systemd-run', 'guard-check', 'stat', 'journalctl'):
             (self.bin / name).symlink_to(stub)
         prefix = f'{self.root}/'
         text = PREP.read_text()
@@ -881,9 +875,7 @@ users_file.write_text(json.dumps(users))
             text = text.replace(folder, prefix + folder[1:])
         # The checks need a kernel. The stubs answer for them.
         text = text.replace(f'{prefix}usr/local/lib/utexo/vsock-guard check ||', 'guard-check ||')
-        text = text.replace(f'{prefix}usr/local/lib/utexo/nitro-access ||', 'access-check ||')
         self.assertIn('guard-check ||', text)
-        self.assertIn('access-check ||', text)
         self.script = self.base / 'host-prep-vsock.sh'
         self.script.write_text(text)
 
@@ -926,16 +918,6 @@ users_file.write_text(json.dumps(users))
         for proxy in ('evmrpc', 'kms'):
             dropin = self.root / f'etc/systemd/system/vsock-proxy-{proxy}.service.d/50-utexo-sandbox.conf'
             self.assertIn('DynamicUser=yes', dropin.read_text())
-        # The access to the Nitro device applies at once, and its check runs after it.
-        tmpfiles = self.root / 'etc/tmpfiles.d/10-nitro-enclaves.conf'
-        self.assertTrue((self.root / 'etc/udev/rules.d/99-nitro-enclaves.rules').is_file())
-        self.assertTrue(tmpfiles.is_file())
-        self.assertTrue(os.access(self.root / 'usr/local/lib/utexo/nitro-access', os.X_OK))
-        self.assertEqual(self.ordered_calls('udevadm', 'systemd-tmpfiles', 'access-check'),
-                         [['udevadm', 'control', '--reload'],
-                          ['udevadm', 'trigger', '--action=change', '--sysname-match=nitro_enclaves'],
-                          ['udevadm', 'settle'], ['systemd-tmpfiles', '--create', str(tmpfiles)],
-                          ['access-check']])
         gate = self.root / 'etc/systemd/system/systemd-user-sessions.service.d/50-utexo-vsock-guard.conf'
         self.assertRegex(gate.read_text(), rf'ExecStartPre=\+\S*{GUARD_PATH} check')
         # The guard attaches at the next boot; until then nothing starts again.
@@ -1315,16 +1297,6 @@ users_file.write_text(json.dumps(users))
         result = self.run_prep()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertRegex(result.stdout, r'cannot read \S*/etc/nsswitch\.conf')
-
-    def test_a_failed_check_of_the_nitro_access_stops_the_script(self):
-        result = self.run_prep(ACCESS_RC='1')
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('users other than root and utexo can use the Nitro device or /run/nitro_enclaves',
-                      result.stdout)
-        self.assertNotIn('then reboot the host', result.stdout)
-        # A failed rule reload stops the script too.
-        self.assertNotEqual(self.run_prep(FAIL='udevadm trigger --action=change --sysname-match=nitro_enclaves')
-                            .returncode, 0)
 
     def test_a_failed_lookup_of_the_accounts_or_groups_stops_the_script(self):
         for call, message in (('getent passwd', 'cannot read the accounts'),

@@ -324,12 +324,6 @@ getent group ne | cut -d: -f4 | tr ',' '\n' | grep -qx utexo || {
   log "FATAL: the vsock guard does not run. Prepare the host with deploy/host-prep-vsock.sh (docs/operations.md, Vsock access)"
   exit 1
 }
-# deploy/host-prep-vsock.sh lets only root and utexo use the Nitro device and
-# reach the sockets of the enclaves.
-/usr/local/lib/utexo/nitro-access || {
-  log "FATAL: users other than root and utexo can use the Nitro device or /run/nitro_enclaves. Prepare the host with deploy/host-prep-vsock.sh (docs/operations.md, Vsock access)"
-  exit 1
-}
 
 # Each launch sends the runtime limits file from the enclave unit. When the unit
 # cannot read the file, the enclave keeps the image values. Stop here instead,
@@ -501,10 +495,27 @@ log "PCR0 (manifest) = $MAN_PCR"
 
 # --- 4. stage the files of the units ---------------------------------------
 # Nothing that the units read changes before they stop: each file goes to a new
-# name next to its path, and step 5 renames them. deploy/host-prep-vsock.sh
-# installs the rules of the Nitro device and of /run/nitro_enclaves.
+# name next to its path, and step 5 renames them.
 log "staging the files of CID $ENCLAVE_CID"
 install -d /etc/utexo
+
+# udev: give the `ne` group the Nitro device on every boot.
+cat > /etc/udev/rules.d/99-nitro-enclaves.rules <<'EOF'
+# Give the `ne` group access to the Nitro device on every boot. utexo is the only
+# member of ne (deploy/host-prep-vsock.sh).
+KERNEL=="nitro_enclaves", GROUP="ne", MODE="0660"
+EOF
+
+# tmpfiles: recreate /run/nitro_enclaves on boot (tmpfs is wiped each boot).
+cat > /etc/tmpfiles.d/10-nitro-enclaves.conf <<'EOF'
+# Recreate the Nitro runtime dir on boot (tmpfs /run is wiped each boot).
+# nitro-cli writes here; without it run/terminate-enclave fail (E19).
+d /run/nitro_enclaves 0770 root ne -
+EOF
+
+# apply udev + tmpfiles now (so this run doesn't depend on a reboot).
+udevadm control --reload && udevadm trigger --subsystem-match=misc 2>/dev/null || true
+systemd-tmpfiles --create /etc/tmpfiles.d/10-nitro-enclaves.conf || true
 
 # env files (host-specific values; not in the repo). The enclave env names the
 # release with its EVM RPC CA and private path, and keeps the EVM RPC host and

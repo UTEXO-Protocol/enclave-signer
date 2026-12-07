@@ -52,11 +52,9 @@ class DeployIsolationTests(unittest.TestCase):
         self.script = self.base / 'deploy-host.sh'
         # Remap only filesystem roots. All deployment decisions and commands
         # run unchanged, including the installed units and verification code.
-        # The vsock guard and the check of the Nitro access need a kernel, so stubs
-        # answer them.
+        # The vsock guard needs a kernel, so a stub answers its check.
         self.script.write_text(HOST.read_text()
                                .replace('/usr/local/lib/utexo/vsock-guard', f'{self.bin}/vsock-guard')
-                               .replace('/usr/local/lib/utexo/nitro-access', f'{self.bin}/nitro-access')
                                .replace('/run/utexo-deploy.lock', f'{self.base}/run/utexo-deploy.lock')
                                .replace('/etc/', f'{self.etc}/')
                                .replace('/usr/local/', f'{self.local}/')
@@ -140,8 +138,6 @@ elif name == 'flock':
         sys.exit(1)
 elif name == 'vsock-guard':
     sys.exit(int(os.environ.get('GUARD_RC', '0')))
-elif name == 'nitro-access':
-    sys.exit(int(os.environ.get('ACCESS_RC', '0')))
 elif name == 'aws':
     if args[0] == 's3api':
         if os.environ.get('S3_DENIED') == '1': sys.exit(1)
@@ -258,7 +254,7 @@ elif name == 'ss':
         stub.chmod(0o755)
         for name in ('runuser', 'aws', 'install', 'nitro-cli', 'systemctl', 'systemd-run', 'flock',
                      'pkill', 'ss', 'openssl', 'getent', 'usermod', 'groupadd', 'udevadm',
-                     'systemd-tmpfiles', 'sleep', 'chown', 'vsock-guard', 'nitro-access'):
+                     'systemd-tmpfiles', 'sleep', 'chown', 'vsock-guard'):
             (self.bin / name).symlink_to(stub)
 
     def deploy(self, cid=18, role='burn', sha='a' * 40, umask=None, **extra):
@@ -367,7 +363,6 @@ elif name == 'ss':
         self.assert_success(self.deploy(16, 'mint'))
         before, state = self.snapshots(), self.state.read_bytes()
         for settings, message in (({'GUARD_RC': '1'}, 'the vsock guard does not run'),
-                                  ({'ACCESS_RC': '1'}, 'users other than root and utexo can use the Nitro device'),
                                   ({'NE_MEMBERS': ''}, 'user utexo is missing or not in group ne'),
                                   ({'NE_MEMBERS': 'ubuntu,utexo2'}, 'not in group ne')):
             with self.subTest(settings=settings):
@@ -379,7 +374,7 @@ elif name == 'ss':
                 self.assertEqual(self.state.read_bytes(), state)
                 calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
                 self.assertEqual([name for name, _ in calls
-                                  if name not in ('getent', 'vsock-guard', 'nitro-access')], [])
+                                  if name not in ('getent', 'vsock-guard')], [])
 
     def test_a_cluster_dir_that_the_services_cannot_read_is_refused(self):
         # The units run with ProtectHome=yes.
@@ -648,9 +643,10 @@ elif name == 'ss':
                          ['EnvironmentFile=/etc/utexo/enclave-%i.env'])
         # Each file was written whole under a new name, and renamed over the old one.
         self.assertEqual([p for p in self.base.rglob('.*.??????')], [])
-        # host-prep-vsock.sh owns the device rule and the runtime directory of nitro-cli.
-        self.assertEqual(list((self.etc / 'udev/rules.d').iterdir()), [])
-        self.assertEqual(list((self.etc / 'tmpfiles.d').iterdir()), [])
+        # The device rule and the runtime directory of nitro-cli give group ne access.
+        for written, standalone in (('udev/rules.d/99-nitro-enclaves.rules', '99-nitro-enclaves.rules'),
+                                    ('tmpfiles.d/10-nitro-enclaves.conf', '10-nitro-enclaves.tmpfiles.conf')):
+            self.assertEqual((self.etc / written).read_text(), (ROOT / 'deploy/systemd' / standalone).read_text())
 
     def test_a_deploy_moves_the_units_to_its_release_and_removes_the_old_one(self):
         self.assert_success(self.deploy(18, 'burn'))

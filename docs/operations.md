@@ -216,9 +216,8 @@ enclave request to the enclave
 
 - The enclave, parent and metrics units run as `utexo`, a system user with no
   login shell. The Nitro device and `/run/nitro_enclaves`, where the sockets
-  of the running enclaves are, belong to root, and an ACL gives the UID of
-  `utexo` access to them: no group opens them. `utexo` is also in the `ne`
-  group of nitro-cli, and the script removes `ubuntu` from that group. It
+  of the running enclaves are, belong to the `ne` group of nitro-cli.
+  `utexo` is in `ne`, and the script removes `ubuntu` from that group. It
   refuses a host where another account has the GID of `ne` or `utexo` or the
   UID of `utexo`, or whose accounts do not all come from local files or
   nss-systemd: only `utexo` can write the log directory of nitro-cli, own the

@@ -99,15 +99,13 @@ if os.path.exists(os.environ.get('INACTIVE_FILE', '')):
     inactive += open(os.environ['INACTIVE_FILE']).read().split()
 sys.exit(3 if sys.argv[-1] in inactive else 0)
 ''')
-        # deploy-host.sh needs the service user in group ne, the vsock guard and the
-        # Nitro access of host-prep-vsock.sh.
+        # deploy-host.sh needs the service user in group ne and the vsock guard of
+        # host-prep-vsock.sh.
         self.stub('getent', "print('ne:x:986:utexo')\n")
         self.stub('vsock-guard', '')
-        self.stub('nitro-access', '')
         self.host = self.base / 'deploy-host.sh'
         self.host.write_text(HOST.read_text()
-                             .replace('/usr/local/lib/utexo/vsock-guard', str(self.base / 'vsock-guard'))
-                             .replace('/usr/local/lib/utexo/nitro-access', str(self.base / 'nitro-access')))
+                             .replace('/usr/local/lib/utexo/vsock-guard', str(self.base / 'vsock-guard')))
         self.stub('timeout', '''
 import os, sys
 args = sys.argv[1:]

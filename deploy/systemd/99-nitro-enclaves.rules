@@ -1,6 +1,3 @@
-# deploy/host-prep-vsock.sh installs this rule. The Nitro device belongs to root.
-# The ACL in /etc/tmpfiles.d/10-nitro-enclaves.conf lets utexo use it, and no
-# group can. The assignments are final, so a later rule, such as the one of
-# nitro-cli, cannot give the device to a group. A change of the mode removes the
-# access of utexo, so the rule sets the ACL again at each event of the device.
-KERNEL=="nitro_enclaves", OWNER:="root", GROUP:="root", MODE:="0600", RUN+="/usr/bin/systemd-tmpfiles --create --prefix=/dev/nitro_enclaves /etc/tmpfiles.d/10-nitro-enclaves.conf"
+# Give the `ne` group access to the Nitro device on every boot. utexo is the only
+# member of ne (deploy/host-prep-vsock.sh).
+KERNEL=="nitro_enclaves", GROUP="ne", MODE="0660"
