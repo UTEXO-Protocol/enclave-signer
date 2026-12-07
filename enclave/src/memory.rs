@@ -39,7 +39,9 @@
 //!   full RGB validation keeps its B-trees. By the count of the test, a whole
 //!   burn request with such a consignment fits the heap each worker holds at
 //!   the image limits, with little room left: the enclave holds the decoded
-//!   request, and the validator child the validation. A smaller frame with such
+//!   request, and the validator child the validation. The enclave holds no
+//!   freed frame beside the decoded request, because glibc unmaps it
+//!   ([`check_at_boot`]). A smaller frame with such
 //!   a consignment can take more than its own request bound. rgb-lib's
 //!   validation clones the consignment it decodes, so each list of the clone
 //!   keeps only its length. `MAX_CONSIGNMENT_BYTES` can lower the image value, and
@@ -290,6 +292,22 @@ pub fn check_at_boot(limits: &Limits, ctx: &BuildContext) -> Result<(), String> 
     check(total_memory_bytes(), limits, ctx)
 }
 
+/// Sets `M_MMAP_THRESHOLD` to [`MMAP_THRESHOLD_BYTES`] and refuses a release
+/// boot when glibc refuses it. glibc marks `mallopt` MT-Unsafe, so `main`
+/// calls this first, before it starts any thread. A no-op without glibc.
+#[allow(unsafe_code)]
+pub fn set_mmap_threshold(ctx: &BuildContext) -> Result<(), String> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: mallopt only sets an allocator parameter, and no other thread runs yet.
+    check_mmap_threshold(
+        unsafe { nix::libc::mallopt(nix::libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD_BYTES) } == 1,
+        ctx,
+    )?;
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = ctx;
+    Ok(())
+}
+
 /// The boot check for a known total. `None` means `/proc/meminfo` could not
 /// be read or has no `MemTotal` line.
 fn check(total: Option<usize>, limits: &Limits, ctx: &BuildContext) -> Result<(), String> {
@@ -389,6 +407,30 @@ fn parse_mem_total(meminfo: &str) -> Option<usize> {
         .parse()
         .ok()?;
     kib.checked_mul(1024)
+}
+
+/// glibc's own default starting threshold, below the smallest frame limit.
+/// A fixed value only stops the threshold from rising, so glibc maps each
+/// buffer of frame size and unmaps it on free.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MMAP_THRESHOLD_BYTES: i32 = 128 * 1024;
+
+/// The check of [`set_mmap_threshold`], given mallopt's result `set`.
+/// Without the fixed threshold, a freed frame can stay resident beside the next request.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn check_mmap_threshold(set: bool, ctx: &BuildContext) -> Result<(), String> {
+    if set {
+        return Ok(());
+    }
+    let problem = format!(
+        "glibc refused an mmap threshold of {MMAP_THRESHOLD_BYTES} bytes, so a freed frame \
+         can stay resident beside the next decoded request"
+    );
+    if ctx.debug_or_test {
+        tracing::warn!("{problem}; continuing in a debug build");
+        return Ok(());
+    }
+    Err(problem)
 }
 
 /// A heap meter for the factor tests. It counts the allocations of the
@@ -547,6 +589,15 @@ mod tests {
         let err = check(None, &image, &mint).unwrap_err();
         assert!(err.contains("total memory unknown"), "{err}");
         assert!(check(Some(1), &image, &build(true)).is_ok());
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn a_refused_mmap_threshold_stops_a_release_boot_only() {
+        assert!(check_mmap_threshold(true, &build(false)).is_ok());
+        let err = check_mmap_threshold(false, &build(false)).unwrap_err();
+        assert!(err.contains("glibc refused an mmap threshold"), "{err}");
+        assert!(check_mmap_threshold(false, &build(true)).is_ok());
     }
 
     /// At boot, the limits in force need what a change to them needs: their

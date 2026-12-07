@@ -19,10 +19,21 @@ fn main() {
     bootstrap::init_tracing();
     tracing::info!("starting utexo-bridge-enclave");
 
-    // Start first. A drifting clock makes certificate checks fail. No-op if
-    // PTP is not available.
+    let build_ctx = BuildContext::current();
+    // Before any thread starts: glibc marks mallopt MT-Unsafe. Fail closed: a
+    // release build whose allocator can keep a freed frame resident beside the
+    // next request does not start. See `memory.rs`.
+    if let Err(msg) = utexo_bridge_enclave::memory::set_mmap_threshold(&build_ctx) {
+        panic!("{msg}");
+    }
+
+    // Then the clock, which starts a thread: every later step reads the clock.
+    // Fail closed: a release build without the hypervisor PTP clock does not
+    // start.
     #[cfg(target_os = "linux")]
-    utexo_bridge_enclave::clocksync::spawn();
+    if let Err(msg) = bootstrap::check_clock(&build_ctx, utexo_bridge_enclave::clocksync::start()) {
+        panic!("{msg}");
+    }
 
     let network = bootstrap::resolve_network(&bootstrap::bitcoin_network_str());
     let state = EnclaveState::new(network.bitcoin_network());
@@ -39,7 +50,6 @@ fn main() {
 
     // Validate the build policy before starting the server. SetEndpoints
     // checks endpoint-dependent invariants later.
-    let build_ctx = BuildContext::current();
     let policy = SecurityPolicy::resolve(
         &build_ctx,
         &bridge_config,
@@ -65,7 +75,9 @@ fn main() {
 
     // No cloning with KMS persistence: every replica recovers its seed from KMS.
     #[cfg(not(feature = "kms-persistence"))]
-    bootstrap::install_env_cloning_secret(&state);
+    if let Err(msg) = bootstrap::install_env_cloning_secret(&state, &build_ctx) {
+        panic!("{msg}");
+    }
 
     // The policy and chain clients come with `SetEndpoints`. Until then the
     // enclave signs nothing.
@@ -90,6 +102,9 @@ fn main() {
 
     #[cfg(not(all(feature = "vsock", target_os = "linux")))]
     {
+        if let Err(msg) = bootstrap::check_tcp_listener(&build_ctx) {
+            panic!("{msg}");
+        }
         let listen_addr =
             std::env::var("ENCLAVE_LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:5000".into());
         let listener = TcpListener::bind(&listen_addr)

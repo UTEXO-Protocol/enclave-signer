@@ -13,9 +13,7 @@ use crate::networks::rgb::spv::{
 use crate::networks::rgb::validation::ChildReport;
 #[cfg(feature = "rgb-validation")]
 use crate::networks::rgb::validation::RgbValidator;
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
-use crate::policy::BuildContext;
-use crate::policy::SecurityPolicy;
+use crate::policy::{BuildContext, SecurityPolicy};
 #[cfg(feature = "rgb-validation")]
 use crate::policy::{EvmDataSource, EvmRpcTlsPin};
 use crate::state::EnclaveState;
@@ -190,10 +188,9 @@ pub fn log_bridge_config(bridge_config: &BridgeConfig) {
 /// Uses the same rule as [`build_evm_rpc_client`]: the pinned TLS of `tls`.
 #[cfg(feature = "rgb-validation")]
 pub fn resolve_evm_data_source(tls: &EvmRpcTls) -> (EvmDataSource, Option<EvmRpcTlsPin>) {
-    use sha2::Digest;
     let pin = EvmRpcTlsPin {
         host: tls.host.clone(),
-        ca_sha256: sha2::Sha256::digest(&tls.ca_der).into(),
+        ca_sha256: tls.ca_sha256(),
     };
     (EvmDataSource::PinnedTlsRpc, Some(pin))
 }
@@ -356,24 +353,81 @@ fn oom_policy(
     Ok(())
 }
 
-/// Dev fallback for the donor cloning secret, from `UTEXO_CLONING_SECRET`.
+/// The image env variable of a dev image's donor cloning secret.
+const CLONING_SECRET_ENV: &str = "UTEXO_CLONING_SECRET";
+
+/// Sets the donor cloning secret of a dev image from `UTEXO_CLONING_SECRET`.
 ///
-/// Use the `InitializeKey` `cloning_secret` field instead: it never goes into
-/// the EIF or the PCRs. Never logged; `SecretBox` zeroizes it.
-pub fn install_env_cloning_secret(state: &EnclaveState) {
-    // Never bake this var into a release EIF. Only `GetClone` donors need it.
-    if let Ok(secret) = std::env::var("UTEXO_CLONING_SECRET") {
-        if !secret.is_empty() {
-            if let Err(e) = state.set_donor_cloning_secret(secret) {
-                tracing::error!("failed to set donor cloning secret: {e}");
-            } else {
-                tracing::warn!(
-                    "donor cloning secret configured from UTEXO_CLONING_SECRET env \
-                 (dev fallback; prefer the InitializeKey cloning_secret field)"
-                );
-            }
-        }
+/// The variable is image env, so everyone who has the image can read it. A
+/// release build therefore refuses to start with it set, also to an empty
+/// value, and `main` panics on the refusal. A release donor gets its secret in
+/// `InitializeKey`. A dev build reads an empty value as no secret.
+pub fn install_env_cloning_secret(state: &EnclaveState, ctx: &BuildContext) -> Result<(), String> {
+    install_cloning_secret(state, std::env::var_os(CLONING_SECRET_ENV), ctx)
+}
+
+fn install_cloning_secret(
+    state: &EnclaveState,
+    value: Option<std::ffi::OsString>,
+    ctx: &BuildContext,
+) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if !ctx.debug_or_test {
+        return Err(format!(
+            "{CLONING_SECRET_ENV} is set in the env of a release image; refusing to boot. An \
+             image env value is not secret. Remove the variable from the image. If it held a \
+             cloning secret, change that secret and pass the new one in the InitializeKey \
+             cloning_secret field."
+        ));
     }
+    if value.is_empty() {
+        return Ok(());
+    }
+    let secret = value
+        .into_string()
+        .map_err(|_| format!("{CLONING_SECRET_ENV} is not valid UTF-8"))?;
+    state
+        .set_donor_cloning_secret(secret)
+        .map_err(|e| format!("{CLONING_SECRET_ENV} is not a usable cloning secret: {e}"))?;
+    tracing::warn!(
+        "donor cloning secret set from {CLONING_SECRET_ENV} (dev image; a release image takes \
+         it in InitializeKey)"
+    );
+    Ok(())
+}
+
+/// Refuses a release build whose clock sync did not start: `started` is the
+/// result of `clocksync::start`. SPV freshness, release deadlines and
+/// certificate validity read the wall clock, and without the sync it is the
+/// boot clock, which drifts. `main` panics on the refusal. A dev build runs
+/// without the PTP device, so it logs the error and goes on.
+pub fn check_clock(ctx: &BuildContext, started: Result<(), String>) -> Result<(), String> {
+    let Err(e) = started else {
+        return Ok(());
+    };
+    if ctx.debug_or_test {
+        tracing::warn!(error = %e, "the clock sync did not start");
+        return Ok(());
+    }
+    Err(format!(
+        "{e}; refusing to boot. A release build keeps its clock on the hypervisor PTP clock, \
+         so the enclave kernel must expose the PTP device."
+    ))
+}
+
+/// Refuses the TCP listener in a release build: a signer image listens on
+/// vsock only. `main` panics on the refusal.
+pub fn check_tcp_listener(ctx: &BuildContext) -> Result<(), String> {
+    if ctx.debug_or_test {
+        return Ok(());
+    }
+    Err(
+        "this release build has no vsock listener; refusing to listen on TCP. Build a \
+         signer image with the `vsock` feature, for Linux."
+            .into(),
+    )
 }
 
 /// Build the RGB consignment validator of `BITCOIN_NETWORK`. `None` makes the
@@ -659,6 +713,121 @@ mod tests {
         pin_host(&path, ADDR, HOST).unwrap();
         let after = std::fs::read_to_string(&path).unwrap();
         assert_eq!(after.matches(&format!("{ADDR} {HOST}")).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod release_refusal_tests {
+    use super::{check_clock, check_tcp_listener, install_cloning_secret};
+    use crate::policy::BuildContext;
+    use crate::state::EnclaveState;
+    use std::ffi::OsString;
+
+    const SECRET: &str = "dev-image-donor-cloning-secret-0123456789abcdef";
+
+    fn build(debug_or_test: bool) -> BuildContext {
+        BuildContext {
+            debug_or_test,
+            ..BuildContext::current()
+        }
+    }
+
+    fn state() -> EnclaveState {
+        EnclaveState::new(bitcoin::Network::Regtest)
+    }
+
+    fn has_secret(state: &EnclaveState) -> bool {
+        state.with_donor_cloning_secret(|_| Ok(())).is_ok()
+    }
+
+    #[test]
+    fn a_dev_build_takes_the_cloning_secret_from_the_image_env() {
+        let state = state();
+        install_cloning_secret(&state, Some(SECRET.into()), &build(true)).unwrap();
+        state
+            .with_donor_cloning_secret(|secret| {
+                assert_eq!(secret, SECRET);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_release_build_refuses_to_start_with_the_cloning_secret_in_the_image_env() {
+        let state = state();
+        let err = install_cloning_secret(&state, Some(SECRET.into()), &build(false)).unwrap_err();
+        assert!(err.contains("UTEXO_CLONING_SECRET is set"), "{err}");
+        assert!(!err.contains(SECRET), "{err}");
+        assert!(!has_secret(&state));
+    }
+
+    #[test]
+    fn an_unset_cloning_secret_starts_every_build() {
+        for debug_or_test in [true, false] {
+            let state = state();
+            install_cloning_secret(&state, None, &build(debug_or_test)).unwrap();
+            assert!(!has_secret(&state));
+        }
+    }
+
+    /// The variable itself is refused, whatever it holds: a release image
+    /// has no use for it.
+    #[test]
+    fn a_release_build_refuses_an_empty_cloning_secret_variable_too() {
+        let state = state();
+        let err = install_cloning_secret(&state, Some(OsString::new()), &build(false)).unwrap_err();
+        assert!(err.contains("UTEXO_CLONING_SECRET is set"), "{err}");
+        assert!(!has_secret(&state));
+    }
+
+    #[test]
+    fn a_dev_build_reads_an_empty_cloning_secret_as_none() {
+        let state = state();
+        install_cloning_secret(&state, Some(OsString::new()), &build(true)).unwrap();
+        assert!(!has_secret(&state));
+    }
+
+    #[test]
+    fn a_dev_build_refuses_a_cloning_secret_it_cannot_use() {
+        let state = state();
+        let err = install_cloning_secret(&state, Some("short".into()), &build(true)).unwrap_err();
+        assert!(err.contains("not a usable cloning secret"), "{err}");
+        assert!(!has_secret(&state));
+    }
+
+    /// The extra byte makes the value no UTF-8, and it is long enough to pass
+    /// as a secret if it were read lossily.
+    #[cfg(unix)]
+    #[test]
+    fn a_dev_build_refuses_a_cloning_secret_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let state = state();
+        let mut bytes = SECRET.as_bytes().to_vec();
+        bytes.push(0xff);
+        let err = install_cloning_secret(&state, Some(OsString::from_vec(bytes)), &build(true))
+            .unwrap_err();
+        assert!(err.contains("not valid UTF-8"), "{err}");
+        assert!(!has_secret(&state));
+    }
+
+    #[test]
+    fn only_a_dev_build_runs_without_clock_sync() {
+        for debug_or_test in [true, false] {
+            check_clock(&build(debug_or_test), Ok(())).unwrap();
+        }
+        let failed = || Err("the first copy of the PTP clock failed: open /dev/ptp0".to_string());
+        check_clock(&build(true), failed()).unwrap();
+        let err = check_clock(&build(false), failed()).unwrap_err();
+        assert!(err.contains("/dev/ptp0"), "{err}");
+        assert!(err.contains("refusing to boot"), "{err}");
+    }
+
+    #[test]
+    fn only_a_dev_build_listens_on_tcp() {
+        check_tcp_listener(&build(true)).unwrap();
+        let err = check_tcp_listener(&build(false)).unwrap_err();
+        assert!(err.contains("no vsock listener"), "{err}");
     }
 }
 

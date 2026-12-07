@@ -1,7 +1,7 @@
 # Burn flow (RGB -> EVM)
 
 - **Signer image:** `burn-signer`
-  (`--no-default-features --features vsock,burn-signer`).
+  (`--no-default-features --features vsock,nsm-attestation,burn-signer`).
 - **Checked against repository code:** 2026-11-10, rgb-lib-bfa 5010eefa
   (RGB-Tools bfa 66bae096). Deployment was not checked.
 

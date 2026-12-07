@@ -116,37 +116,166 @@ fn parse_eth_address_without_prefix() {
 
 #[test]
 fn btc_relay_mode_defaults_to_required() {
-    assert_eq!(BtcRelayMode::from_env_value(None), BtcRelayMode::Required);
+    for unset in [None, Some(""), Some("  ")] {
+        assert_eq!(BtcRelayMode::parse(unset), Ok(BtcRelayMode::Required));
+    }
     assert_eq!(
-        BtcRelayMode::from_env_value(Some("".into())),
-        BtcRelayMode::Required
-    );
-    assert_eq!(
-        BtcRelayMode::from_env_value(Some("required".into())),
-        BtcRelayMode::Required
+        BtcRelayMode::parse(Some("required")),
+        Ok(BtcRelayMode::Required)
     );
 }
 
 #[test]
 fn btc_relay_mode_none_must_be_spelled_out() {
-    assert_eq!(
-        BtcRelayMode::from_env_value(Some("none".into())),
-        BtcRelayMode::None
-    );
-    assert_eq!(
-        BtcRelayMode::from_env_value(Some(" None ".into())),
-        BtcRelayMode::None
-    );
+    assert_eq!(BtcRelayMode::parse(Some("none")), Ok(BtcRelayMode::None));
+    assert_eq!(BtcRelayMode::parse(Some(" None ")), Ok(BtcRelayMode::None));
 }
 
-/// A typo must fail closed, never relax the relay check.
+/// A typo must stop the boot: it never relaxes the relay check, and it never
+/// passes for a setting the operator did not write.
 #[test]
-fn btc_relay_mode_unknown_value_stays_required() {
-    for v in ["off", "false", "0", "disabled", "nope"] {
+fn btc_relay_mode_refuses_an_unknown_value() {
+    for v in ["off", "false", "0", "disabled", "nope", "requried"] {
+        let err = BtcRelayMode::parse(Some(v)).unwrap_err();
+        assert!(err.contains("BTC_RELAY_MODE") && err.contains(v), "{err}");
+    }
+}
+
+#[test]
+fn a_number_setting_is_zero_when_unset_and_refuses_a_non_number() {
+    for unset in [None, Some("")] {
+        assert_eq!(parse_u64_setting("EVM_CHAIN_ID", unset), Ok(0));
+    }
+    assert_eq!(parse_u64_setting("EVM_CHAIN_ID", Some("42161")), Ok(42161));
+    // The value is read as written: `verify-launch` refuses these too.
+    for v in [
+        " ",
+        " 42161",
+        "42161 ",
+        "0x1",
+        "one",
+        "-1",
+        "1.5",
+        "42161 arbitrum",
+        "99999999999999999999",
+    ] {
+        let err = parse_u64_setting("EVM_CHAIN_ID", Some(v)).unwrap_err();
+        assert!(err.contains("EVM_CHAIN_ID") && err.contains(v), "{err}");
+    }
+}
+
+#[test]
+fn an_address_setting_is_none_when_unset_and_refuses_a_non_address() {
+    for unset in [None, Some("")] {
+        assert_eq!(parse_address_setting("TOKEN_CONTRACT", unset), Ok(None));
+    }
+    let address = "11".repeat(20);
+    for v in [address.clone(), format!("0x{address}")] {
         assert_eq!(
-            BtcRelayMode::from_env_value(Some(v.into())),
-            BtcRelayMode::Required,
+            parse_address_setting("TOKEN_CONTRACT", Some(&v)),
+            Ok(Some([0x11; 20])),
             "{v}"
+        );
+    }
+    // The value is read as written: `verify-launch` refuses these too.
+    for v in [
+        " ",
+        &format!(" 0x{address}"),
+        &format!("0x{address} "),
+        &address[2..],
+        "0xzz",
+        "token",
+        &format!("{address}00"),
+    ] {
+        let err = parse_address_setting("TOKEN_CONTRACT", Some(v)).unwrap_err();
+        assert!(err.contains("TOKEN_CONTRACT"), "{v}: {err}");
+    }
+}
+
+#[test]
+fn the_selector_list_refuses_a_malformed_entry() {
+    for unset in [None, Some(""), Some(" , ")] {
+        assert_eq!(parse_gas_tx_selectors(unset), Ok(Vec::new()));
+    }
+    assert_eq!(
+        parse_gas_tx_selectors(Some("0xdeadbeef, 01020304,")),
+        Ok(vec![[0xde, 0xad, 0xbe, 0xef], [1, 2, 3, 4]])
+    );
+    // One bad entry refuses the list: the good ones do not stay.
+    for v in [
+        "0xdeadbeef,0xdead",
+        "0xdeadbeef00",
+        "transfer",
+        "0xdeadbeef;0x01020304",
+    ] {
+        let err = parse_gas_tx_selectors(Some(v)).unwrap_err();
+        assert!(err.contains("GAS_TX_ALLOWED_SELECTORS"), "{v}: {err}");
+    }
+}
+
+/// `from_env` uses the strict parsers: each malformed value stops the boot
+/// with the name of its variable. A child process isolates the env.
+#[test]
+fn a_malformed_image_setting_stops_the_boot() {
+    const CHILD: &str = "UTEXO_TEST_MALFORMED_SETTING_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        BridgeConfig::from_env();
+        return;
+    }
+
+    let run = |name: &str, value: &std::ffi::OsStr| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "config::tests::a_malformed_image_setting_stops_the_boot",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(CHILD, "1")
+            .env(name, value)
+            .output()
+            .unwrap()
+    };
+    let refused = |name: &str, value: &std::ffi::OsStr, reason: &str| {
+        let output = run(name, value);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name}={value:?} booted");
+        assert!(stderr.contains(reason), "{name}={value:?}: {stderr}");
+    };
+    // An empty value is an unset one.
+    assert!(run("EVM_CHAIN_ID", "".as_ref()).status.success());
+    let spaced_address = format!(" 0x{}", "11".repeat(20));
+    for (name, value) in [
+        ("EVM_CHAIN_ID", "arbitrum"),
+        // Surrounding whitespace is not trimmed: `verify-launch` reads the same
+        // values from the image env as written, so it would refuse the image.
+        ("EVM_CHAIN_ID", " 42161"),
+        ("EVM_CHAIN_ID", "42161 "),
+        ("EVM_PROXY_CONTRACT_ADDRESS", spaced_address.as_str()),
+        ("TOKEN_CONTRACT", spaced_address.as_str()),
+        ("FUNDS_IN_CONTRACT", spaced_address.as_str()),
+        ("GAS_TX_ALLOWED_TO", spaced_address.as_str()),
+        ("BTC_MAX_TOTAL_SATS", " 1000000"),
+        ("EVM_PROXY_CONTRACT_ADDRESS", "0x1234"),
+        ("TOKEN_CONTRACT", "usdt"),
+        ("GAS_TX_ALLOWED_TO", "0x1234"),
+        ("GAS_TX_ALLOWED_SELECTORS", "0xdeadbeef,0xdead"),
+        ("BTC_MAX_TOTAL_SATS", "1 btc"),
+        ("BTC_RELAY_MODE", "off"),
+        ("MAX_CONSIGNMENT_BYTES", "4MiB"),
+    ] {
+        refused(name, value.as_ref(), name);
+    }
+    // A value that is not Unicode is no unset one, also where unset has a
+    // default.
+    #[cfg(unix)]
+    for name in ["EVM_CHAIN_ID", "SPV_MIN_CONFIRMATIONS", "FUNDS_IN_CONTRACT"] {
+        use std::os::unix::ffi::OsStrExt;
+
+        refused(
+            name,
+            std::ffi::OsStr::from_bytes(&[0xff]),
+            &format!("{name} is not valid Unicode"),
         );
     }
 }
@@ -176,8 +305,12 @@ fn spv_min_confirmations_rejects_zero_and_garbage() {
 #[test]
 fn the_consignment_limit_cannot_be_raised_above_the_default() {
     let max = DEFAULT_MAX_CONSIGNMENT_BYTES;
-    for unset in [None, Some(""), Some("0"), Some("ten"), Some("-1")] {
+    for unset in [None, Some(""), Some("0")] {
         assert_eq!(parse_consignment_limit(unset), Ok(max), "{unset:?}");
+    }
+    for garbage in [" ", " 1048576", "ten", "-1", "4MiB"] {
+        let err = parse_consignment_limit(Some(garbage)).unwrap_err();
+        assert!(err.contains("not a whole number"), "{garbage}: {err}");
     }
     assert_eq!(parse_consignment_limit(Some("1048576")), Ok(1024 * 1024));
     assert_eq!(parse_consignment_limit(Some(&max.to_string())), Ok(max));
@@ -461,6 +594,18 @@ fn rpc_path_is_parsed_and_debug_redacted() {
     assert!(format!("{e:?}").contains("[REDACTED]"));
 }
 
+/// The CA can be as long as its limit allows, and `SetEndpoints` logs this
+/// form.
+#[cfg(feature = "rgb-validation")]
+#[test]
+fn the_ca_is_debug_printed_as_its_hash() {
+    let tls = parse_with(|_| {}).unwrap().evm_rpc_tls.unwrap();
+    let printed = format!("{tls:?}");
+    assert!(printed.contains(&hex::encode(tls.ca_sha256())), "{printed}");
+    assert!(!printed.contains(&format!("{:?}", tls.ca_der)), "{printed}");
+    assert!(printed.len() < 512, "{} bytes", printed.len());
+}
+
 #[cfg(feature = "rgb-validation")]
 #[test]
 fn rpc_path_rejects_authority_query_fragment_and_normalization() {
@@ -574,7 +719,8 @@ fn a_set_funds_in_contract_is_used() {
 
 #[test]
 fn a_malformed_funds_in_contract_is_refused_not_replaced() {
-    for bad in ["", "0x1234", "not-an-address"] {
+    let spaced = format!(" 0x{} ", "ab".repeat(20));
+    for bad in ["", " ", "0x1234", "not-an-address", spaced.as_str()] {
         assert!(
             parse_funds_in_contract(Some(bad), [7; 20]).is_err(),
             "{bad}"

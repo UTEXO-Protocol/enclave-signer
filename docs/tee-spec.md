@@ -93,8 +93,11 @@ the header rate limit and the certificate checks read the system clock.
 Inside Nitro this is the hypervisor clock, and the enclave uses no attested
 time. So the AWS hypervisor is trusted for coarse time, as it is for
 isolation. No request sets the clock. On Linux the enclave copies the
-hypervisor PTP clock into `CLOCK_REALTIME` at a fixed interval
-(`enclave/src/clocksync.rs`). A failed copy leaves the clock unchanged.
+hypervisor PTP clock into `CLOCK_REALTIME` at boot and then at a fixed
+interval (`enclave/src/clocksync.rs`). A release build refuses to boot when
+the first copy fails or the sync thread does not start; a dev build logs it
+and runs without the sync. A failed later copy is logged and leaves the
+clock unchanged.
 
 ## 3. Architecture
 
@@ -358,7 +361,11 @@ protobuf elements. A parser that can take more has its own size limit. The
 answers of the EVM RPC are outside the model, except a reject list, whose
 entry limit the model counts. On the burn signer, the bound covers the
 enclave process and the validator child of the request together: the
-enclave holds the decoded request, and the child the validation. Each child
+enclave holds the decoded request, and the child the validation. At boot, before
+the workers start, the enclave fixes the mmap threshold of glibc
+(`M_MMAP_THRESHOLD`), so glibc unmaps a freed frame and it does not stay
+resident beside the next request. A release build refuses to start when
+glibc refuses the setting. Each child
 also holds a reserve beside that heap: its process, its stack and the
 verdict frame that the enclave reads (`validator_reserve`). A change of
 limits counts one reserve for each worker
@@ -394,13 +401,26 @@ SecurityPolicy = Production {
 ```
 
 **Resolution** (`enclave/src/policy.rs`). Only a release bridge build with
-`EVM_CHAIN_ID`, `EVM_PROXY_CONTRACT_ADDRESS` and `RGB_ASSET_ID` set resolves
-to `Production`. A debug or test build, a build with a dev feature, a
-public-Signet image (`BITCOIN_NETWORK=signet` with `BTC_RELAY_MODE=none`) and
-a build with a missing pin resolve to `Development`.
+`EVM_CHAIN_ID`, `EVM_PROXY_CONTRACT_ADDRESS` and `RGB_ASSET_ID` set, on a
+Bitcoin network whose proof of work the enclave checks (`bitcoin`, `testnet3`
+or `testnet4`), resolves to `Production`. A debug or test build, a build with
+a dev feature, a build with a missing pin and a build on `signet`,
+`signetcustom` or `regtest` resolve to `Development`. Of the last three, only
+the public-Signet image (`BITCOIN_NETWORK=signet` with `BTC_RELAY_MODE=none`)
+resolves to `Development { PublicSignet }`.
 
 **Boot gate.** A release bridge build that does not resolve to a valid
 `Production` policy, or to `Development { PublicSignet }`, refuses to boot.
+So a release build on `signetcustom` or `regtest`, or on `signet` with
+`BTC_RELAY_MODE=required`, does not boot with any `EVM_CHAIN_ID`.
+A release build also refuses to boot without a vsock listener, and without
+a first copy of the hypervisor PTP clock (section 2). A release build without
+`kms-persistence`, such as the burn signer, refuses to boot with
+`UTEXO_CLONING_SECRET` set in its image env
+([configuration](configuration.md#transport-limits-and-dev-settings)).
+An image setting that is set but does not parse stops the boot of every
+build, with the exceptions that
+[configuration](configuration.md#image-settings) lists.
 A mint or burn signer of any build does not start without `RGB_ASSET_ID`, or
 with one that is not a contract id in canonical form.
 `SetEndpoints` runs the gate again with the launch values and refuses the set
@@ -421,7 +441,8 @@ A release public-Signet image needs at least one confirmation in
 `TOKEN_CONTRACT`. It boots and signs on `Development { PublicSignet }`.
 Each dev feature (`mock-attestation`, `allow-seed-import`, `allow-debug-pcrs`)
 fails to compile in a release build. A build with both signer roles, or with
-`rgb-validation` and no role, fails to compile.
+`rgb-validation` and no role, fails to compile. A `vsock` build needs one
+attestation source: `nsm-attestation` or `mock-attestation`, not both.
 
 **Commitment.** The attestation carries
 `user_data = sha256(canonical_pubkey_bundle || policy_commitment)`. The
@@ -807,7 +828,8 @@ deployed.
 - **Test networks.** Testnet4 SPV is test-grade: a host can make
   min-difficulty blocks at almost no cost, and they count for depth and
   freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
-  the same rule. The signets and regtest check no proof of work (section 7).
+  the same rule. The signets and regtest check no proof of work (section 7),
+  so they never resolve to `Production`.
 - **Request deadline.** The socket deadline cancels no work of a handler
   other than the validator child of the burn signer. A handler with slow RPC
   calls can run past it.
