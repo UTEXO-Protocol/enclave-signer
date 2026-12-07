@@ -2,7 +2,8 @@
 
 These instructions apply to the whole repository and to every contributor or
 coding agent. They define how to change the project. They do not claim that
-every requirement below is already implemented.
+every requirement below is already implemented. If a branch breaks one, report
+the conflict and keep it visible until the implementation is fixed.
 
 ## Start with the current branch
 
@@ -72,13 +73,13 @@ A behavior change is incomplete until its affected descriptions agree with it.
   stale explanations, dead references, old TODOs and obsolete follow-up notes.
   Search other call sites and test comments for the same claim.
 - Comments should explain a reason, invariant, unit, protocol constraint or
-  non-obvious failure case. Avoid narrating obvious code or leaving a history
-  of abandoned implementations in the source.
+  non-obvious failure case. Avoid narrating obvious code.
 - Code, comments, docs, the README and PR descriptions describe the current
   behavior. Do not write what was added, removed, renamed or retired, or how
   the code worked before; git keeps that history. Do not name a feature, flow,
-  setting or file that the code does not have. A PR description states the
-  behavior after the change, not earlier versions or attempts.
+  setting or file that the code does not have. A PR title and description
+  state the behavior after the change, not earlier versions or attempts;
+  update a stale one when the work changes.
 - A comment does not write out a value that the code defines elsewhere, that
   `limits set` can change, or that an image setting sets, nor a number
   computed from them. Name the constant, the runtime limit or the image
@@ -147,9 +148,8 @@ A behavior change is incomplete until its affected descriptions agree with it.
   not automatically authorize weaker seed custody, raw signing or mock
   attestation.
 - Every signer build has the in-enclave header chain, and a burn proves every
-  witness in it. Do not add a path that trusts an indexer for witness status. A
-  public-Signet image checks no proof of work, so it must resolve to a
-  Development policy, never to Production.
+  witness in it. A public-Signet image checks no proof of work, so it must
+  resolve to a Development policy, never to Production.
 
 ## Common EIFs and independent federation RPCs
 
@@ -175,8 +175,7 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   not terminate the enclave's authenticated connection. In the enclave, a
   forwarder for a TLS endpoint must accept only a connection that starts with a
   TLS handshake.
-- Separate image identity from runtime endpoint policy. Preserve independent
-  verification of the approved host and CA with
+- Preserve independent verification of the approved host and CA with
   `--expect-evm-rpc-host` and `--expect-evm-rpc-ca-sha256`.
   Do not learn expected values from the signer being checked.
 - An attested policy authenticates only the endpoint fields it commits. It
@@ -186,7 +185,7 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
 - Apply the same image/runtime separation to the mainnet and public-Signet
   profiles. Endpoint approval belongs to the independently approved deployment
   configuration; do not introduce an operator signing-key system as part of
-  endpoint configuration. Preserve runtime TLS and launch validation.
+  endpoint configuration. Preserve launch validation.
   Where the attested policy commits no endpoint fields, it cannot show which
   endpoints a signer uses. Document that limit; do not describe PCR verification
   or successful TLS as endpoint approval.
@@ -194,10 +193,6 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   code, asset pins and protocol rules, which can legitimately change image
   measurements. Deployment measurements such as PCR3 can differ between
   members; preserve the separate rules that use them.
-
-These are design requirements, not a claim that every existing build meets
-them. If a branch still measures member-specific endpoints or credentials,
-report that conflict and keep it visible until the implementation is fixed.
 
 ## Attestation, identity and key custody
 
@@ -209,7 +204,7 @@ report that conflict and keep it visible until the implementation is fixed.
   constraints and validity, COSE algorithm and signature form, expected PCRs,
   nonce, public-key bundle and policy commitment.
 - Keep real and mock modes explicit and incompatible with the wrong expected
-  policy. Mock tests do not prove real Nitro, KMS or deployment behavior.
+  policy.
 - Get expected PCRs, identities and launch policy from independently approved
   release inputs. Verifier success must compare the required fields, not
   merely print authenticated values.
@@ -222,15 +217,13 @@ report that conflict and keep it visible until the implementation is fixed.
   keys and replay.
 - Keep mint KMS recovery separate from burn cloning. Storage, KMS or identity
   failures must not silently create a replacement seed. Preserve conditional
-  creation, encryption context and recovered-address checks. Without an
-  expected address, existing ciphertext must be refused; first bootstrap may
-  activate only the ciphertext generated by that call.
+  creation, encryption context and recovered-address checks
+  ([KMS persistence](docs/kms-persistence.md#how-it-works)).
 - Keep member-specific KMS settings, such as the key ARN, in independently
   approved launch configuration, not inputs that produce a different EIF per
-  member. The KMS account list is the exception: keep it in the mint image,
-  because PCR0 measures it and the host then cannot name a key in an unlisted
-  account. Members can share one mint image only if the list has the account of
-  each member's key.
+  member. The KMS account list is the exception and stays in the mint image
+  ([KMS persistence](docs/kms-persistence.md#launch-values),
+  [configuration](docs/configuration.md#launch-values)).
 - In production custody, the parent may relay credentials and ciphertext but
   must not receive the plaintext seed. Keep secrets redacted and zeroized.
   Do not log sensitive URLs, transport errors or debug structures that contain
@@ -256,8 +249,8 @@ report that conflict and keep it visible until the implementation is fixed.
   routes separately; keep their destination and payload bindings equivalent
   where the protocol requires it.
 - Decode the LayerZero `extraOptions` of a release before signing it, and allow
-  only known gas-only forms. A native drop, compose option or `lzReceive` value
-  moves native tokens that the burn did not name.
+  only the gas-only forms of the
+  [burn flow](docs/burn-flow.md#stage-4---is-the-calldata-correct).
 - Select an EVM deposit by the protocol's identity and require an unambiguous
   match. Do not assume the first receipt log is the intended deposit.
   Preserve successful-receipt, finality-head and canonical-block checks.
@@ -317,10 +310,8 @@ report that conflict and keep it visible until the implementation is fixed.
   commitment rules together. For refill, preserve custody of the rights and
   its separate limits. Do not generalize away documented witness-recipient or
   spent-state limitations.
-- A mint's lock names one Bitcoin transaction: `LockId` commits the mint OpId
-  and the txid. After the lock, no path may change that transaction by RBF, a
-  rebuild or batching. A retry uses the same PSBT. Only a CPFP child can raise
-  the fee.
+- No path may change a mint's Bitcoin transaction after its lock
+  ([mint flow](docs/mint-flow.md#the-mint-transaction-cannot-change-after-the-lock)).
 - Derive fees and output budgets from the transaction actually signed.
   Signature merging must not change ownership classification or bypass
   caps, sighash rules or output-key checks.
@@ -328,10 +319,10 @@ report that conflict and keep it visible until the implementation is fixed.
   not use live fee estimates: they can strand an already funded request.
 - Place every witness only from the SPV proof its consignment carries,
   checked by rgb-lib against a header of the enclave's own chain. Look no
-  transaction up, and serve no header short of the confirmation depth. Check
-  header ancestry, network rules, difficulty, chainwork, timestamps,
-  confirmations and freshness as required by that network. Test reorgs and
-  boundary cases.
+  transaction up, and serve no header short of the confirmation depth. Keep
+  the header checks of each network
+  ([header chain](docs/tee-spec.md#7-bitcoin-header-chain-spv)). Test reorgs
+  and boundary cases.
 - The SPV checkpoint is a trust anchor. A release build uses only the
   compiled-in value. The parent and the operator must not be able to set it.
 - Preserve the validated chain view until key use, or revalidate under the
@@ -348,10 +339,9 @@ report that conflict and keep it visible until the implementation is fixed.
 - Bound frame bytes, field sizes, collection counts and aggregate work before
   allocation, decoding or expensive validation. Check arithmetic used for caps.
 - Account for all simultaneously live copies: encoded input, decoded objects,
-  queues, worker concurrency, caches, temporary files and child processes.
-  Enclave scratch files can use RAM, and each validator child of the burn
-  signer holds memory of its own. A per-field cap is not a process-memory
-  bound.
+  queues, worker concurrency, caches, temporary files and child processes
+  ([rules for a change](docs/runtime-limits.md#rules-for-a-change)). A
+  per-field cap is not a process-memory bound.
 - Bound request-controlled text before it reaches a log line or an error reply.
   A long log line can hold heap after its request ends.
 - Measure the memory model again when the code or dependency it describes
@@ -462,9 +452,8 @@ report that conflict and keep it visible until the implementation is fixed.
   public availability. Prevent different profiles from sharing an artifact
   name or silently replacing an approved release.
 - Validate configuration and required files before changing host services.
-  The runtime limits file is not a required file: if a launch cannot apply it,
-  the enclave keeps the image values, because a limit only refuses or delays
-  work. The launch must report that case.
+  The runtime limits file is not a required file
+  ([runtime limits](docs/runtime-limits.md#after-a-restart)).
   Require the launch policy and the complete approved identity map before
   routing traffic. Liveness checks and partial bundle exports are insufficient.
   Check host and allocator capacity before stopping working enclaves.
@@ -543,17 +532,15 @@ production role. Do not combine mutually exclusive features with
   current tree; do not claim runtime behavior was tested.
 - Report checks actually run, their results, and any missing dependencies or
   hardware. Mock, local, hardware and deployed checks are different evidence.
+  Mock tests do not prove real Nitro, KMS or deployment behavior.
 
 ## Before opening or updating a PR
 
 - Review the whole final diff, including comments, docs, generated provenance,
   manifests, lockfiles, feature gates and scripts.
-- Confirm that the spec, implementation, tests and deployment instructions
-  describe the same behavior, or clearly identify the remaining gap.
 - Lead the PR description with the concrete problem and resulting behavior.
   Include relevant tests, trust or compatibility changes and rollout needs.
 - Cite related issues or PRs in the PR description, not in the tree, where
-  they explain the requirement. Do not keep stale titles, descriptions or
-  claims from an earlier version of the work.
+  they explain the requirement.
 - State what remains unimplemented or unverified. Do not claim that guidance,
   a passing mock test or an attestation alone fixes a deployment.

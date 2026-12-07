@@ -33,8 +33,9 @@ The cloning secret is an operator value, at least `MIN_CLONING_SECRET_BYTES`
 long with at least `MIN_CLONING_SECRET_DISTINCT_BYTES` different byte values.
 A donor learns it at run time, from `init --cloning-secret-file` or from a
 completed clone. A burn signer that got `init` without the secret can never
-donate. No supplied recipe puts the secret in an image; a release burn
-binary still reads `UTEXO_CLONING_SECRET` from the image env at boot.
+donate. A dev build can also read the secret from `UTEXO_CLONING_SECRET` in
+the image env. A release burn image refuses to boot with that variable set,
+because everyone who has the image can read its env.
 
 ## The handshake
 

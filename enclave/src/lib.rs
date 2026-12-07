@@ -52,7 +52,7 @@ compile_error!(
 compile_error!(
     "an RGB build requires a signer role: enable exactly one of `mint-signer` \
      (EVM -> RGB) or `burn-signer` (RGB -> EVM), e.g. `--no-default-features --features \
-     vsock,mint-signer`"
+     vsock,kms-recipient,mint-signer`"
 );
 
 // The attested role reads the features. The gates read the `build.rs` cfgs.
@@ -80,6 +80,37 @@ compile_error!(
 #[cfg(all(feature = "kms-persistence", not(feature = "mint-signer")))]
 compile_error!(
     "kms-persistence requires mint-signer; seed persistence is available only to the RGB mint signer"
+);
+
+// One attestation source. The NSM device and the mock documents exclude each
+// other: a build with both would attest with one and verify with the other.
+#[cfg(all(feature = "nsm-attestation", feature = "mock-attestation"))]
+compile_error!(
+    "nsm-attestation and mock-attestation are mutually exclusive: enable NSM attestation for \
+     an enclave image, or mock attestation for a dev build"
+);
+#[cfg(all(feature = "nsm-attestation", not(target_os = "linux")))]
+compile_error!("nsm-attestation needs a Linux target: the NSM device is Linux only");
+// A `vsock` build is an enclave image. Without a source it could not attest.
+#[cfg(all(
+    feature = "vsock",
+    not(feature = "nsm-attestation"),
+    not(feature = "mock-attestation")
+))]
+compile_error!(
+    "a vsock build needs an attestation source: enable `nsm-attestation` (or `kms-recipient` \
+     for the mint signer), or `mock-attestation` for a dev build"
+);
+// KMS seals the seed to the key in the NSM document, or, in mock mode, returns
+// it in plaintext. Without either, seed custody has no KMS path.
+#[cfg(all(
+    feature = "kms-persistence",
+    not(feature = "kms-recipient"),
+    not(feature = "mock-attestation")
+))]
+compile_error!(
+    "kms-persistence needs a KMS attestation source: enable `kms-recipient` (NSM), or \
+     `mock-attestation` for a dev build"
 );
 
 pub mod attestation;

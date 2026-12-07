@@ -1,8 +1,8 @@
 # Sourced by build-enclave.sh with BUILD_PROFILE=stage-signet.
 # Public configuration only. Dependency credentials remain BuildKit secrets.
 case "$DOCKERFILE" in
-    Dockerfile.enclave.mint) ENCLAVE_FEATURES=vsock,mint-signer ;;
-    Dockerfile.enclave.burn) ENCLAVE_FEATURES=vsock,burn-signer ;;
+    Dockerfile.enclave.mint) ENCLAVE_FEATURES=vsock,kms-recipient,mint-signer ;;
+    Dockerfile.enclave.burn) ENCLAVE_FEATURES=vsock,nsm-attestation,burn-signer ;;
     *) echo 'Error: stage-signet supports only mint and burn recipes' >&2; exit 1 ;;
 esac
 

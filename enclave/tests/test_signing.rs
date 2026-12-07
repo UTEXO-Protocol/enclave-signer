@@ -743,9 +743,63 @@ fn test_sign_btc_before_init() {
     assert_key_uninitialized(resp);
 }
 
-// `signing::taproot::tests::scoped_vanilla_refuses_a_colored_input` covers the
-// structural guard: SignBtc does not sign a Colored input. An output to the
-// colored account is valid; see `test_sign_btc_accepts_create_utxo_colored_output`.
+// An output to the colored account is valid; see
+// `test_sign_btc_accepts_create_utxo_colored_output`.
+
+/// A mint right sits on a UTXO of the colored account, and only this enclave
+/// can spend it. The RGB rules that keep a right in the wallet run on the mint
+/// and refill paths, not here, so the signature that would move it must not
+/// come from this one: the request is answered for the vanilla input it may
+/// sign, and the colored input comes back unsigned. The scope is in the signer,
+/// so the request is not refused;
+/// `signing::taproot::tests::scoped_vanilla_refuses_a_colored_input` covers
+/// that filter on its own.
+#[test]
+#[cfg(evm_to_rgb)]
+fn test_sign_btc_does_not_sign_a_colored_input_beside_a_vanilla_one() {
+    use bitcoin::psbt::Psbt;
+
+    let port = common::start_test_server_with_config(|_| {}, btc_capped_config(100_000));
+    let wallet = init_wallet(port);
+    let vanilla = our_address(&wallet, 0, 0);
+    let right = our_colored_address(&wallet, 0, 0);
+    let change = our_address(&wallet, 0, 1);
+
+    // Input 1 is the colored UTXO a mint right sits on. Both inputs are this
+    // enclave's, so only the account scope keeps the right's input unsigned.
+    let mut psbt = Psbt::deserialize(&btc_psbt_from(
+        &[(&vanilla, 40_000), (&right, 3_000)],
+        &[(change.spk.clone(), 40_000)],
+    ))
+    .expect("psbt");
+    psbt.outputs[0].tap_internal_key = Some(change.xonly);
+    psbt.outputs[0].tap_key_origins.insert(
+        change.xonly,
+        (vec![], (change.fingerprint, change.path.clone())),
+    );
+
+    let sign_req = EnclaveRequest {
+        request: Some(Request::SignBtc(SignBtcRequest {
+            psbt_bytes: psbt.serialize(),
+        })),
+    };
+    let signed = match common::send_request(port, &sign_req).response {
+        Some(Response::SignedPsbt(r)) => {
+            assert_eq!(r.inputs_signed, 1, "the vanilla input alone is signable");
+            Psbt::deserialize(&r.signed_psbt).expect("psbt")
+        }
+        other => panic!("the vanilla input is signable, got {:?}", other),
+    };
+
+    assert!(
+        signed.inputs[0].tap_key_sig.is_some(),
+        "the vanilla input carries our signature"
+    );
+    assert!(
+        signed.inputs[1].tap_key_sig.is_none(),
+        "the colored input must carry none: nothing here reads where its RGB state goes"
+    );
+}
 
 /// `create_utxo`: a vanilla input, one new Colored (RGB-allocation) output, and
 /// vanilla change. The enclave owns both destinations, so the PSBT must sign.

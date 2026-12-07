@@ -2,7 +2,8 @@
 //!
 //! `aws-sdk-kms` sends `GenerateDataKey` / `Decrypt` with an NSM attestation
 //! document that carries a one-shot RSA key. `recipient.rs` opens the
-//! `CiphertextForRecipient` envelope.
+//! `CiphertextForRecipient` envelope. This path needs `kms-recipient`. A
+//! `mock-attestation` dev build sends no Recipient instead.
 //!
 //! The plaintext seed exists only in the enclave. The parent, the proxy and S3
 //! see only ciphertext. TLS to `kms.<region>.amazonaws.com` ends in the enclave,
@@ -18,23 +19,32 @@ use std::time::{Duration, Instant};
 use aws_sdk_kms::config::{BehaviorVersion, Credentials, Region, SharedHttpClient};
 use aws_sdk_kms::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_kms::primitives::Blob;
-use aws_sdk_kms::types::{EncryptionAlgorithmSpec, KeyEncryptionMechanism, RecipientInfo};
+use aws_sdk_kms::types::EncryptionAlgorithmSpec;
+#[cfg(feature = "kms-recipient")]
+use aws_sdk_kms::types::{KeyEncryptionMechanism, RecipientInfo};
 use aws_smithy_async::rt::sleep::default_async_sleep;
 use aws_smithy_http_client::tls::{self, rustls_provider::CryptoMode, TlsContext, TrustStore};
 use aws_smithy_runtime_api::client::orchestrator::HttpResponse;
 use aws_smithy_types::retry::RetryConfig;
 use aws_smithy_types::timeout::TimeoutConfig;
 use bitcoin::Network;
+#[cfg(feature = "kms-recipient")]
 use rsa::pkcs8::EncodePublicKey;
+#[cfg(feature = "kms-recipient")]
 use rsa::RsaPrivateKey;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
+#[cfg(feature = "kms-recipient")]
 use crate::attestation;
 use crate::error::{CustodyFailure, EnclaveError, Result};
 use crate::policy::EvmRpcTlsPin;
 
+// The Recipient path: a one-shot RSA key in the NSM attestation document, and
+// the envelope KMS seals to it. A mock-attestation build sends no Recipient.
+#[cfg(feature = "kms-recipient")]
 mod ber;
+#[cfg(feature = "kms-recipient")]
 mod recipient;
 #[cfg(test)]
 mod tests;
@@ -46,6 +56,7 @@ const SEED_BYTES: usize = 64;
 const CALL_TIMEOUT: Duration = Duration::from_secs(12);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// KMS accepts a 2048-bit RSA public key in the attestation document.
+#[cfg(feature = "kms-recipient")]
 const RECIPIENT_RSA_BITS: usize = 2048;
 /// KMS HTTPS port. A vsock build forwards it to the parent.
 pub const KMS_PORT: u16 = 443;
@@ -243,10 +254,9 @@ pub struct KmsClient {
     network: Network,
     /// The EVM RPC pin of this launch. The encryption context carries it.
     evm_rpc: EvmRpcTlsPin,
-    /// Test HTTPS client with canned exchanges, and the fixed recipient key that
-    /// opens the canned envelope.
+    /// Test HTTPS client with canned exchanges.
     #[cfg(test)]
-    test_transport: Option<(SharedHttpClient, RsaPrivateKey)>,
+    test_transport: Option<SharedHttpClient>,
 }
 
 impl KmsClient {
@@ -271,7 +281,7 @@ impl KmsClient {
     /// caller.
     #[cfg(all(test, feature = "mock-attestation"))]
     pub(crate) fn with_test_http(mut self, http: SharedHttpClient) -> Self {
-        self.test_transport = Some((http, tests::recipient_key()));
+        self.test_transport = Some(http);
         self
     }
 
@@ -281,7 +291,7 @@ impl KmsClient {
     /// plaintext never leaves the enclave. The seed in `CiphertextForRecipient`
     /// is opened only to verify the envelope, then dropped. Returns the
     /// `CiphertextBlob` for storage in S3.
-    #[cfg(not(feature = "mock-attestation"))]
+    #[cfg(feature = "kms-recipient")]
     pub fn generate_ciphertext(&self, deadline: Instant) -> Result<Vec<u8>> {
         // RSA key generation and NSM attestation are slow, so compute the
         // network budget after them.
@@ -357,7 +367,7 @@ impl KmsClient {
     }
 
     /// `Decrypt(CiphertextBlob)` with NSM recipient attestation; returns the seed.
-    #[cfg(not(feature = "mock-attestation"))]
+    #[cfg(feature = "kms-recipient")]
     pub fn decrypt_seed(
         &self,
         ciphertext_blob: &[u8],
@@ -470,11 +480,8 @@ impl KmsClient {
         Ok(())
     }
 
+    #[cfg(feature = "kms-recipient")]
     fn recipient(&self) -> Result<Recipient> {
-        #[cfg(test)]
-        if let Some((_, key)) = &self.test_transport {
-            return Recipient::new(key.clone());
-        }
         let key = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, RECIPIENT_RSA_BITS)
             .map_err(|_| custody(CustodyFailure::Internal))?;
         Recipient::new(key)
@@ -505,7 +512,7 @@ impl KmsClient {
 
     fn http_client(&self) -> Result<SharedHttpClient> {
         #[cfg(test)]
-        if let Some((client, _)) = &self.test_transport {
+        if let Some(client) = &self.test_transport {
             return Ok(client.clone());
         }
         https_client()
@@ -530,11 +537,13 @@ fn https_client() -> Result<SharedHttpClient> {
 
 /// The one-shot recipient: an RSA private key and the attestation document
 /// with its public key. Dropped with the call.
+#[cfg(feature = "kms-recipient")]
 struct Recipient {
     key: RsaPrivateKey,
     info: RecipientInfo,
 }
 
+#[cfg(feature = "kms-recipient")]
 impl Recipient {
     fn new(key: RsaPrivateKey) -> Result<Self> {
         let public_key = key
@@ -586,6 +595,7 @@ where
         .map_err(|_| custody(CustodyFailure::Unavailable))
 }
 
+#[cfg(feature = "kms-recipient")]
 fn reject_plaintext(plaintext: Option<&Blob>) -> Result<()> {
     // With a Recipient, KMS returns no plaintext (empty is documented).
     // Anything else means the request was not attested.

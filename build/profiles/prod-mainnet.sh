@@ -1,7 +1,7 @@
 # Sourced by build-enclave.sh. Public measured inputs only; no Stage fallback.
 case "$DOCKERFILE" in
-    Dockerfile.enclave.mint) ENCLAVE_FEATURES=vsock,mint-signer ;;
-    Dockerfile.enclave.burn) ENCLAVE_FEATURES=vsock,burn-signer ;;
+    Dockerfile.enclave.mint) ENCLAVE_FEATURES=vsock,kms-recipient,mint-signer ;;
+    Dockerfile.enclave.burn) ENCLAVE_FEATURES=vsock,nsm-attestation,burn-signer ;;
     *) echo 'Error: prod-mainnet supports only mint and burn recipes' >&2; exit 1 ;;
 esac
 : "${PROD_MAINNET_RGB_ASSET_ID:?Set PROD_MAINNET_RGB_ASSET_ID to the approved mainnet BFA asset}"

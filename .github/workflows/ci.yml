@@ -25,6 +25,11 @@ env:
   # parent/Cargo.toml uses an ssh:// URL for its private dep; force Cargo to use
   # the system git so it honours the SSH setup step.
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  # Every lint warning fails its step: rustc and clippy warnings in `cargo
+  # test` and `cargo check`, and Cargo's own manifest lints, such as
+  # `cargo::unused_dependencies`. `clippy -D warnings` does not cover Cargo's
+  # lints.
+  CARGO_BUILD_WARNINGS: deny
 
 jobs:
 
@@ -199,7 +204,7 @@ jobs:
 
       # The features of the shipped image. `cargo test` below builds the code.
       - name: Clippy (mint image)
-        run: cargo clippy $ENCLAVE --features vsock,mint-signer --all-targets -- -D warnings
+        run: cargo clippy $ENCLAVE --features vsock,kms-recipient,mint-signer --all-targets -- -D warnings
 
       # Every test of the mint build, including the role-independent modules
       # that the burn-signer job skips (build/ci-mint-only-tests.txt). Each of
@@ -213,21 +218,30 @@ jobs:
             grep -q "^test $module.* \.\.\. ok$" test.txt || { echo "::error::$module ran no test in the mint build"; exit 1; }
           done
 
-      # These compile only with `vsock` on Linux. They need no VSOCK device:
-      # the forwarder tests use TCP socket pairs.
-      - name: Test (VSOCK forwarder and custody deadline)
+      # The features of the shipped image. The VSOCK tests compile only with
+      # `vsock` on Linux, and the KMS Recipient tests (the envelope and its BER
+      # conversion) only with `kms-recipient`, which excludes the mock
+      # attestation of the step above. They need no VSOCK or NSM device: the
+      # forwarder tests use TCP socket pairs, and the envelope tests seal with a
+      # test key.
+      - name: Test (VSOCK forwarder, custody deadline and KMS Recipient)
         run: |
           set -o pipefail
-          cargo test --locked $ENCLAVE --features vsock,mint-signer --lib -- \
-            vsock_forwarder:: vsock_connect_rejects_expired_deadline_before_opening_a_socket 2>&1 | tee test.log
-          awk '/^test result:/ { n += $4 } END { if (n < 4) { print "::error::expected at least 4 VSOCK tests, ran " n; exit 1 } }' test.log
+          cargo test --locked $ENCLAVE --features vsock,kms-recipient,mint-signer --lib -- \
+            vsock_forwarder:: vsock_connect_rejects_expired_deadline_before_opening_a_socket \
+            kms::tests::envelope:: kms::ber:: 2>&1 | tee test.log
+          sed 's/\x1b\[[0-9;]*m//g' test.log > test.txt
+          for module in kms::tests::envelope:: kms::ber::; do
+            grep -q "^test $module.* \.\.\. ok$" test.txt || { echo "::error::$module ran no test"; exit 1; }
+          done
+          awk '/^test result:/ { n += $4 } END { if (n < 10) { print "::error::expected at least 10 VSOCK and KMS Recipient tests, ran " n; exit 1 } }' test.log
 
       # The mint build without `vsock` and without the test-only features: the
       # public-Signet tests, and the mint requests over the wire in that build.
       - name: Test (mint without test features)
         run: |
-          cargo test $ENCLAVE --features mint-signer --test test_public_signet --test test_bfa_mint_over_the_wire
-          cargo test $ENCLAVE --features mint-signer --test test_signing test_sign_btc
+          cargo test $ENCLAVE --features kms-recipient,mint-signer --test test_public_signet --test test_bfa_mint_over_the_wire
+          cargo test $ENCLAVE --features kms-recipient,mint-signer --test test_signing test_sign_btc
 
       # Both roles here, so the release-mode dependencies compile once. This is
       # the only step that compiles the release-mode code of a role, so it
@@ -236,10 +250,11 @@ jobs:
       # clippy. Without `--all-targets`, as the shipped image has no test code.
       - name: Check release (mint and burn)
         run: |
-          for role in mint-signer burn-signer; do
-            cargo clippy --release $ENCLAVE --features vsock,$role -- -D warnings
+          # The role features of Dockerfile.enclave.mint and Dockerfile.enclave.burn.
+          for features in kms-recipient,mint-signer nsm-attestation,burn-signer; do
+            cargo clippy --release $ENCLAVE --features vsock,$features -- -D warnings
             # The integration tests build against the release library too.
-            cargo check --release $ENCLAVE --features $role --test '*'
+            cargo check --release $ENCLAVE --features $features --test '*'
           done
 
       # Unsupported feature sets must fail on their own `compile_error!`, not on
@@ -263,6 +278,14 @@ jobs:
           for features in kms-persistence burn-signer,kms-persistence rgb-validation,kms-persistence; do
             expect_guard "$features" "kms-persistence requires mint-signer"
           done
+          expect_guard nsm-attestation,mock-attestation "nsm-attestation and mock-attestation are mutually exclusive"
+          expect_guard kms-recipient,mint-signer,mock-attestation "nsm-attestation and mock-attestation are mutually exclusive"
+          for features in vsock vsock,burn-signer; do
+            expect_guard "$features" "a vsock build needs an attestation source"
+          done
+          for features in mint-signer vsock,nsm-attestation,mint-signer; do
+            expect_guard "$features" "kms-persistence needs a KMS attestation source"
+          done
 
   # The burn signer (RGB -> EVM, Dockerfile.enclave.burn).
   burn-signer:
@@ -279,7 +302,7 @@ jobs:
           cache-name: burn-signer
 
       - name: Clippy (burn image)
-        run: cargo clippy $ENCLAVE --features vsock,burn-signer --all-targets -- -D warnings
+        run: cargo clippy $ENCLAVE --features vsock,nsm-attestation,burn-signer --all-targets -- -D warnings
 
       # The modules in build/ci-mint-only-tests.txt run the same code in both
       # builds, so they ran in the mint-signer job.
