@@ -285,6 +285,68 @@ fn refuses_a_right_on_a_vanilla_output() {
     assert!(err.contains("not a Colored key-path output"), "{err}");
 }
 
+/// A refill of one right to vouts 1 and 2. Its UTXO holds a second right,
+/// which a propagate of its own moves to the change output on vout 3, our
+/// key-path output at `change`.
+fn refill_beside_a_right_moved_to(
+    change: (AccountType, Vec<ChildNumber>),
+) -> Result<EnclaveResponse> {
+    let keys = fx::km();
+    let genesis_right = gen::outpoint(0xA0, 0);
+    let mut history = History::issue(Issue::new(42161, [0xB1; 20], vec![genesis_right]));
+    let right = history.genesis_right(0, genesis_right);
+    let seeded_to = output_to(
+        &keys,
+        &(AccountType::Colored, vec![normal(0), normal(0)]),
+        3_000,
+    );
+    let seed = history.send_rights(right, &[1, 1], vec![], vec![seeded_to]);
+    let rights = gen::rights_made(&seed, &[1, 1]);
+
+    let shape = Shape {
+        change: true,
+        ..Shape::rights(2)
+    };
+    let mut destinations = destinations(&shape);
+    *destinations.last_mut().unwrap() = change;
+    let outputs = destinations
+        .iter()
+        .enumerate()
+        .map(|(i, to)| output_to(&keys, to, output_sats(&shape, i)))
+        .collect();
+    let moved = history.rights_transition(rights[1], &[3]);
+    let refill = history.rights_transition(rights[0], &[1, 2]);
+    let mut made = history.commit_psbt(vec![moved, refill], vec![rights[0].outpoint], outputs);
+    made.psbt = with_metadata(&keys, &shape, made.psbt, &destinations);
+
+    let ctx = context(&history.contract_id.to_string());
+    sign(&ctx, request(&made))
+}
+
+/// M9 with the owned-output resolver this handler wires in. A second right
+/// moved to our Colored change stays in the wallet, and the refill is signed.
+/// Moved to an output of our Vanilla account it is refused: the plain-BTC path
+/// signs a Vanilla input and reads no RGB data. The output is the enclave's
+/// own on either account, so only the account of the resolver refuses it.
+#[test]
+fn refuses_a_refill_beside_a_right_moved_to_a_vanilla_output() {
+    let colored = (AccountType::Colored, vec![normal(0), normal(99)]);
+    let response = refill_beside_a_right_moved_to(colored).unwrap();
+    assert!(
+        matches!(response.response, Some(Response::SignedPsbt(_))),
+        "{response:?}"
+    );
+
+    let vanilla = (AccountType::Vanilla, vec![normal(0), normal(1)]);
+    let err = refill_beside_a_right_moved_to(vanilla)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("neither a move of state to this enclave's own outputs"),
+        "{err}"
+    );
+}
+
 /// The ownership check refuses these paths, so the sats gate refuses first.
 #[test]
 fn refuses_a_right_on_a_colored_key_rgb_lib_never_scans() {

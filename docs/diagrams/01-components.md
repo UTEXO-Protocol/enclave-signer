@@ -34,7 +34,7 @@ flowchart TB
 
     %% enclave crate
     subgraph ENC [enclave crate — utexo-bridge-enclave]
-        EMain["main.rs + bootstrap.rs<br/>with --rgb-validator: one validator child job, no boot step.<br/>boot: a release bridge build panics<br/>unless the boot policy is valid Production<br/>or public-Signet Development,<br/>a release burn signer also unless a probe<br/>validator child confines itself,<br/>then listener loop vsock / TCP"]
+        EMain["main.rs + bootstrap.rs<br/>with --rgb-validator: one validator child job, no boot step.<br/>boot: a release bridge build panics<br/>unless the boot policy is valid Production<br/>or public-Signet Development,<br/>a release burn signer also unless a probe<br/>validator child confines itself,<br/>then listener loop: vsock,<br/>or TCP in a dev build"]
         EConn[conn.rs<br/>DeadlineStream: io_idle_timeout_secs, total_request_timeout_secs<br/>4 worker threads, queue of 16]
         ESrv[server/<br/>context.rs ServerContext + dispatch.rs router<br/>+ rate_limit.rs SubmitHeaders budget]
         EPol[policy.rs<br/>SecurityPolicy<br/>Production / Development,<br/>resolved once at SetEndpoints<br/>server/endpoints.rs]
@@ -42,7 +42,7 @@ flowchart TB
         EFr[framing.rs<br/>len-prefixed proto, max_message_bytes]
         BCfg[config.rs - BridgeConfig env pins<br/>EVM_CHAIN_ID / EVM_PROXY_CONTRACT_ADDRESS / RGB_ASSET_ID<br/>GAS_TX_ALLOWED_TO<br/>GAS_TX_ALLOWED_SELECTORS<br/>FUNDS_IN_CONTRACT / TOKEN_CONTRACT / BTC_RELAY_MODE<br/>BTC_MAX_TOTAL_SATS<br/>MINT_WITNESS_SAT<br/>EVM_FINALITY_TAG / SPV_MIN_CONFIRMATIONS]
         EKms[kms/ + seed_persistence.rs<br/>KMS seed custody, mint only:<br/>TLS to KMS ends in the enclave]
-        VFwd["vsock_forwarder.rs<br/>loopback -> vsock, per-port instances<br/>started at SetEndpoints<br/>EVM RPC TLS port -> 8002,<br/>KMS 443 -> 8003 (mint only)"]
+        VFwd["vsock_forwarder.rs<br/>loopback -> vsock, per-port instances<br/>started at SetEndpoints<br/>connection limit, closes a stalled connection<br/>EVM RPC TLS port -> 8002,<br/>KMS 443 -> 8003 (mint only)"]
         KM[keys.rs — KeyManager<br/>BIP-39/32/44/86<br/>SecretBox seed + keys]
 
         subgraph NEVM [networks/evm/]

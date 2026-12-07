@@ -16,7 +16,7 @@ use crate::conn::{remaining_until, DeadlineStream};
 use crate::error::{CustodyFailure, EnclaveError, Result};
 use crate::keys::KeyManager;
 use crate::kms::{deserialize_secret, AwsCredentials, KmsClient, KmsConfig, MAX_CIPHERTEXT_BYTES};
-use crate::policy::KmsPin;
+use crate::policy::{EvmRpcTlsPin, KmsPin};
 
 /// Max size of one framed broker message, in each direction.
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -132,15 +132,41 @@ fn validate_ciphertext(blob: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// For a test of a caller: the broker address and the KMS HTTP client of the
+/// next [`PersistentSeed`] that the calling thread builds.
+#[cfg(all(test, feature = "mock-attestation"))]
+pub(crate) mod test_backend {
+    use std::cell::RefCell;
+    use std::net::SocketAddr;
+
+    use aws_sdk_kms::config::SharedHttpClient;
+
+    thread_local! {
+        static NEXT: RefCell<Option<(SocketAddr, SharedHttpClient)>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(broker: SocketAddr, kms: SharedHttpClient) {
+        NEXT.with(|next| *next.borrow_mut() = Some((broker, kms)));
+    }
+
+    pub(super) fn take() -> Option<(SocketAddr, SharedHttpClient)> {
+        NEXT.with(|next| next.borrow_mut().take())
+    }
+}
+
 pub struct PersistentSeed {
     config: KmsConfig,
+    /// The EVM RPC pin of this launch. The seed decrypts only under it.
+    evm_rpc: EvmRpcTlsPin,
     broker: SeedBroker,
     expected_evm_address: Option<[u8; 20]>,
+    #[cfg(all(test, feature = "mock-attestation"))]
+    test_kms: Option<aws_sdk_kms::config::SharedHttpClient>,
 }
 
 impl PersistentSeed {
-    /// Build the source from the KMS pin set at launch.
-    pub fn new(pin: &KmsPin) -> Result<Self> {
+    /// Build the source from the KMS pin and the EVM RPC pin set at launch.
+    pub fn new(pin: &KmsPin, evm_rpc: EvmRpcTlsPin) -> Result<Self> {
         let config = KmsConfig {
             key_arn: pin.key_arn.clone(),
             region: pin.region.clone(),
@@ -152,10 +178,18 @@ impl PersistentSeed {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, BROKER_LOCAL_PORT)),
             seed_id: config.seed_id.clone(),
         };
+        #[cfg(all(test, feature = "mock-attestation"))]
+        let (broker, test_kms) = match test_backend::take() {
+            Some((address, kms)) => (SeedBroker { address, ..broker }, Some(kms)),
+            None => (broker, None),
+        };
         Ok(Self {
             config,
+            evm_rpc,
             broker,
             expected_evm_address: pin.expected_evm_address,
+            #[cfg(all(test, feature = "mock-attestation"))]
+            test_kms,
         })
     }
 }
@@ -164,7 +198,17 @@ impl SeedSource for PersistentSeed {
     fn load_keys(&self, network: Network, deadline: Instant) -> Result<KeyManager> {
         // Get new short-lived instance-role credentials on every attempt.
         let credentials = self.broker.credentials(deadline)?;
-        let kms = KmsClient::new(self.config.clone(), credentials, network)?;
+        let kms = KmsClient::new(
+            self.config.clone(),
+            credentials,
+            network,
+            self.evm_rpc.clone(),
+        )?;
+        #[cfg(all(test, feature = "mock-attestation"))]
+        let kms = match &self.test_kms {
+            Some(http) => kms.with_test_http(http.clone()),
+            None => kms,
+        };
         let seed = recover_seed(&self.broker, &kms, self.expected_evm_address, deadline)?;
         restore_keys(seed, network, self.expected_evm_address)
     }

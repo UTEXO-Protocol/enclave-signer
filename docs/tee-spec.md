@@ -67,8 +67,10 @@ code and its validation libraries, the compiled-in Bitcoin checkpoint, the
 pinned EVM RPC, and the Bridge contract with its governance. The enclave pins
 the Bridge address, not its code: an upgraded Bridge could emit false
 `FundsIn` events and so back mints that have no deposit. Mint seed recovery
-also trusts AWS KMS and its key policy. A public-Signet image also trusts the
-parent for its Bitcoin headers.
+also trusts AWS KMS, its key policy and the administrators of that key: a
+principal that can change the policy or re-encrypt a seed selects the EVM RPC
+endpoint of the signer. A public-Signet image also trusts the parent for its
+Bitcoin headers.
 
 **EVM RPC (accepted by design).** TLS ends inside the enclave and
 authenticates the configured host against the pinned CA. The host relay can
@@ -93,8 +95,11 @@ the header rate limit and the certificate checks read the system clock.
 Inside Nitro this is the hypervisor clock, and the enclave uses no attested
 time. So the AWS hypervisor is trusted for coarse time, as it is for
 isolation. No request sets the clock. On Linux the enclave copies the
-hypervisor PTP clock into `CLOCK_REALTIME` at a fixed interval
-(`enclave/src/clocksync.rs`). A failed copy leaves the clock unchanged.
+hypervisor PTP clock into `CLOCK_REALTIME` at boot and then at a fixed
+interval (`enclave/src/clocksync.rs`). A release build refuses to boot when
+the first copy fails or the sync thread does not start; a dev build logs it
+and runs without the sync. A failed later copy is logged and leaves the
+clock unchanged.
 
 ## 3. Architecture
 
@@ -285,6 +290,21 @@ follows no redirect. A mint signer also connects to the seed broker of the
 parent over vsock, for the AWS credentials and the stored ciphertext of the
 seed.
 
+The host can accept a connection and then never serve it. A proxy whose
+endpoint does not answer does the same. The client in the enclave gives up at
+its own timeout and closes, but the host side stays open. So each forwarder
+holds at most `MAX_CONNECTIONS` connections and closes a new one over that
+number. It also closes a connection when a write moves no byte for
+`io_idle_timeout_secs`, and when one direction stays open for that time after
+the other has ended. These times end a connection that does not move. A host
+that moves bytes slowly can keep one for longer, and `MAX_CONNECTIONS` is then
+the bound. A connection that is open in both directions has no time limit, so
+a client can keep it for its next call. The forwarder therefore relies on each
+client to close a connection that the host does not serve: the EVM RPC client
+and the KMS client each have a connect timeout and a call timeout. A
+connection thread that cannot start closes its connection; it does not stop
+the enclave.
+
 ### The parent
 
 The parent decides who may call the enclave. It checks nothing that a
@@ -328,6 +348,17 @@ Endpoint approval is a deployment duty. The enclave checks no operator
 signature on these values. TLS authenticates the endpoint that the launch
 selected; it does not show that the operator approved it.
 
+A mint signer binds its seed to the EVM RPC endpoint. The KMS encryption
+context carries the EVM RPC host and the CA hash, and KMS decrypts a seed
+only under the context it was encrypted under
+([kms-persistence.md](kms-persistence.md)). So a host that launches the mint
+image with another host or CA gets no saved seed, whatever the policy of the
+image is. The key policy pins the two values, and that is where the endpoint
+is approved. A burn signer keeps no seed across a launch. It gets the seed of
+its cluster only from a clone donor, which requires the same policy
+commitment ([cloning.md](cloning.md)). A `Development` commitment holds no
+endpoint.
+
 ### Runtime limits and memory
 
 The operator can change the time, memory and size limits of a running
@@ -343,7 +374,11 @@ protobuf elements. A parser that can take more has its own size limit. The
 answers of the EVM RPC are outside the model, except a reject list, whose
 entry limit the model counts. On the burn signer, the bound covers the
 enclave process and the validator child of the request together: the
-enclave holds the decoded request, and the child the validation. Each child
+enclave holds the decoded request, and the child the validation. At boot, before
+the workers start, the enclave fixes the mmap threshold of glibc
+(`M_MMAP_THRESHOLD`), so glibc unmaps a freed frame and it does not stay
+resident beside the next request. A release build refuses to start when
+glibc refuses the setting. Each child
 also holds a reserve beside that heap: its process, its stack and the
 verdict frame that the enclave reads (`validator_reserve`). A change of
 limits counts one reserve for each worker
@@ -379,13 +414,26 @@ SecurityPolicy = Production {
 ```
 
 **Resolution** (`enclave/src/policy.rs`). Only a release bridge build with
-`EVM_CHAIN_ID`, `EVM_PROXY_CONTRACT_ADDRESS` and `RGB_ASSET_ID` set resolves
-to `Production`. A debug or test build, a build with a dev feature, a
-public-Signet image (`BITCOIN_NETWORK=signet` with `BTC_RELAY_MODE=none`) and
-a build with a missing pin resolve to `Development`.
+`EVM_CHAIN_ID`, `EVM_PROXY_CONTRACT_ADDRESS` and `RGB_ASSET_ID` set, on a
+Bitcoin network whose proof of work the enclave checks (`bitcoin`, `testnet3`
+or `testnet4`), resolves to `Production`. A debug or test build, a build with
+a dev feature, a build with a missing pin and a build on `signet`,
+`signetcustom` or `regtest` resolve to `Development`. Of the last three, only
+the public-Signet image (`BITCOIN_NETWORK=signet` with `BTC_RELAY_MODE=none`)
+resolves to `Development { PublicSignet }`.
 
 **Boot gate.** A release bridge build that does not resolve to a valid
 `Production` policy, or to `Development { PublicSignet }`, refuses to boot.
+So a release build on `signetcustom` or `regtest`, or on `signet` with
+`BTC_RELAY_MODE=required`, does not boot with any `EVM_CHAIN_ID`.
+A release build also refuses to boot without a vsock listener, and without
+a first copy of the hypervisor PTP clock (section 2). A release build without
+`kms-persistence`, such as the burn signer, refuses to boot with
+`UTEXO_CLONING_SECRET` set in its image env
+([configuration](configuration.md#transport-limits-and-dev-settings)).
+An image setting that is set but does not parse stops the boot of every
+build, with the exceptions that
+[configuration](configuration.md#image-settings) lists.
 A mint or burn signer of any build does not start without `RGB_ASSET_ID`, or
 with one that is not a contract id in canonical form.
 `SetEndpoints` runs the gate again with the launch values and refuses the set
@@ -406,7 +454,8 @@ A release public-Signet image needs at least one confirmation in
 `TOKEN_CONTRACT`. It boots and signs on `Development { PublicSignet }`.
 Each dev feature (`mock-attestation`, `allow-seed-import`, `allow-debug-pcrs`)
 fails to compile in a release build. A build with both signer roles, or with
-`rgb-validation` and no role, fails to compile.
+`rgb-validation` and no role, fails to compile. A `vsock` build needs one
+attestation source: `nsm-attestation` or `mock-attestation`, not both.
 
 **Commitment.** The attestation carries
 `user_data = sha256(canonical_pubkey_bundle || policy_commitment)`. The
@@ -470,7 +519,8 @@ session. See the [phase diagram](diagrams/09-state-phase.md).
 
 **Upgrade.** A new image runs as a new enclave process, with measurements that
 must be approved before use. A mint signer recovers its seed through KMS when
-the key policy permits the new image. A burn signer on a new image cannot
+the key policy permits the new image and the encryption context of its
+launch ([kms-persistence.md](kms-persistence.md)). A burn signer on a new image cannot
 take the seed of an old image, because cloning needs equal PCR0, PCR1 and
 PCR2 ([cloning.md](cloning.md)). It makes a new seed, or it clones from
 another enclave of the new image.
@@ -787,7 +837,9 @@ deployed.
   pins with the intended deployment.
 - **Public Signet.** A public-Signet image attests `Development`, which
   commits no endpoint and no KMS value, so a compromised host can launch it
-  with its own endpoints. Its header checks skip proof of work, `nBits` and
+  with its own endpoints. A mint signer recovers no saved seed at such a
+  launch (section 3, launch values); a burn signer can still get a clone.
+  Its header checks skip proof of work, `nBits` and
   the signet challenge (section 7), so the host can also feed headers of its
   own. `attest-verify` and `verify-launch` refuse this policy. The stage
   profile (`build/profiles/stage-signet.sh`) pins Arbitrum One mainnet
@@ -797,7 +849,8 @@ deployed.
 - **Test networks.** Testnet4 SPV is test-grade: a host can make
   min-difficulty blocks at almost no cost, and they count for depth and
   freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
-  the same rule. The signets and regtest check no proof of work (section 7).
+  the same rule. The signets and regtest check no proof of work (section 7),
+  so they never resolve to `Production`.
 - **Request deadline.** Apart from the validator child and the EVM RPC calls,
   the socket deadline cancels no work of a handler.
 - **Build reproducibility.** CI does not pin the Docker and BuildKit versions
