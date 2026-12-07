@@ -799,6 +799,8 @@ if name == 'uname' and args == ['-m']:
     print(os.environ.get('TEST_ARCH', 'x86_64'))
 elif name == 'uname' and args == ['-r']:
     print(os.environ.get('TEST_KERNEL', '7.0.0-1018-aws'))
+elif name == 'systemd-run':
+    sys.exit(0 if args == ['--expand-environment=no', '--version'] else 1)
 elif name == 'dpkg-query':
     print(os.environ.get('TEST_PACKAGES', 'ii  linux-aws\\nii  linux-headers-aws\\nii  linux-image-7.0.0-1018-aws\\n'
                          'ii  linux-image-aws\\nun  linux-image\\nii  linux-libc-dev\\nrc  linux-tools-aws'))
@@ -877,7 +879,7 @@ users_file.write_text(json.dumps(users))
 ''')
         stub.chmod(0o755)
         for name in ('id', 'uname', 'getent', 'groupadd', 'useradd', 'usermod', 'gpasswd', 'install',
-                     'systemctl', 'guard-check', 'stat', 'journalctl', 'udevadm', 'systemd-tmpfiles',
+                     'systemctl', 'systemd-run', 'guard-check', 'stat', 'journalctl', 'udevadm', 'systemd-tmpfiles',
                      'access-check', 'dpkg-query', 'apt-mark'):
             (self.bin / name).symlink_to(stub)
         prefix = f'{self.root}/'
@@ -1128,6 +1130,9 @@ users_file.write_text(json.dumps(users))
         cases = (
             ('non-root', lambda: None, {'TEST_UID': '1000'}, 'run as root'),
             ('unsupported architecture', lambda: None, {'TEST_ARCH': 'unknown'}, 'requires an x86_64 host'),
+            ('systemd-run lacks literal arguments', lambda: None,
+             {'FAIL': 'systemd-run --expand-environment=no --version'},
+             'requires systemd-run to accept --expand-environment=no'),
             ('no BPF LSM', lambda: self.lsm('lockdown,capability,yama,apparmor'), {},
              'then add bpf to the lsm= kernel parameter, reboot'),
             ('no BTF', lambda: (self.root / 'sys/kernel/btf/vmlinux').unlink(), {}, 'no BTF'),
@@ -1147,7 +1152,7 @@ users_file.write_text(json.dumps(users))
                                  before)
                 self.assertEqual([tool for tool, _ in map(json.loads,
                                   self.calls.read_text().splitlines())
-                                  if tool not in ('id', 'uname')] if self.calls.exists() else [], [])
+                                  if tool not in ('id', 'uname', 'systemd-run')] if self.calls.exists() else [], [])
 
     def test_a_utexo_account_with_other_rights_is_refused_before_it_gets_the_device(self):
         for entry, groups, message in ((['/usr/sbin/nologin', 0, 999], [], 'a GID other than 0'),

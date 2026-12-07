@@ -75,15 +75,15 @@ the artifacts of that commit from S3.
   CA and optional private path as `utexo`. It checks the complete DER file
   with OpenSSL and checks the path against the CLI's length and syntax rules
   before stopping either service. The enclave checks the CA as a TLS trust
-  anchor at launch. The release copy of the private path belongs to `utexo`
-  with mode `0600`. See [launch values](configuration.md#launch-values)
-  for reuse and migration.
-- Before stopping either service, the deploy checks that the Nitro inventory
-  maps each enclave name, numeric CID and ID unambiguously. It stops the two
-  units for the selected CID. It publishes the staged environment files,
-  controllers and units only after the units have stopped and Nitro confirms
-  that the selected enclave is absent. A failed check keeps the staged
-  release out of service.
+  anchor at launch. See [launch values](configuration.md#launch-values)
+  for file permissions, reuse and migration.
+- Deployment and the enclave controller check the entire host's Nitro inventory.
+  A malformed identity or a duplicate name, CID or enclave ID blocks enclave
+  start, stop and deployment for every CID on that host. With a valid inventory,
+  the deploy stops the two units for the selected CID. It publishes the staged
+  environment files, controllers and units only after the units have stopped
+  and Nitro confirms that the selected enclave is absent. A failed check
+  keeps the staged release out of service.
 - After startup, the deploy checks the selected enclave's identity, state
   and PCR0. Debug mode skips the PCR0 comparison. It checks that the main
   process of the parent unit owns every TCP listener on its gRPC and health
@@ -207,7 +207,9 @@ must report a `total_mib` of at least the usable minimum.
 ## Vsock access
 
 The signer host uses the Ubuntu Server 26.04.1 LTS amd64 EC2 AMI. The guard
-was verified on its `7.0.0-1018-aws` kernel with systemd 259.
+was verified on its `7.0.0-1018-aws` kernel with systemd 259. Before changing
+the host, `deploy/host-prep-vsock.sh` checks that `systemd-run` accepts
+`--expand-environment=no` so `utexo-run` can pass command arguments literally.
 
 A process that can open a vsock socket on the parent instance can send every
 enclave request to the enclave

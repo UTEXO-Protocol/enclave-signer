@@ -51,8 +51,11 @@ install_file(){  # <mode> <path>
   mv -f "$tmp" "$2"
 }
 
-# --- 1. kernel support -------------------------------------------------------
+# --- 1. host prerequisites --------------------------------------------------
 [ "$(uname -m)" = x86_64 ] || { log "ERROR: the vsock guard requires an x86_64 host"; exit 1; }
+systemd-run --expand-environment=no --version >/dev/null || {
+  log "ERROR: utexo-run requires systemd-run to accept --expand-environment=no"; exit 1
+}
 [ -r /sys/kernel/btf/vmlinux ] || { log "ERROR: the kernel has no BTF at /sys/kernel/btf/vmlinux"; exit 1; }
 [ -e /sys/fs/cgroup/cgroup.controllers ] || { log "ERROR: /sys/fs/cgroup is not a cgroup2 hierarchy"; exit 1; }
 LSMS="$(cat /sys/kernel/security/lsm)"
@@ -865,9 +868,8 @@ SANDBOX=/etc/systemd/system/vsock-proxy-evmrpc.service.d/50-utexo-sandbox.conf
 install -d -m 0755 /etc/systemd/system/vsock-proxy-evmrpc.service.d \
   /etc/systemd/system/vsock-proxy-kms.service.d
 install_file 0644 "$SANDBOX" <<'EOF'
-# deploy/host-prep-vsock.sh installs this drop-in for vsock-proxy-evmrpc.service
-# and vsock-proxy-kms.service. Each proxy runs as a dynamic user of its own in
-# utexo.slice, the only slice that can open a vsock socket.
+# Each endpoint proxy runs under its own dynamic user in utexo.slice,
+# the only slice that can open a vsock socket.
 [Unit]
 Wants=utexo-vsock-guard.service
 After=utexo-vsock-guard.service
