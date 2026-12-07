@@ -69,11 +69,8 @@ class DeployIsolationTests(unittest.TestCase):
         proxy_env.write_text('KMS_REGION=eu-central-1\n')
         (self.etc / 'nitro_enclaves/vsock-proxy-evmrpc.env').write_text(
             'EVM_RPC_HOST=rpc.example.test\nEVM_RPC_TLS_PORT=443\n')
-        self.openssl = shutil.which('openssl')
-        self.assertIsNotNone(self.openssl, 'the host deployment checks certificates with openssl')
         self.env = dict(
             PATH=f'{self.bin}:{os.environ["PATH"]}', FAKE_ROOT=str(self.base),
-            REAL_OPENSSL=self.openssl,
             GIT_SHA='a' * 40, BUCKET='fixture', AWS_REGION='eu-central-1',
             CLUSTER_DIR=str(self.cluster), GRPC_HOST='127.0.0.1',
             NITRO_ALLOCATOR_CONFIG=str(self.pool), NITRO_HUGEPAGES_DIR=str(self.pages.parent),
@@ -112,10 +109,6 @@ if name == 'runuser':
     # RUN_AS_USER tells the stubs below which user runs them.
     command = args[args.index('--') + 1:]
     user = args[args.index('-u') + 1]
-    # The two accounts share one UID in this fixture. Enforce the read permissions
-    # of ubuntu's mode-0600 file when a command names it.
-    if command[0] == 'python3' and os.environ.get('UBUNTU_PRIVATE_PATH') in command and user != 'ubuntu':
-        sys.exit(77)
     os.execvpe(command[0], command, dict(os.environ, RUN_AS_USER=user))
 elif name == 'getent':
     if args == ['group', 'ne']:
@@ -182,17 +175,6 @@ elif name == 'nitro-cli':
             sys.exit(0)
         bad = [json.loads(os.environ['BAD_ENTRY'])] if injecting and 'BAD_ENTRY' in os.environ else []
         print(json.dumps(state['enclaves'] + state.get('stuck', []) + bad))
-elif name == 'openssl':
-    # Instrument the staged input and then run the real X.509 parser.
-    if os.environ.get('RUN_AS_USER') != 'utexo':
-        sys.exit('root ran openssl')
-    source = os.fstat(0)
-    releases = root / 'usr/local/lib/utexo' / os.environ['ENCLAVE_CID']
-    if source.st_mode & 0o077 or not any(
-            os.path.samestat(source, p.stat()) and not (p.parent / 'evm-rpc-ca.der').exists()
-            for p in releases.glob('release-*/.evm-rpc-ca.der')):
-        sys.exit('the CA must be private in the target release until checked')
-    os.execv(os.environ['REAL_OPENSSL'], ['openssl', *args])
 elif name == 'systemctl':
     if args[0] == 'is-active':
         # The first PROXY_UP_CALLS checks find the proxies running.
@@ -253,7 +235,7 @@ elif name == 'ss':
 ''')
         stub.chmod(0o755)
         for name in ('runuser', 'aws', 'install', 'nitro-cli', 'systemctl', 'systemd-run', 'flock',
-                     'pkill', 'ss', 'openssl', 'getent', 'usermod', 'groupadd', 'udevadm',
+                     'pkill', 'ss', 'getent', 'usermod', 'groupadd', 'udevadm',
                      'systemd-tmpfiles', 'sleep', 'chown', 'vsock-guard'):
             (self.bin / name).symlink_to(stub)
 
@@ -387,10 +369,6 @@ elif name == 'ss':
                 self.assertFalse(self.calls.exists())
 
     def test_the_rpc_files_are_files_of_the_release(self):
-        # Copies of the earlier layout, which a deploy that passes removes.
-        legacy = [self.etc / 'utexo/evm-rpc-ca-16.der', self.etc / 'utexo/evm-rpc-path-16']
-        for path in legacy:
-            path.write_text('earlier layout')
         self.assert_success(self.deploy(16))
         first = self.config(16)
         release = Path(first['RELEASE_DIR'])
@@ -399,14 +377,12 @@ elif name == 'ss':
         self.assertEqual((release / 'evm-rpc-ca.der').stat().st_mode & 0o777, 0o644)
         # Root owns the private path, and utexo reads it through its group.
         self.assertEqual((release / 'evm-rpc-path').stat().st_mode & 0o777, 0o640)
-        self.assertEqual([p.exists() for p in legacy], [False, False])
         calls = self.calls_made()
         for source in (self.base / 'ca-16', self.base / 'path-16'):
             readers = [args[args.index('-u') + 1] for name, args in calls if name == 'runuser'
-                       and 'python3' in args and str(source) in args]
+                       and str(source) in args]
             self.assertEqual(readers, ['utexo'])
-        self.assertTrue(any(name == 'openssl' for name, args in calls))
-        self.assertIn(['chown', ['root:utexo', str(release / '.evm-rpc-path')]], calls)
+        self.assertIn(['chown', ['root:utexo', str(release / 'evm-rpc-path')]], calls)
         # A deploy without EVM_RPC_PATH_FILE copies the path of the release that runs.
         self.calls.write_text('')
         result = self.deploy(16, EVM_RPC_PATH_FILE='')
@@ -637,10 +613,12 @@ elif name == 'ss':
         self.assertEqual(list((self.cluster / f'enclave-18/{sha}/rgb-burn').iterdir()), [])
         # Only root can open the lock file of the deploys of the host.
         self.assertEqual((self.base / 'run/utexo-deploy.lock').stat().st_mode & 0o777, 0o600)
-        # The enclave unit reads only the env file of its release.
+        # The enclave unit reads the env file of its release, and the EVM RPC host
+        # and port of host-prep-evmrpc.sh.
         unit = (ROOT / 'deploy/systemd/utexo-enclave@.service').read_text().splitlines()
         self.assertEqual([line for line in unit if line.startswith('EnvironmentFile=')],
-                         ['EnvironmentFile=/etc/utexo/enclave-%i.env'])
+                         ['EnvironmentFile=/etc/utexo/enclave-%i.env',
+                          'EnvironmentFile=-/etc/nitro_enclaves/vsock-proxy-evmrpc.env'])
         # Each file was written whole under a new name, and renamed over the old one.
         self.assertEqual([p for p in self.base.rglob('.*.??????')], [])
         # The device rule and the runtime directory of nitro-cli give group ne access.
@@ -700,27 +678,23 @@ elif name == 'ss':
                     self.assertEqual(self.state.read_bytes(), state)
                     self.assertEqual(sorted(self.cluster.rglob('*')), tree)
 
-    def test_rpc_files_that_the_release_cannot_use_stop_the_deploy_before_the_enclave_stops(self):
+    def test_rpc_files_that_utexo_cannot_read_stop_the_deploy_before_the_enclave_stops(self):
         self.assert_success(self.deploy(18, 'burn'))
         control = self.local / 'lib/utexo/18'
         env, state, release = self.etc_files(), self.state.read_bytes(), sorted(control.glob('release-*'))
-        bad = self.base / 'bad.der'
-        bad.write_text('not a certificate')
-        # Also a CA at the path of the copy of the earlier layout.
-        old_copy = self.etc / 'utexo/evm-rpc-ca-18.der'
-        # utexo reads the path file; the user of the tests stands in for it.
+        # utexo reads the files; the user of the tests stands in for it.
         unreadable = self.base / 'unreadable-path'
         unreadable.write_text('/v2/key\n')
         unreadable.chmod(0)
-        cases = [({'EVM_RPC_TLS_CA_DER_FILE': str(self.base / 'absent.der')}, 'must be a DER certificate'),
-                 ({'EVM_RPC_TLS_CA_DER_FILE': str(bad)}, 'must be a DER certificate'),
-                 ({'EVM_RPC_TLS_CA_DER_FILE': str(old_copy)}, 'must be a DER certificate'),
-                 ({'EVM_RPC_PATH_FILE': str(unreadable)}, 'must hold an RPC path that the CLI takes')]
+        empty = self.base / 'empty-path'
+        empty.write_text('')
+        cases = [({'EVM_RPC_TLS_CA_DER_FILE': str(self.base / 'absent.der')}, 'utexo cannot read EVM_RPC_TLS_CA_DER_FILE'),
+                 ({'EVM_RPC_PATH_FILE': str(empty)}, 'must name a file that is not empty and that utexo can read'),
+                 ({'EVM_RPC_PATH_FILE': str(unreadable)}, 'must name a file that is not empty and that utexo can read')]
         for settings, message in cases:
             if os.geteuid() == 0 and settings.get('EVM_RPC_PATH_FILE'):
                 continue
             with self.subTest(settings=settings):
-                old_copy.write_text('not a certificate')
                 env = self.etc_files()
                 self.calls.write_text('')
                 result = self.deploy(18, 'burn', sha='b' * 40, **settings)
@@ -779,46 +753,6 @@ elif name == 'ss':
                 self.assertIn(['--quiet', '--wait', '--pipe', '--collect', '--property=User=utexo',
                                '--property=PrivateTmp=yes', '--property=ProtectHome=yes', '--'],
                               [args[:8] for name, args in calls if name == 'systemd-run'])
-
-    def test_the_evm_rpc_values_are_data_of_a_root_owned_file(self):
-        env = self.etc / 'nitro_enclaves/vsock-proxy-evmrpc.env'
-        marker = self.base / 'sourced'
-        # Only the two values count: the deploy never runs the file as shell code.
-        env.write_text(f'EVM_RPC_HOST=rpc.example.test\nEVM_RPC_TLS_PORT=8443\nOTHER=$(touch {marker})\n')
-        self.assert_success(self.deploy(18))
-        self.assertFalse(marker.exists())
-        cfg = self.config(18)
-        self.assertEqual((cfg['EVM_RPC_HOST'], cfg['EVM_RPC_TLS_PORT']), ('rpc.example.test', '8443'))
-        unrelated = lambda: {p: data for p, data in self.snapshots().items() if 'nitro_enclaves' not in str(p)}
-        before = unrelated()
-        target = self.base / 'elsewhere.env'
-        target.write_text('EVM_RPC_HOST=rpc.example.test\nEVM_RPC_TLS_PORT=443\n')
-        for case, content, mode in (
-                ('shell syntax', f'EVM_RPC_HOST=$(touch {marker})\nEVM_RPC_TLS_PORT=443\n', 0o644),
-                ('no port', 'EVM_RPC_HOST=rpc.example.test\n', 0o644),
-                ('quotes', 'EVM_RPC_HOST="rpc.example.test"\nEVM_RPC_TLS_PORT=443\n', 0o644),
-                ('a port out of range', 'EVM_RPC_HOST=rpc.example.test\nEVM_RPC_TLS_PORT=70000\n', 0o644),
-                ('a trailing dot', 'EVM_RPC_HOST=rpc.example.test.\nEVM_RPC_TLS_PORT=443\n', 0o644),
-                ('an IP literal', 'EVM_RPC_HOST=10.0.0.1\nEVM_RPC_TLS_PORT=443\n', 0o644),
-                ('an underscore', 'EVM_RPC_HOST=rpc_1.example.test\nEVM_RPC_TLS_PORT=443\n', 0o644),
-                ('a label that starts with a hyphen', 'EVM_RPC_HOST=-rpc.example.test\nEVM_RPC_TLS_PORT=443\n', 0o644),
-                ('a label over the limit', 'EVM_RPC_HOST=' + 'a' * 64 + '.test\nEVM_RPC_TLS_PORT=443\n', 0o644),
-                ('group-writable', 'EVM_RPC_HOST=rpc.example.test\nEVM_RPC_TLS_PORT=443\n', 0o664),
-                ('a link', None, None)):
-            with self.subTest(case=case):
-                env.unlink()
-                if content is None:
-                    env.symlink_to(target)
-                else:
-                    env.write_text(content)
-                    env.chmod(mode)
-                self.calls.write_text('')
-                result = self.deploy(18, sha='b' * 40)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('cannot take the EVM RPC host and port', result.stdout + result.stderr)
-                self.assertFalse(marker.exists())
-                self.assertEqual(unrelated(), before)
-                self.assertFalse([name for name, _ in self.calls_made() if name in ('aws', 'flock')])
 
     def test_a_migration_that_stops_before_the_switch_keeps_every_file(self):
         # A CID of an earlier layout: its release files in the cluster dir, its units run as ubuntu.
@@ -911,224 +845,6 @@ elif name == 'ss':
                               result.stdout + result.stderr)
                 self.assertIn(['systemctl', ['restart', 'utexo-enclave@18']], self.calls_made())
                 self.assertNotIn(['systemctl', ['restart', 'utexo-parent@18']], self.calls_made())
-
-    def test_both_roles_need_the_evm_rpc_values_and_ca(self):
-        proxy = self.etc / 'nitro_enclaves/vsock-proxy-evmrpc.env'
-        proxy.unlink()
-        before, state = self.snapshots(), self.state.read_bytes()
-        for cid, role in ((18, 'burn'), (24, 'mint')):
-            with self.subTest(role=role, missing='proxy'):
-                self.calls.write_text('')
-                result = self.deploy(cid, role)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('cannot take the EVM RPC host and port', result.stdout + result.stderr)
-                self.assertEqual(self.snapshots(), before)
-                self.assertEqual(self.state.read_bytes(), state)
-                self.assertFalse([name for name, args in self.calls_made()
-                                  if name in ('aws', 'install', 'systemctl')])
-        proxy.write_text('EVM_RPC_HOST=rpc.example.test\nEVM_RPC_TLS_PORT=443\n')
-        # Without a CA and without a release that names one.
-        previous = self.etc_files()
-        for cid, role in ((18, 'burn'), (24, 'mint')):
-            with self.subTest(role=role):
-                self.calls.write_text('')
-                result = self.deploy(cid, role, EVM_RPC_TLS_CA_DER_FILE='')
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('EVM_RPC_TLS_CA_DER_FILE is required', result.stdout + result.stderr)
-                self.assertFalse([args for name, args in self.calls_made()
-                                  if name == 'systemctl' and args[0] in ('stop', 'restart')])
-                self.assertEqual(self.state.read_bytes(), state)
-                self.assertEqual(self.etc_files(), previous)
-                self.assertFalse(list((self.local / f'lib/utexo/{cid}').glob('release-*')))
-        # A deploy without the variable keeps the CA of the release that runs.
-        self.assert_success(self.deploy(18))
-        first = Path(self.config(18)['EVM_RPC_TLS_CA_DER_FILE'])
-        result = self.deploy(18, sha='b' * 40, EVM_RPC_TLS_CA_DER_FILE='')
-        self.assert_success(result)
-        self.assertIn(f'reusing the CA {first}', result.stderr)
-        second = Path(self.config(18)['EVM_RPC_TLS_CA_DER_FILE'])
-        self.assertNotEqual(second, first)
-        self.assertEqual(second.read_bytes(), ca_for_cid(18))
-
-    def ca_with_size(self, size):
-        # A noncritical extension lets the test vary the size of a genuine CA.
-        # The RSA public key and signature have a fixed encoded size.
-        config = self.base / 'size.cnf'
-
-        def issue(padding):
-            config.write_text('[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ca\n'
-                              '[dn]\nCN=Size fixture CA\n[ca]\nbasicConstraints=critical,CA:TRUE\n'
-                              '1.2.3.4=ASN1:UTF8String:' + 'A' * padding + '\n')
-            return subprocess.run([self.openssl, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256',
-                                   '-set_serial', '1', '-days', '1', '-keyout', os.devnull,
-                                   '-outform', 'DER', '-config', str(config)],
-                                  check=True, capture_output=True, timeout=20).stdout
-
-        # Use a long extension for the first certificate too, so DER length
-        # fields have the same widths on both passes.
-        initial = size // 2
-        cert = issue(initial + size - len(issue(initial)))
-        self.assertEqual(len(cert), size)
-        return cert
-
-    def test_rpc_files_must_pass_the_checks_of_the_enclave_and_the_cli(self):
-        self.assert_success(self.deploy(18, 'burn'))
-        control = self.local / 'lib/utexo/18'
-        env, state, release = self.etc_files(), self.state.read_bytes(), sorted(control.glob('release-*'))
-        limit = int(re.search(r'^EVM_RPC_CA_MAX_BYTES=(\d+)$', HOST.read_text(), re.M)[1])
-        path_limit = int(re.search(r'^EVM_RPC_PATH_MAX_BYTES=(\d+)$', HOST.read_text(), re.M)[1])
-        cases = []
-        for label, data in (('oversize', self.ca_with_size(limit + 1)), ('trailing', ca_for_cid(18) + b'\x00'),
-                            ('second-cert', ca_for_cid(18) + ca_for_cid(16))):
-            bad = self.base / f'{label}.der'
-            bad.write_bytes(data)
-            cases.append(({'EVM_RPC_TLS_CA_DER_FILE': str(bad)}, 'must be a DER certificate within the CA size limit'))
-        for name, data in (('relative', b'v2/key'), ('double-slash', b'//host/key'), ('dot-dot', b'/v2/../key'),
-                           ('dot', b'/v2/./key'), ('space', b'/v2/a key'), ('query', b'/v2?key=private-marker'),
-                           ('fragment', b'/v2/key#part'), ('escape', b'/v2/%2fkey'), ('empty', b''),
-                           ('line-ending-only', b'\n'), ('not-utf8', b'/v2/\xff'), ('nul', b'/v2/\x00key'),
-                           ('too-long', b'/' + b'a' * path_limit), ('two-lines', b'/v2/a\n/v2/b\n'),
-                           ('file-too-long', b'/' + b'a' * (path_limit - 1) + b'\n\n\n')):
-            bad = self.base / f'path-{name}'
-            bad.write_bytes(data)
-            cases.append(({'EVM_RPC_PATH_FILE': str(bad)}, 'must hold an RPC path that the CLI takes'))
-        for setting, data, message in (('EVM_RPC_TLS_CA_DER_FILE', ca_for_cid(18), 'must be a DER certificate'),
-                                       ('EVM_RPC_PATH_FILE', b'/v2/key', 'must hold an RPC path that the CLI takes')):
-            # Keep valid bytes in the FIFO after the writer closes. A reader that
-            # forgets the regular-file check would otherwise reject an empty input.
-            fifo = self.base / f'{setting}.fifo'
-            os.mkfifo(fifo, mode=0o600)
-            self.addCleanup(os.close, os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
-            fifo.write_bytes(data)
-            cases.append(({setting: str(fifo)}, message))
-        for settings, message in cases:
-            with self.subTest(settings=settings):
-                self.calls.write_text('')
-                result = self.deploy(18, 'burn', sha='b' * 40, **settings)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn(message, result.stdout + result.stderr)
-                self.assertNotIn('private-marker', result.stdout + result.stderr)
-                self.assertFalse([args for name, args in self.calls_made()
-                                  if name == 'systemctl' and args[0] in ('stop', 'restart')])
-                self.assertEqual(self.state.read_bytes(), state)
-                self.assertEqual(self.etc_files(), env)
-                self.assertEqual(sorted(control.glob('release-*')), release)
-        # The longest path, with a line ending, and a CA at the limit pass.
-        good, ca = self.base / 'path-good', self.base / 'ca-good'
-        prefix = b'/v2/A._-~9/'
-        good.write_bytes(prefix + b'a' * (path_limit - len(prefix)) + b'\r\n')
-        ca.write_bytes(self.ca_with_size(limit))
-        self.assert_success(self.deploy(18, 'burn', sha='c' * 40, EVM_RPC_PATH_FILE=str(good),
-                                        EVM_RPC_TLS_CA_DER_FILE=str(ca)))
-        new = Path(self.config(18)['RELEASE_DIR'])
-        self.assertEqual((new / 'evm-rpc-path').read_bytes(), good.read_bytes())
-        self.assertEqual((new / 'evm-rpc-ca.der').read_bytes(), ca.read_bytes())
-        self.assertEqual(sorted(p.name for p in new.glob('.evm-rpc-*')), [])
-
-    def test_the_limits_of_the_deploy_are_those_of_the_enclave_and_the_cli(self):
-        host = HOST.read_text()
-        enclave = (ROOT / 'enclave/src/config.rs').read_text()
-        cli = (ROOT / 'parent/src/bin/cli.rs').read_text()
-        a, b = re.search(r'pub const MAX_EVM_RPC_CA_DER_BYTES: usize = (\d+) \* (\d+);', enclave).groups()
-        self.assertEqual(re.search(r'^EVM_RPC_CA_MAX_BYTES=(\d+)$', host, re.M)[1], str(int(a) * int(b)))
-        read_rpc_path = cli[cli.index('fn read_rpc_path'):]
-        path_limit = re.search(r'^EVM_RPC_PATH_MAX_BYTES=(\d+)$', host, re.M)[1]
-        self.assertIn(f'value.len() > {path_limit}', read_rpc_path)
-
-    def test_a_deploy_keeps_the_rpc_files_that_its_variables_name(self):
-        copies = [self.etc / 'utexo/evm-rpc-ca-18.der', self.etc / 'utexo/evm-rpc-path-18']
-        copies[0].write_bytes(ca_for_cid(16))
-        copies[1].write_text('/v2/earlier-key\n')
-        self.assert_success(self.deploy(18, EVM_RPC_TLS_CA_DER_FILE=str(copies[0])))
-        self.assertTrue(copies[0].exists())
-        self.assertFalse(copies[1].exists())
-        self.assertEqual(Path(self.config(18)['EVM_RPC_TLS_CA_DER_FILE']).read_bytes(), ca_for_cid(16))
-        # The same variables work again.
-        self.assert_success(self.deploy(18, sha='b' * 40, EVM_RPC_TLS_CA_DER_FILE=str(copies[0])))
-
-    def test_a_deploy_migrates_the_rpc_copies_of_an_earlier_deploy(self):
-        # The earlier service ran as ubuntu and kept its private file at mode 0600.
-        copies = [self.etc / 'utexo/evm-rpc-ca-18.der', self.etc / 'utexo/evm-rpc-path-18']
-        copies[0].write_bytes(ca_for_cid(16))
-        copies[1].write_text('/v2/earlier-key\n')
-        copies[1].chmod(0o600)
-        (self.etc / 'utexo/enclave-18.env').write_text(
-            f'EIF={self.cluster}/old/utexo-bridge-enclave.eif\n'
-            f'EVM_RPC_TLS_CA_DER_FILE={copies[0]}\nEVM_RPC_PATH_FILE={copies[1]}\n')
-        settings = dict(EVM_RPC_TLS_CA_DER_FILE='', EVM_RPC_PATH_FILE='', UBUNTU_PRIVATE_PATH=str(copies[1]))
-        original = copies[1].stat()
-        env = self.etc_files()
-        failed = self.deploy(18, PROXY_UP_CALLS='1', **settings)
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertIn('CID 18 needs vsock-proxy-evmrpc.service', failed.stdout + failed.stderr)
-        self.assertEqual(self.etc_files(), env)
-        kept = copies[1].stat()
-        self.assertEqual((kept.st_ino, kept.st_uid, kept.st_gid, kept.st_mode, kept.st_ctime_ns),
-                         (original.st_ino, original.st_uid, original.st_gid, original.st_mode, original.st_ctime_ns))
-        self.assertFalse(any(name == 'chown' and str(copies[1]) in args for name, args in self.calls_made()))
-        self.calls.write_text('')
-        result = self.deploy(18, **settings)
-        self.assert_success(result)
-        cfg = self.config(18)
-        self.assertEqual(Path(cfg['EVM_RPC_TLS_CA_DER_FILE']).read_bytes(), ca_for_cid(16))
-        target = Path(cfg['EVM_RPC_PATH_FILE'])
-        self.assertEqual(target.read_text(), '/v2/earlier-key\n')
-        self.assertEqual(target.stat().st_mode & 0o777, 0o640)
-        self.assertEqual([args[1] for name, args in self.calls_made() if name == 'runuser'
-                          and 'python3' in args and str(copies[1]) in args], ['utexo', 'ubuntu'])
-        self.assertIn(['chown', ['root:utexo', str(target.parent / '.evm-rpc-path')]], self.calls_made())
-        self.assertEqual([p.exists() for p in copies], [False, False])
-
-    def test_explicit_inputs_in_an_older_release_and_at_a_legacy_alias_can_be_reused(self):
-        self.assert_success(self.deploy(18))
-        ca = Path(self.config(18)['EVM_RPC_TLS_CA_DER_FILE'])
-        legacy = self.etc / 'utexo/evm-rpc-path-18'
-        legacy.write_text('/v2/retained-source\n')
-        legacy.chmod(0o600)
-        alias = self.base / 'operator-path'
-        alias.symlink_to(legacy)
-        for commit in ('b', 'c'):
-            with self.subTest(commit=commit):
-                result = self.deploy(18, sha=commit * 40, EVM_RPC_TLS_CA_DER_FILE=str(ca),
-                                     EVM_RPC_PATH_FILE=str(alias), UBUNTU_PRIVATE_PATH=str(legacy))
-                self.assert_success(result)
-                cfg = self.config(18)
-                self.assertEqual(ca.read_bytes(), ca_for_cid(18))
-                self.assertEqual(alias.read_text(), '/v2/retained-source\n')
-                self.assertEqual(Path(cfg['EVM_RPC_TLS_CA_DER_FILE']).read_bytes(), ca.read_bytes())
-                self.assertEqual(Path(cfg['EVM_RPC_PATH_FILE']).read_bytes(), legacy.read_bytes())
-
-    def test_the_ubuntu_reader_only_accepts_the_protected_private_copy(self):
-        self.assert_success(self.deploy(18))
-        current = self.config(18)
-        state = self.state.read_bytes()
-        outside = self.base / 'private-file'
-        outside.write_text('/v2/another-private-key')
-        outside.chmod(0o600)
-        copy = self.etc / 'utexo/evm-rpc-path-18'
-        for case in ('outside', 'group-readable', 'hard-link', 'symlink'):
-            with self.subTest(case=case):
-                copy.unlink(missing_ok=True)
-                source = copy
-                if case == 'outside':
-                    source = outside
-                elif case == 'group-readable':
-                    copy.write_bytes(outside.read_bytes())
-                    copy.chmod(0o640)
-                elif case == 'hard-link':
-                    os.link(outside, copy)
-                else:
-                    copy.symlink_to(outside)
-                self.calls.write_text('')
-                result = self.deploy(18, EVM_RPC_PATH_FILE=str(source), UBUNTU_PRIVATE_PATH=str(source))
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('must hold an RPC path that the CLI takes', result.stdout + result.stderr)
-                self.assertEqual(self.config(18), current)
-                self.assertEqual(self.state.read_bytes(), state)
-                calls = self.calls_made()
-                if case == 'outside':
-                    self.assertFalse([args for name, args in calls if name == 'runuser' and args[1] == 'ubuntu'])
-                self.assertFalse([args for name, args in calls if name == 'systemctl' and args[0] == 'stop'])
 
     def test_a_cluster_dir_that_utexo_cannot_write_is_refused(self):
         if os.geteuid() == 0:

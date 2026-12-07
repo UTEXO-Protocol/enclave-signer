@@ -65,18 +65,11 @@ the artifacts of that commit from S3.
 
 - It starts no host proxy. Run `deploy/host-prep-evmrpc.sh` first: it starts
   the EVM RPC proxy and writes the `EVM_RPC_HOST` and `EVM_RPC_TLS_PORT`
-  that `deploy-host.sh` copies into the enclave env for the launch. After a
-  change there, run `deploy-host.sh` again for each CID.
+  that the launch sends.
 - Root downloads the artifacts and their checksums into a new release
   directory that only root can write. It checks the checksums of the EIF and
   of the host binaries, and the PCR0 of the EIF file, against the published
   files. `utexo` hashes the files that `HOST-SHA256SUMS` names.
-- Both signer roles need the EVM RPC host, port and CA. The deploy reads the
-  CA and optional private path as `utexo`. It checks the complete DER file
-  with OpenSSL and checks the path against the CLI's length and syntax rules
-  before stopping either service. The enclave checks the CA as a TLS trust
-  anchor at launch. See [launch values](configuration.md#launch-values)
-  for file permissions, reuse and migration.
 - Deployment and the enclave controller check the entire host's Nitro inventory.
   A malformed identity or a duplicate name, CID or enclave ID blocks enclave
   start, stop and deployment for every CID on that host. With a valid inventory,
@@ -86,13 +79,11 @@ the artifacts of that commit from S3.
   keeps the staged release out of service.
 - After startup, the deploy checks the selected enclave's identity, state
   and PCR0. Debug mode skips the PCR0 comparison. It checks that the gRPC and
-  health ports of the parent listen. After both checks pass, it removes superseded releases and legacy RPC copies for this CID, while
-  preserving files explicitly named in the deployment configuration and the
-  releases containing those files.
+  health ports of the parent listen. After both checks pass, it removes the
+  older releases of this CID.
 - It checks its inputs before it changes a service: the `utexo` user, the
   vsock guard and the access to the Nitro device
-  ([Vsock access](#vsock-access)), the EVM RPC host and port with the rules
-  of the enclave, the proxies that the enclave uses, the TLS files of the
+  ([Vsock access](#vsock-access)), the proxies that the enclave uses, the TLS files of the
   parent and the limits file as the units see them, the working directory of
   the parent, the RPC files, and the memory pool. It checks the proxies again
   just before it stops the running enclave.
@@ -129,7 +120,9 @@ Each CID has its own files, and a deploy changes only those:
 A host with the shared `/etc/utexo/enclave.env` and shared template units
 moves to this layout one CID at a time. Deploy each CID with its approved
 launch inputs, and supply its CA and private RPC path again, also when they
-are in the shared files: the script copies them into the release directory for that CID. The
+are in the shared files: the script copies them into the release directory for that CID.
+On the first deploy of each CID after `host-prep-vsock.sh`, supply them in
+files that `utexo` can read. The
 script leaves the shared files, templates and wrappers in place for the CIDs
 that use them. Do not remove them until every CID is deployed this way.
 Verify the identity and the readiness of each CID before it takes traffic,

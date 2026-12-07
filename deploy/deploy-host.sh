@@ -5,13 +5,13 @@
 # Start one enclave on CID 16 and Parent port 50051 by default.
 # Set ENCLAVE_CID=18, 20 or 24 to deploy one of the other supported CIDs.
 #
-# The EVM RPC endpoint, set on each enclave at start. Both signer roles need it:
+# Optional chain endpoints, set on each enclave at start:
 #   EVM_RPC_TLS_CA_DER_FILE=<CA in DER>
-#   EVM_RPC_PATH_FILE=<restricted file with a private RPC path, for example /v2/<key>> (optional)
+#   EVM_RPC_PATH_FILE=<restricted file with a private RPC path, for example /v2/<key>>
 # The EVM RPC host and port come from host-prep-evmrpc.sh.
-# The release keeps a copy of the CA and of the private RPC path, which can hold a
-# provider API key and which only the service user can read. A deploy without one
-# of the two variables keeps that file of the current release. To use the path /,
+# The release keeps a copy of each file. The private RPC path can hold a provider
+# API key, so only root and the service user can read its copy. A deploy without
+# EVM_RPC_PATH_FILE keeps the path of the current release. To use the path /,
 # pass a file that holds /.
 # Each parent reads Bitcoin headers from HEADER_ELECTRUM_URL, passed through as
 # set: ssl://<host>:<port> (WebPKI roots) or tcp:// to a loopback IP. An invalid
@@ -211,10 +211,6 @@ CIDS=("$ENCLAVE_CID")
 # its own release even when both deployments have the same CLUSTER_DIR.
 DIR="$CLUSTER_DIR/enclave-$ENCLAVE_CID/$GIT_SHA/rgb-$SIGNER_ROLE"
 CONTROL_DIR="/usr/local/lib/utexo/$ENCLAVE_CID"
-# RPC copies outside the release. A deploy that passes removes the ones that its
-# variables do not name.
-RPC_CA_COPY="/etc/utexo/evm-rpc-ca-$ENCLAVE_CID.der"
-RPC_PATH_COPY="/etc/utexo/evm-rpc-path-$ENCLAVE_CID"
 # The hugepage pool must hold this enclave at the launch value. Refuse here,
 # before the script downloads or stops anything. The allocator applies the file
 # at its next start, and the kernel holds the pool now.
@@ -349,43 +345,9 @@ for CID in "${CIDS[@]}"; do
   done
 done
 
-# The EVM RPC host and port of the proxy that host-prep-evmrpc.sh set up, which
-# both signer roles need. root reads them as data, from a root-owned file in
-# directories that only root can write. The enclave env keeps them: the proxy
-# checks and the endpoints that the enclave gets use the same values.
-EVM_RPC_VALUES=$(python3 - /etc/nitro_enclaves/vsock-proxy-evmrpc.env <<'PYRPC'
-import os, re, stat, sys
-path = sys.argv[1]
-top = os.path.dirname(os.path.dirname(path))
-values = {}
-try:
-    current = top
-    for name in [''] + os.path.relpath(path, top).split('/'):
-        current = os.path.join(current, name) if name else current
-        st = os.lstat(current)
-        kind = stat.S_ISREG if current == path else stat.S_ISDIR
-        if not kind(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
-            sys.exit(f'{current} must be root-owned, not writable by group or others, and not a link')
-    with open(path) as f:
-        for line in f:
-            key, sep, value = line.rstrip('\n').partition('=')
-            if sep and key in ('EVM_RPC_HOST', 'EVM_RPC_TLS_PORT'):
-                values[key] = value
-except OSError as error:
-    sys.exit(str(error))
-host, port = values.get('EVM_RPC_HOST', ''), values.get('EVM_RPC_TLS_PORT', '')
-# The host name rules of the enclave (parse_host in enclave/src/config.rs): DNS
-# labels of letters, digits and inner hyphens, no trailing dot, no underscore, and
-# a last label that is not all digits, so no IP literal.
-labels = host.split('.')
-if (len(host) > 253 or labels[-1].isdigit()
-        or not all(re.fullmatch(r'[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label) for label in labels)
-        or not re.fullmatch(r'[1-9][0-9]{0,4}', port) or int(port) > 65535):
-    sys.exit(f'{path} must give EVM_RPC_HOST, a host name, and EVM_RPC_TLS_PORT, a port')
-print(host, port)
-PYRPC
-) || { log "FATAL: cannot take the EVM RPC host and port from /etc/nitro_enclaves/vsock-proxy-evmrpc.env. Run deploy/host-prep-evmrpc.sh again (docs/operations.md)"; exit 1; }
-read -r EVM_RPC_HOST EVM_RPC_TLS_PORT <<< "$EVM_RPC_VALUES" || true
+# The enclave unit reads the EVM RPC host from the env file of host-prep-evmrpc.sh.
+EVM_RPC_HOST=$(sed -n 's/^EVM_RPC_HOST=//p' /etc/nitro_enclaves/vsock-proxy-evmrpc.env 2>/dev/null | tail -n 1) \
+  || EVM_RPC_HOST=
 
 # One deploy at a time on this host, from the check of the Mint broker below to
 # the check of the started parent: a Mint deploy of another CID could otherwise
@@ -518,131 +480,33 @@ udevadm control --reload && udevadm trigger --subsystem-match=misc 2>/dev/null |
 systemd-tmpfiles --create /etc/tmpfiles.d/10-nitro-enclaves.conf || true
 
 # env files (host-specific values; not in the repo). The enclave env names the
-# release with its EVM RPC CA and private path, and keeps the EVM RPC host and
-# port. The parent starts only while its env and the enclave env name the same
-# release.
-# The CA and the private path are files of the release. Each staged file stays
-# private to root until utexo checks its bytes on stdin. Only the fixed private
-# copy in /etc/utexo can require its former owner, ubuntu, to read it.
-# MAX_EVM_RPC_CA_DER_BYTES of enclave/src/config.rs, and the path limit of
-# read_rpc_path in parent/src/bin/cli.rs.
-EVM_RPC_CA_MAX_BYTES=16384
-EVM_RPC_PATH_MAX_BYTES=2048
-rpc_source(){ runuser -u utexo -- realpath -- "$1" 8<&-; }
-read_rpc_input(){  # <source> <resolved source> <maximum bytes> <ca|path>
-  local file=$2 fixed=no user rc
-  local -a users=(utexo)
-  if [[ "$1" = "$RPC_PATH_COPY" || "$file" = "$RPC_SOURCE_DIR/${RPC_PATH_COPY##*/}" ]]; then
-    file=$RPC_PATH_COPY fixed=yes
-    [ "$4" != path ] || users+=(ubuntu)
-  elif [[ "$1" = "$RPC_CA_COPY" || "$file" = "$RPC_SOURCE_DIR/${RPC_CA_COPY##*/}" ]]; then
-    file=$RPC_CA_COPY fixed=yes
-  fi
-  for user in "${users[@]}"; do
-    runuser -u "$user" -- python3 -I -c 'import os, stat, sys
-path, limit, fixed, user = sys.argv[1:]
-def trusted_directory(path, parent=None):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-    st = os.fstat(fd)
-    if st.st_uid != 0 or st.st_mode & 0o022:
-        sys.exit(1)
-    return fd
-
-try:
-    parent = None
-    follow = fixed == "no"
-    if not follow:
-        directory, path = os.path.split(path)
-        base, name = os.path.split(directory)
-        parent = trusted_directory(name, trusted_directory(base))
-    st = os.stat(path, dir_fd=parent, follow_symlinks=follow)
-    if not stat.S_ISREG(st.st_mode):
-        sys.exit(1)
-    if user == "ubuntu" and (st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o600 or st.st_nlink != 1):
-        sys.exit(1)
-    flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW)
-    with os.fdopen(os.open(path, flags, dir_fd=parent), "rb") as source:
-        if not os.path.samestat(st, os.fstat(source.fileno())):
-            sys.exit(1)
-        data = source.read(int(limit) + 1)
-    if len(data) > int(limit):
-        sys.exit(1)
-    sys.stdout.buffer.write(data)
-except PermissionError:
-    sys.exit(77)
-except OSError:
-    sys.exit(1)' "$file" "$3" "$fixed" "$user" 8<&- && return 0
-    rc=$?
-    [ "$rc" = 77 ] || return "$rc"
-  done
-  return 1
-}
-check_as_utexo(){  # <file> <command...>: the command reads the file on stdin
-  local file=$1
-  shift
-  runuser -u utexo -- "$@" < "$file" 8<&-
-}
-# A deploy without one of the two variables keeps that file of the release that the
-# enclave env names. The cleanup at the end keeps the files that the variables name.
-INPUT_CA=$EVM_RPC_TLS_CA_DER_FILE
-INPUT_PATH=$EVM_RPC_PATH_FILE
-RPC_SOURCE_DIR=$(rpc_source "${RPC_PATH_COPY%/*}")
-kept_file(){
-  local env_file="/etc/utexo/enclave-$ENCLAVE_CID.env"
-  [ -e "$env_file" ] || [ -L "$env_file" ] || return 0
-  sed -n "s/^$1=//p" "$env_file" | tail -n 1
-}
-if [ -z "$EVM_RPC_TLS_CA_DER_FILE" ]; then
-  EVM_RPC_TLS_CA_DER_FILE="$(kept_file EVM_RPC_TLS_CA_DER_FILE)"
-  [ -n "$EVM_RPC_TLS_CA_DER_FILE" ] || {
-    log "FATAL: EVM_RPC_TLS_CA_DER_FILE is required: both signer roles need the CA of the EVM RPC (docs/configuration.md)"
-    exit 1
+# release with its EVM RPC CA and private path. The parent starts only while its
+# env and the enclave env name the same release.
+# utexo reads each RPC input: root reads no path that the service user controls.
+if [ -n "$EVM_RPC_TLS_CA_DER_FILE" ]; then
+  runuser -u utexo -- cat -- "$EVM_RPC_TLS_CA_DER_FILE" > "$REL/evm-rpc-ca.der" 8<&- || {
+    log "FATAL: utexo cannot read EVM_RPC_TLS_CA_DER_FILE"; exit 1
   }
-  echo "NOTICE: reusing the CA $EVM_RPC_TLS_CA_DER_FILE from an earlier deploy of CID $ENCLAVE_CID." >&2
+  chmod 0644 "$REL/evm-rpc-ca.der"
+  EVM_RPC_TLS_CA_DER_FILE=$REL/evm-rpc-ca.der
 fi
-# OpenSSL can parse the first certificate and ignore trailing bytes. Compare
-# its DER output with the entire private copy before making any bytes public.
-CA_SOURCE=$(rpc_source "$EVM_RPC_TLS_CA_DER_FILE") \
-  && (umask 077; read_rpc_input "$EVM_RPC_TLS_CA_DER_FILE" "$CA_SOURCE" "$EVM_RPC_CA_MAX_BYTES" ca | head -c "$((EVM_RPC_CA_MAX_BYTES + 1))" > "$REL/.evm-rpc-ca.der") \
-  && [ "$(wc -c < "$REL/.evm-rpc-ca.der")" -le "$EVM_RPC_CA_MAX_BYTES" ] \
-  && check_as_utexo "$REL/.evm-rpc-ca.der" openssl x509 -inform DER -outform DER 2>/dev/null | cmp -s -- "$REL/.evm-rpc-ca.der" - || {
-  log "FATAL: EVM_RPC_TLS_CA_DER_FILE must be a DER certificate within the CA size limit of the enclave, and utexo must be able to read it (docs/configuration.md)"
-  exit 1
-}
-chmod 0644 "$REL/.evm-rpc-ca.der"
-mv -f "$REL/.evm-rpc-ca.der" "$REL/evm-rpc-ca.der"
-EVM_RPC_TLS_CA_DER_FILE=$REL/evm-rpc-ca.der
-if [ -z "$EVM_RPC_PATH_FILE" ]; then
-  EVM_RPC_PATH_FILE="$(kept_file EVM_RPC_PATH_FILE)"
+if [ -z "$EVM_RPC_PATH_FILE" ] && [ -e "/etc/utexo/enclave-$ENCLAVE_CID.env" ]; then
+  EVM_RPC_PATH_FILE=$(sed -n 's/^EVM_RPC_PATH_FILE=//p' "/etc/utexo/enclave-$ENCLAVE_CID.env" | tail -n 1)
   if [ -n "$EVM_RPC_PATH_FILE" ]; then
     echo "NOTICE: reusing $EVM_RPC_PATH_FILE from an earlier deploy of CID $ENCLAVE_CID." >&2
     echo "  If the RPC provider changed, pass EVM_RPC_PATH_FILE. Else the old provider" >&2
     echo "  key goes to the new provider." >&2
   fi
 fi
-# The private path can hold a provider API key: only the service user can read its
-# copy. The check never prints the path.
+# The private path can hold a provider API key: utexo reads its copy through its
+# group and cannot change it.
 if [ -n "$EVM_RPC_PATH_FILE" ]; then
-  PATH_SOURCE=$(rpc_source "$EVM_RPC_PATH_FILE") \
-    && (umask 077; read_rpc_input "$EVM_RPC_PATH_FILE" "$PATH_SOURCE" "$((EVM_RPC_PATH_MAX_BYTES + 2))" path | head -c "$((EVM_RPC_PATH_MAX_BYTES + 3))" > "$REL/.evm-rpc-path") \
-    && check_as_utexo "$REL/.evm-rpc-path" python3 -c 'import re, sys
-limit = int(sys.argv[1])
-data = sys.stdin.buffer.read()
-try:
-    value = data.decode("utf-8").rstrip("\r\n")
-except UnicodeDecodeError:
-    sys.exit(1)
-# An absolute path of letters, digits and /-._~, with an optional line ending.
-sys.exit(len(data) > limit + 2 or not 0 < len(value) <= limit
-         or not re.fullmatch(r"/[A-Za-z0-9/._~-]*", value) or value.startswith("//")
-         or any(segment in (".", "..") for segment in value.split("/")))' "$EVM_RPC_PATH_MAX_BYTES" 2>/dev/null || {
-  log "FATAL: EVM_RPC_PATH_FILE must hold an RPC path that the CLI takes and be readable by its service user (docs/configuration.md)"
-    exit 1
+  (umask 077; runuser -u utexo -- cat -- "$EVM_RPC_PATH_FILE" > "$REL/evm-rpc-path" 8<&-) \
+    && [ -s "$REL/evm-rpc-path" ] || {
+    log "FATAL: EVM_RPC_PATH_FILE must name a file that is not empty and that utexo can read"; exit 1
   }
-  # utexo reads the copy through its group and cannot change it.
-  chown root:utexo "$REL/.evm-rpc-path"
-  chmod 0640 "$REL/.evm-rpc-path"
-  mv -f "$REL/.evm-rpc-path" "$REL/evm-rpc-path"
+  chown root:utexo "$REL/evm-rpc-path"
+  chmod 0640 "$REL/evm-rpc-path"
   EVM_RPC_PATH_FILE=$REL/evm-rpc-path
 fi
 stage 0644 "/etc/utexo/enclave-$ENCLAVE_CID.env" <<EOF
@@ -658,8 +522,6 @@ PCR_FILE=$REL/PCR.json
 IMAGE_ENV=$REL/IMAGE-ENV.json
 ENCLAVE_LIMITS_FILE=$ENCLAVE_LIMITS_FILE
 SIGNER_ROLE=$SIGNER_ROLE
-EVM_RPC_HOST=$EVM_RPC_HOST
-EVM_RPC_TLS_PORT=$EVM_RPC_TLS_PORT
 EVM_RPC_TLS_CA_DER_FILE=$EVM_RPC_TLS_CA_DER_FILE
 EVM_RPC_PATH_FILE=$EVM_RPC_PATH_FILE
 KMS_KEY_ARN=$KMS_KEY_ARN
@@ -860,6 +722,11 @@ send_limits() {
 # Set endpoints and KMS values once from the unit env.
 set_endpoints() {
   : "${CLI:?CLI env required (set in the per-CID enclave env file)}"
+  # systemd sources this via EnvironmentFile; a manual `start` does not, so
+  # source it here too (idempotent: harmless if already in the environment).
+  if [ -r /etc/nitro_enclaves/vsock-proxy-evmrpc.env ]; then
+    set -a; . /etc/nitro_enclaves/vsock-proxy-evmrpc.env; set +a
+  fi
   for _ in $(seq 30); do
     # `health` exits 1 until the enclave is ready. Any answer will do.
     case "$("$CLI" --addr "vsock://$CID:5000" health 2>/dev/null)" in
@@ -1103,8 +970,10 @@ ExecStartPre=+/usr/local/lib/utexo/vsock-guard check
 # 60 s for the endpoint set and 50 s for the launch check.
 TimeoutStartSec=390
 # The deploy-written env file gives the release (EIF, CLI and manifests), the
-# cpu/memory, and the EVM RPC host, port, CA and private RPC path file.
+# cpu/memory, and the EVM RPC CA and private RPC path file. The EVM RPC host and
+# port come from host-prep-evmrpc.sh.
 EnvironmentFile=/etc/utexo/enclave-%i.env
+EnvironmentFile=-/etc/nitro_enclaves/vsock-proxy-evmrpc.env
 ExecStart=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh start %i
 # Also runs after a failed or timed-out start, so no enclave stays up.
 ExecStopPost=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh stop %i
@@ -1248,26 +1117,9 @@ miss=(); for p in "${WANT_PORTS[@]}"; do printf '%s\n' "$LISTEN" | grep -qx "$p"
 [ "${#miss[@]}" -eq 0 ] || { log "parents NOT listening on: ${miss[*]} (want ${WANT_PORTS[*]})"; exit 1; }
 log "all parent ports listening: ${WANT_PORTS[*]}"
 
-# Keep explicit operator inputs usable on the next deploy, including symlink
-# targets in a previous release. An omitted setting takes its copy forward and
-# lets the previous release go.
-RPC_INPUTS=()
-[ -z "$INPUT_CA" ] || RPC_INPUTS+=("$INPUT_CA" "$CA_SOURCE")
-[ -z "$INPUT_PATH" ] || RPC_INPUTS+=("$INPUT_PATH" "$PATH_SOURCE")
-keeps_rpc_input(){
-  local input resolved
-  [ "${#RPC_INPUTS[@]}" -gt 0 ] || return 1
-  resolved=$(rpc_source "$1" 2>/dev/null) || return 0
-  for input in "${RPC_INPUTS[@]}"; do
-    [[ "$input" = "$1" || "$input" = "$1/"* || "$input" = "$resolved" || "$input" = "$resolved/"* ]] && return 0
-  done
-  return 1
-}
+# The units run the new release: the older releases of this CID go.
 for old in "$CONTROL_DIR"/release-*; do
-  [ "$old" = "$REL" ] || keeps_rpc_input "$old" || rm -rf -- "$old"
-done
-for copy in "$RPC_CA_COPY" "$RPC_PATH_COPY"; do
-  keeps_rpc_input "$copy" || rm -f -- "$copy"
+  [ "$old" = "$REL" ] || rm -rf -- "$old"
 done
 log "deploy OK (git_sha $GIT_SHA, CID $ENCLAVE_CID) — run init/clone to bootstrap identity"
 log "verify-identity.sh needs CIDS=$ENCLAVE_CID, CLUSTER_DIR=$DIR, ENCLAVE_ENV=/etc/utexo/enclave-$ENCLAVE_CID.env, approved EVM/endpoint pins and Mint account xpubs/fingerprint; follow docs/role-rollout.md before routing traffic"

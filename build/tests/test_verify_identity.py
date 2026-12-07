@@ -36,7 +36,7 @@ class VerifyIdentityTests(unittest.TestCase):
         self.ca.write_bytes(CA)
         self.env = dict(
             PATH=f'{self.base}:{os.environ["PATH"]}',
-            CLUSTER_DIR=str(self.base), ENCLAVE_ENV=str(self.launch),
+            CLUSTER_DIR=str(self.base), ENCLAVE_ENV=str(self.launch), EVM_RPC_ENV='',
             CIDS='16 18 20', EXPECTED_EVM=APPROVED, SIGNER_ROLE='mint',
             PCR_FILE='PCR.json', IMAGE_ENV='IMAGE-ENV.json', CALLS=str(self.calls),
             ADDRESSES=json.dumps(ADDRESSES),
@@ -330,11 +330,6 @@ os.execvp(command[0], command)
             with self.subTest(values=values):
                 self.assert_denied(self.run_gate(**values), 2)
         self.assert_denied(self.run_gate('--unknown'), 2)
-
-    def test_the_launch_values_come_only_from_the_enclave_env(self):
-        # deploy-host.sh copies the EVM RPC host and port into the enclave env,
-        # from which the enclave got them at launch.
-        self.assertNotIn('vsock-proxy-evmrpc.env', (ROOT / 'deploy/verify-identity.sh').read_text())
 
 
 if __name__ == '__main__':

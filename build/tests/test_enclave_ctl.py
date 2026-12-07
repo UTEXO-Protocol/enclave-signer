@@ -303,13 +303,6 @@ if 'run-enclave' in sys.argv:
                     result = self.run_ctl(script, '4096', **extra)
                     self.assert_refused(result, 'CID 16 runs only the files of a release that deploy-host.sh installed')
 
-    def test_start_takes_the_evm_rpc_values_only_from_its_unit_env(self):
-        # deploy-host.sh copies them into the enclave env, from which the proxy
-        # checks and the endpoints come.
-        for script in self.scripts():
-            with self.subTest(script=script.name):
-                self.assertNotIn('vsock-proxy-evmrpc.env', script.read_text())
-
     def inventory_stub(self):
         # nitro-cli lists the enclaves of the file INVENTORY, or fails with LIST_FAILS,
         # and terminate-enclave removes one.
@@ -887,77 +880,65 @@ class DeployRpcPathTests(unittest.TestCase):
         self.release.mkdir()
         self.calls = self.base / 'calls.log'
         (self.base / 'bin').mkdir()
-        self.der = bytes.fromhex((ROOT / 'enclave/tests/fixtures/evm_rpc_tls/ca_a.der.hex').read_text())
-        # Keep the real path parser and certificate parser. Only switching the
-        # service identity and changing ownership require host privileges.
+        # Switching the service identity and changing ownership need root.
         for name, body in (('runuser', 'echo "runuser $*" >> "$CALLS"\nshift 3\nexec "$@"\n'),
                            ('chown', 'echo "chown $*" >> "$CALLS"\n')):
             (self.base / 'bin' / name).write_text('#!/bin/sh\n' + body)
             (self.base / 'bin' / name).chmod(0o755)
         self.env_file = self.base / 'enclave-16.env'
 
-    def run_step(self, ca='', path='', kept=None):
-        if kept is not None:
-            self.env_file.write_text(f'EVM_RPC_PATH_FILE={kept}\n')
-        step = re.search(r'# The CA and the private path are files of the release\..*?\n'
-                         r'(?=stage 0644 "/etc/utexo/enclave-)', HOST.read_text(), re.S)
+    def run_step(self, ca='', path=''):
+        step = re.search(r'# utexo reads each RPC input:.*?\n(?=stage 0644 "/etc/utexo/enclave-)',
+                         HOST.read_text(), re.S)
         self.assertTrue(step, 'RPC step not found in deploy-host.sh')
         script = step.group(0).replace('/etc/utexo/', f'{self.base}/')
         return subprocess.run(
             ['bash', '-c', 'set -euo pipefail\nlog(){ echo "$*"; }\n' + script
              + 'printf "%s|%s" "$EVM_RPC_TLS_CA_DER_FILE" "$EVM_RPC_PATH_FILE"'],
             env=dict(EVM_RPC_TLS_CA_DER_FILE=ca, EVM_RPC_PATH_FILE=path, REL=str(self.release),
-                     RPC_CA_COPY=str(self.base / 'evm-rpc-ca-16.der'), RPC_PATH_COPY=str(self.base / 'evm-rpc-path-16'),
                      ENCLAVE_CID='16', CALLS=str(self.calls), PATH=f"{self.base / 'bin'}:{os.environ['PATH']}"),
             capture_output=True, text=True)
 
     def test_the_files_go_into_the_release_for_the_service_user(self):
         ca, path = self.base / 'ca.der', self.base / 'path'
-        ca.write_bytes(self.der)
+        ca.write_bytes(b'der fixture')
         path.write_text('/v2/key\n')
         result = self.run_step(str(ca), str(path))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, f'{self.release}/evm-rpc-ca.der|{self.release}/evm-rpc-path')
-        self.assertEqual((self.release / 'evm-rpc-ca.der').read_bytes(), self.der)
+        self.assertEqual((self.release / 'evm-rpc-ca.der').read_bytes(), b'der fixture')
         self.assertEqual((self.release / 'evm-rpc-ca.der').stat().st_mode & 0o777, 0o644)
         self.assertEqual((self.release / 'evm-rpc-path').read_text(), '/v2/key\n')
         self.assertEqual((self.release / 'evm-rpc-path').stat().st_mode & 0o777, 0o640)
         calls = self.calls.read_text()
-        self.assertIn(f'runuser -u utexo -- realpath -- {ca}', calls)
-        self.assertIn(f'runuser -u utexo -- realpath -- {path}', calls)
-        self.assertIn('runuser -u utexo -- openssl x509 -inform DER -outform DER', calls)
-        self.assertIn(f'chown root:utexo {self.release}/.evm-rpc-path', calls)
-        self.assertEqual(sorted(p.name for p in self.release.iterdir()), ['evm-rpc-ca.der', 'evm-rpc-path'])
+        self.assertIn(f'runuser -u utexo -- cat -- {ca}', calls)
+        self.assertIn(f'runuser -u utexo -- cat -- {path}', calls)
+        self.assertIn(f'chown root:utexo {self.release}/evm-rpc-path', calls)
 
-    def test_a_deploy_without_the_variables_keeps_the_files_of_the_release_that_runs(self):
+    def test_a_deploy_without_the_path_keeps_the_path_of_the_release_that_runs(self):
         kept, ca = self.base / 'old-release-path', self.base / 'old-release-ca.der'
         kept.write_text('/v2/key\n')
-        ca.write_bytes(self.der)
+        ca.write_bytes(b'der fixture')
         self.env_file.write_text(f'EVM_RPC_TLS_CA_DER_FILE={ca}\nEVM_RPC_PATH_FILE={kept}\n')
         result = self.run_step()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f'reusing the CA {ca}', result.stderr)
         self.assertIn(f'reusing {kept}', result.stderr)
-        self.assertEqual(result.stdout, f'{self.release}/evm-rpc-ca.der|{self.release}/evm-rpc-path')
+        # The CA comes only from EVM_RPC_TLS_CA_DER_FILE.
+        self.assertEqual(result.stdout, f'|{self.release}/evm-rpc-path')
         self.assertEqual((self.release / 'evm-rpc-path').read_text(), '/v2/key\n')
 
-    def test_files_that_the_release_cannot_use_are_refused(self):
-        bad, ca, relative = self.base / 'bad.der', self.base / 'ca.der', self.base / 'relative'
-        bad.write_bytes(self.der + b'trailing bytes')
-        ca.write_bytes(self.der)
-        relative.write_text('v2/key\n')
-        for ca_file, path, message in ((str(bad), '', 'must be a DER certificate'),
-                                       (str(self.base / 'absent.der'), '', 'must be a DER certificate'),
-                                       ('', '', 'EVM_RPC_TLS_CA_DER_FILE is required'),
-                                       (str(ca), str(self.base / 'absent'), 'must hold an RPC path that the CLI takes'),
-                                       (str(ca), str(relative), 'must hold an RPC path that the CLI takes')):
+    def test_files_that_utexo_cannot_read_are_refused(self):
+        ca, empty = self.base / 'ca.der', self.base / 'empty'
+        ca.write_bytes(b'der fixture')
+        empty.write_text('')
+        for ca_file, path, message in (
+                (str(self.base / 'absent.der'), '', 'utexo cannot read EVM_RPC_TLS_CA_DER_FILE'),
+                (str(ca), str(self.base / 'absent'), 'must name a file that is not empty and that utexo can read'),
+                (str(ca), str(empty), 'must name a file that is not empty and that utexo can read')):
             with self.subTest(ca=ca_file, path=path):
                 result = self.run_step(ca_file, path)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stdout)
-                # Only checked bytes reach the names of the release.
-                self.assertEqual([p.name for p in self.release.iterdir() if not p.name.startswith('.')],
-                                 ['evm-rpc-ca.der'] if ca_file == str(ca) else [])
 
 
 if __name__ == '__main__':

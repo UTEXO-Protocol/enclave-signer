@@ -151,6 +151,11 @@ send_limits() {
 # Set endpoints and KMS values once from the unit env.
 set_endpoints() {
   : "${CLI:?CLI env required (set in the per-CID enclave env file)}"
+  # systemd sources this via EnvironmentFile; a manual `start` does not, so
+  # source it here too (idempotent: harmless if already in the environment).
+  if [ -r /etc/nitro_enclaves/vsock-proxy-evmrpc.env ]; then
+    set -a; . /etc/nitro_enclaves/vsock-proxy-evmrpc.env; set +a
+  fi
   for _ in $(seq 30); do
     # `health` exits 1 until the enclave is ready. Any answer will do.
     case "$("$CLI" --addr "vsock://$CID:5000" health 2>/dev/null)" in

@@ -16,8 +16,10 @@
 # registration, readiness, or successful signing.
 #
 # Launch values (PCR_FILE, IMAGE_ENV, SIGNER_ROLE, EVM_RPC_HOST, ...) come from
-# ENCLAVE_ENV, as utexo-enclave-ctl.sh reads them. deploy-host.sh writes one env
-# per CID (/etc/utexo/enclave-<CID>.env), so check one CID per run.
+# ENCLAVE_ENV and EVM_RPC_ENV (defaulting to
+# /etc/nitro_enclaves/vsock-proxy-evmrpc.env), as
+# utexo-enclave-ctl.sh reads them. deploy-host.sh writes one env per CID
+# (/etc/utexo/enclave-<CID>.env), so check one CID per run.
 #
 # Runs ON a node (as root, e.g. via SSM — same model as deploy-host.sh).
 # Self-contained; no infra identifiers baked in — pass them via env.
@@ -86,8 +88,12 @@ except (OSError, ValueError):
     sys.exit(1)
 PY_ROOT_ENV
 }
-check_root_env "$ENCLAVE_ENV" || fatal "launch env paths must be root-owned, not writable by others, and contain no symlinks"
-set -a; . "$ENCLAVE_ENV"; set +a
+for f in "${ENCLAVE_ENV:-}" "${EVM_RPC_ENV-/etc/nitro_enclaves/vsock-proxy-evmrpc.env}"; do
+  if [ -n "$f" ] && [ -r "$f" ]; then
+    check_root_env "$f" || fatal "launch env paths must be root-owned, not writable by others, and contain no symlinks"
+    set -a; . "$f"; set +a
+  fi
+done
 
 # An explicitly empty list is an error; only an unset CIDS gets the default.
 CIDS="$requested_cids"
