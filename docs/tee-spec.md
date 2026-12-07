@@ -290,6 +290,21 @@ follows no redirect. A mint signer also connects to the seed broker of the
 parent over vsock, for the AWS credentials and the stored ciphertext of the
 seed.
 
+The host can accept a connection and then never serve it. A proxy whose
+endpoint does not answer does the same. The client in the enclave gives up at
+its own timeout and closes, but the host side stays open. So each forwarder
+holds at most `MAX_CONNECTIONS` connections and closes a new one over that
+number. It also closes a connection when a write moves no byte for
+`io_idle_timeout_secs`, and when one direction stays open for that time after
+the other has ended. These times end a connection that does not move. A host
+that moves bytes slowly can keep one for longer, and `MAX_CONNECTIONS` is then
+the bound. A connection that is open in both directions has no time limit, so
+a client can keep it for its next call. The forwarder therefore relies on each
+client to close a connection that the host does not serve: the EVM RPC client
+and the KMS client each have a connect timeout and a call timeout. A
+connection thread that cannot start closes its connection; it does not stop
+the enclave.
+
 ### The parent
 
 The parent decides who may call the enclave. It checks nothing that a

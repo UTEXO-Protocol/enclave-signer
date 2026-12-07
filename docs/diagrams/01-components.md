@@ -42,7 +42,7 @@ flowchart TB
         EFr[framing.rs<br/>len-prefixed proto, max_message_bytes]
         BCfg[config.rs - BridgeConfig env pins<br/>EVM_CHAIN_ID / EVM_PROXY_CONTRACT_ADDRESS / RGB_ASSET_ID<br/>GAS_TX_ALLOWED_TO<br/>GAS_TX_ALLOWED_SELECTORS<br/>FUNDS_IN_CONTRACT / TOKEN_CONTRACT / BTC_RELAY_MODE<br/>BTC_MAX_TOTAL_SATS<br/>MINT_WITNESS_SAT<br/>EVM_FINALITY_TAG / SPV_MIN_CONFIRMATIONS]
         EKms[kms/ + seed_persistence.rs<br/>KMS seed custody, mint only:<br/>TLS to KMS ends in the enclave]
-        VFwd["vsock_forwarder.rs<br/>loopback -> vsock, per-port instances<br/>started at SetEndpoints<br/>EVM RPC TLS port -> 8002,<br/>KMS 443 -> 8003 (mint only)"]
+        VFwd["vsock_forwarder.rs<br/>loopback -> vsock, per-port instances<br/>started at SetEndpoints<br/>connection limit, closes a stalled connection<br/>EVM RPC TLS port -> 8002,<br/>KMS 443 -> 8003 (mint only)"]
         KM[keys.rs — KeyManager<br/>BIP-39/32/44/86<br/>SecretBox seed + keys]
 
         subgraph NEVM [networks/evm/]
