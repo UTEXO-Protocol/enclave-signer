@@ -73,6 +73,7 @@ cargo build -p utexo-bridge-enclave --no-default-features --features allow-seed-
 | `allow-seed-import` | - | Mnemonic and raw-seed import. Dev only. |
 | `mock-attestation` | - | Raw-CBOR attestation with zero PCRs. Dev only. Excludes `nsm-attestation`. |
 | `allow-debug-pcrs` | - | Removes the all-zero PCR rejection from the attestation verifier. Dev only. |
+| `test-utils` | - | Test support: `ServerContext::new` with a preset launch, and access to the launch slot. The dev-dependencies of the enclave and the parent turn it on. An image build does not compile it. The Dockerfiles refuse an `ENCLAVE_FEATURES` that includes it. |
 
 Compile-time guards in `enclave/src/lib.rs`, each checked in CI:
 

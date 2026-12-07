@@ -45,6 +45,11 @@ ENV CARGO_INCREMENTAL=0 \
 #
 # `nsm-attestation` attests with the NSM device.
 ARG ENCLAVE_FEATURES=vsock,nsm-attestation,burn-signer
+# `test-utils` compiles the preset launch, which skips SetEndpoints. It is
+# test support only, so an image build refuses it.
+RUN case ",$ENCLAVE_FEATURES," in *test-utils*) \
+        echo "ENCLAVE_FEATURES must not include test-utils in an image build" >&2; exit 1;; \
+    esac
 RUN cargo build --release --locked --no-default-features --features "$ENCLAVE_FEATURES"
 
 

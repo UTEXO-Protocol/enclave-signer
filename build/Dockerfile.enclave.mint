@@ -44,6 +44,11 @@ ENV CARGO_INCREMENTAL=0 \
 # `kms-recipient` (implies `nsm-attestation` and `kms-persistence`) attests
 # with the NSM device and has KMS seal the seed to the enclave's one-use key.
 ARG ENCLAVE_FEATURES=vsock,kms-recipient,mint-signer
+# `test-utils` compiles the preset launch, which skips SetEndpoints. It is
+# test support only, so an image build refuses it.
+RUN case ",$ENCLAVE_FEATURES," in *test-utils*) \
+        echo "ENCLAVE_FEATURES must not include test-utils in an image build" >&2; exit 1;; \
+    esac
 RUN cargo build --release --locked --no-default-features --features "$ENCLAVE_FEATURES"
 
 

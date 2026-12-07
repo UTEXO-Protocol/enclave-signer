@@ -218,7 +218,7 @@ fn public_signet_burn_refuses_kms_fields() {
             error.message.contains("this build does not use it"),
             "{error:?}"
         );
-        assert!(ctx.launch.get().is_none());
+        assert!(ctx.launch().is_err());
     }
     assert!(matches!(
         send(port, Request::SetEndpoints(endpoints())),
@@ -351,7 +351,7 @@ fn public_signet_rejects_malformed_endpoints_without_consuming_the_launch_slot()
         };
         assert_eq!(error.code, 1);
         assert!(error.message.contains(expected), "{error:?}");
-        assert!(ctx.launch.get().is_none());
+        assert!(ctx.launch().is_err());
         assert!(!health(port).endpoints_set);
     }
     assert!(matches!(
@@ -552,7 +552,7 @@ fn public_signet_release_launches_on_its_policy() {
         Response::Error(error) => assert!(error.message.contains("TOKEN_CONTRACT"), "{error:?}"),
         other => panic!("expected a refused launch, got {other:?}"),
     }
-    assert!(ctx.launch.get().is_none());
+    assert!(ctx.launch().is_err());
 }
 
 #[test]

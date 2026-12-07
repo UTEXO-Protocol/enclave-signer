@@ -440,7 +440,7 @@ impl Fixture {
         state.initialize_from_seed(SEED).unwrap();
         let mut ctx = ServerContext::new(state, config, Mutex::new(chain));
         let list_reads = Arc::new(AtomicUsize::new(0));
-        let launch = ctx.launch.get_mut().unwrap();
+        let launch = ctx.launch_mut().unwrap();
         // SPV supplies every witness.
         launch.rgb_validator = Some(RgbValidator::new("regtest").unwrap().with_program(child()));
         launch.evm_rpc_client = Some(Box::new(EmptyRejectList(list_reads.clone())));

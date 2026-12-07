@@ -164,8 +164,12 @@ allow-debug-pcrs = ["attestation-verify/allow-debug-pcrs"]
 mint-signer = ["rgb-validation", "kms-persistence"]
 # `burn-signer` = RGB -> EVM: signs the `fundsOut` release (and its gas tx).
 burn-signer = ["rgb-validation"]
+# Preset launch and launch-slot access for test fixtures.
+test-utils = []
 
 [dev-dependencies]
+# Turns on `test-utils` for the integration tests.
+utexo-bridge-enclave = { path = ".", default-features = false, features = ["test-utils"] }
 rand = "0.10.0"
 # The tests build RGB operations with rgbstd; the enclave reaches it only
 # through rgb-lib. The version is the crates.io one the pinned rgb-lib takes:

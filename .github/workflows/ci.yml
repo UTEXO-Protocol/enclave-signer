@@ -258,6 +258,11 @@ jobs:
             cargo check --release $ENCLAVE --features $features --test '*'
           done
 
+      # A crate that depends on the enclave with the image features must not
+      # build a preset launch. This job built the release dependencies of both roles.
+      - name: Assert the image library has no preset launch
+        run: bash build/ci-image-api-probe.sh
+
       # Unsupported feature sets must fail on their own `compile_error!`, not on
       # an unrelated error. `cargo check` reuses the dependencies clippy built.
       - name: Assert unsupported feature sets are rejected

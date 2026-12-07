@@ -6138,6 +6138,7 @@ dependencies = [
  "tower-service",
  "tracing",
  "tracing-subscriber",
+ "utexo-bridge-enclave",
  "vsock",
  "x25519-dalek",
  "zeroize",

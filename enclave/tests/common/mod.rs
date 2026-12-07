@@ -102,7 +102,7 @@ fn start_test_server_inner(
     let mut ctx = ServerContext::new(state, bridge_config, header_chain);
     #[cfg(not(feature = "rgb-validation"))]
     let mut ctx = ServerContext::new(state, bridge_config);
-    let launch = ctx.launch.get_mut().unwrap();
+    let launch = ctx.launch_mut().unwrap();
     launch.policy = policy;
     #[cfg(feature = "rgb-validation")]
     {

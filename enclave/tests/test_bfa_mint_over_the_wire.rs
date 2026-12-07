@@ -520,7 +520,7 @@ fn context(bridge_config: BridgeConfig, chain: DepositChain) -> ServerContext {
             checkpoint_for(SpvNet::Regtest),
         )),
     );
-    let launch = ctx.launch.get_mut().unwrap();
+    let launch = ctx.launch_mut().unwrap();
     launch.policy = policy;
     // No RGB validator: the mint signer reads no consignment.
     launch.evm_rpc_client = Some(Box::new(chain));

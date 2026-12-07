@@ -384,7 +384,7 @@ fn pinned_client(port: u16, ca_der_hex: &str) -> Box<dyn EvmReceiptProvider + Se
         matches!(resp.response, Some(Response::SetEndpoints(_))),
         "{resp:?}"
     );
-    let launch = ctx.launch.into_inner().unwrap();
+    let launch = ctx.into_launch().unwrap();
     // The forwarder reaches the RPC only over vsock. Build the same client
     // on the mock server's port.
     #[cfg(feature = "vsock")]
