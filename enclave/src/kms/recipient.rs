@@ -17,7 +17,7 @@ use cms::content_info::ContentInfo;
 use cms::enveloped_data::{EnvelopedData, RecipientInfo};
 use pkcs1::RsaOaepParams;
 use rsa::sha2::Sha256;
-use rsa::PrivateKey;
+use rsa::PrivateKey as RsaPrivateKey;
 use zeroize::Zeroizing;
 
 use crate::error::{CustodyFailure, EnclaveError, Result};
@@ -42,7 +42,7 @@ pub(super) const MAX_ENVELOPE_BYTES: usize = 8 * 1024;
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
 
 /// Decrypt `envelope` with `key`. Returns the content without the padding.
-pub(super) fn open_envelope(key: &PrivateKey, envelope: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+pub(super) fn open_envelope(key: &RsaPrivateKey, envelope: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     if envelope.is_empty() || envelope.len() > MAX_ENVELOPE_BYTES {
         return Err(reject("envelope size"));
     }
