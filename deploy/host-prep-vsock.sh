@@ -9,10 +9,8 @@
 # The script:
 # - creates the utexo system user with no login shell, removes ubuntu from the
 #   ne group, and then adds utexo to it. It refuses a host where another account
-#   has the GID of ne or utexo or the UID of utexo, or whose accounts do not all
-#   come from local files or nss-systemd: only utexo can write the log directory
-#   of nitro-cli, own the service files and read the private RPC path. Before
-#   utexo joins ne, the metrics reporter runs as utexo;
+#   is a member of ne, which can use the Nitro device and write the log directory
+#   of nitro-cli. Before utexo joins ne, the metrics reporter runs as utexo;
 # - installs the guard loader, utexo.slice, utexo-vsock-guard.service and
 #   /usr/local/sbin/utexo-run;
 # - gives vsock-proxy-evmrpc.service and vsock-proxy-kms.service a dynamic
@@ -76,107 +74,17 @@ elif [ $? -eq 2 ]; then
     --shell /usr/sbin/nologin utexo
 else log "ERROR: cannot read the account utexo"; exit 1
 fi
-# utexo gets the Nitro device: it must be a service account with no other rights.
-UTEXO_ENTRY="$(getent passwd utexo)" && UTEXO_GROUPS="$(id -nG utexo)" && [ -n "$UTEXO_GROUPS" ] || {
-  log "ERROR: cannot read the account or the groups of user utexo"; exit 1
-}
-IFS=: read -r _ _ UTEXO_UID UTEXO_GID _ UTEXO_HOME UTEXO_SHELL <<< "$UTEXO_ENTRY"
-# runuser gives the commands of utexo-run this home.
-[ "$UTEXO_HOME" = /var/lib/utexo ] || { log "ERROR: user utexo has the home $UTEXO_HOME. Give it /var/lib/utexo"; exit 1; }
-case "$UTEXO_SHELL" in
-  /usr/sbin/nologin|/sbin/nologin|/bin/false|/usr/bin/false) ;;
-  *) log "ERROR: user utexo has a login shell. Give it /usr/sbin/nologin"; exit 1 ;;
-esac
-[[ "$UTEXO_UID" =~ ^[1-9][0-9]*$ && "$UTEXO_GID" =~ ^[1-9][0-9]*$ ]] || {
-  log "ERROR: user utexo must have a UID and a GID other than 0"; exit 1
-}
-# The checks below need every account and group, so the host reads them from
-# local files or nss-systemd only: another source, such as sss, may not list all.
-for database in passwd group; do
-  SOURCES="$(awk -F: -v db="$database" '$1 ~ "^[ \t]*" db "[ \t]*$" { sub(/#.*/, "", $2); print $2 }' /etc/nsswitch.conf)" \
-    || { log "ERROR: cannot read /etc/nsswitch.conf"; exit 1; }
-  for source in $SOURCES; do
-    case "$source" in
-      files|compat|systemd|\[*) ;;
-      *) log "ERROR: the host reads $database from $source. This script can check only the accounts of files and systemd"; exit 1 ;;
-    esac
-  done
-done
-ACCOUNTS="$(getent passwd)" || { log "ERROR: cannot read the accounts"; exit 1; }
-ALL_GROUPS="$(getent group)" || { log "ERROR: cannot read the groups"; exit 1; }
-# utexo owns the files of the services, so no other account may have its UID.
-SHARED=
-while IFS=: read -r account _ uid _; do
-  if [ "$uid" = "$UTEXO_UID" ] && [ "$account" != utexo ]; then SHARED="$SHARED $account"; fi
-done <<< "$ACCOUNTS"
-[ -z "$SHARED" ] || { log "ERROR: the accounts$SHARED have the UID of utexo ($UTEXO_UID). Give utexo a UID of its own"; exit 1; }
-# deploy-host.sh gives files to utexo:utexo, so group utexo is the primary group of utexo.
-if UTEXO_GROUP_ENTRY="$(getent group utexo)"; then
-  IFS=: read -r _ _ UTEXO_GROUP_GID _ <<< "$UTEXO_GROUP_ENTRY"
-  [ "$UTEXO_GROUP_GID" = "$UTEXO_GID" ] || { log "ERROR: the primary group of user utexo is not group utexo"; exit 1; }
-elif [ $? -eq 2 ]; then
-  log "ERROR: there is no group utexo. Give user utexo the primary group utexo"; exit 1
-else
-  log "ERROR: cannot read group utexo"; exit 1
-fi
-for group in $UTEXO_GROUPS; do
-  case "$group" in
-    utexo|ne) ;;
-    *) log "ERROR: user utexo is in group $group. It may be in utexo and ne only"; exit 1 ;;
-  esac
-done
-# Group utexo can read the private RPC path of each release, so only utexo has its GID.
-GROUP_OTHERS=
-while IFS=: read -r group _ gid members; do
-  [ "$gid" = "$UTEXO_GID" ] || continue
-  [ "$group" = utexo ] || GROUP_OTHERS="$GROUP_OTHERS group:$group"
-  for member in ${members//,/ }; do
-    [ "$member" = utexo ] || GROUP_OTHERS="$GROUP_OTHERS $member"
-  done
-done <<< "$ALL_GROUPS"
-while IFS=: read -r account _ _ gid _; do
-  if [ "$gid" = "$UTEXO_GID" ] && [ "$account" != utexo ]; then GROUP_OTHERS="$GROUP_OTHERS $account"; fi
-done <<< "$ACCOUNTS"
-[ -z "$GROUP_OTHERS" ] || {
-  log "ERROR: only utexo may have the GID of group utexo ($UTEXO_GID), which can read the private RPC path, but also$GROUP_OTHERS. Give them another group, then run this script again"
-  exit 1
-}
-# The deploy steps run as utexo with this home, so only utexo may write in it.
-if [ -L /var/lib/utexo ] || { [ -e /var/lib/utexo ] && [ ! -d /var/lib/utexo ]; }; then
-  log "ERROR: /var/lib/utexo is not a directory"; exit 1
-elif [ -d /var/lib/utexo ]; then
-  HOME_STAT="$(stat -c '%U %a' /var/lib/utexo)" || { log "ERROR: cannot read /var/lib/utexo"; exit 1; }
-  read -r HOME_OWNER HOME_MODE <<< "$HOME_STAT"
-  [ "$HOME_OWNER" = utexo ] && (( (8#$HOME_MODE & 8#022) == 0 )) || {
-    log "ERROR: /var/lib/utexo must belong to utexo, and only utexo may write in it"; exit 1
-  }
-else
-  install -d -m 0750 -o utexo -g utexo /var/lib/utexo
-fi
-# Group ne can write the log directory of nitro-cli, and nitro-cli as root follows
-# a link there. So only utexo may be in ne: ubuntu leaves it, and only then does
-# utexo join it. Every group record with the GID of ne must be named ne, and the
-# members of all of them, and the accounts with that primary GID, may only be
-# ubuntu and utexo.
+# The deploy steps run as utexo with this home.
+[ -d /var/lib/utexo ] || install -d -m 0750 -o utexo -g utexo /var/lib/utexo
+# Group ne can use the Nitro device and write the log directory of nitro-cli, and
+# nitro-cli as root follows a link there. So only utexo may be in ne: ubuntu
+# leaves it, and only then does utexo join it.
 NE_ENTRY="$(getent group ne)" || { log "ERROR: cannot read group ne"; exit 1; }
-IFS=: read -r _ _ NE_GID _ <<< "$NE_ENTRY"
-[[ "$NE_GID" =~ ^[0-9]+$ ]] || { log "ERROR: cannot read the GID of group ne"; exit 1; }
-ALIASES= NE_MEMBERS=
-while IFS=: read -r group _ gid members; do
-  [ "$gid" = "$NE_GID" ] || continue
-  if [ "$group" = ne ]; then NE_MEMBERS="$NE_MEMBERS,$members"; else ALIASES="$ALIASES $group"; fi
-done <<< "$ALL_GROUPS"
-[ -z "$ALIASES" ] || {
-  log "ERROR: the groups$ALIASES have the GID of ne ($NE_GID), so their members can write the log directory of nitro-cli. Give them another GID, then run this script again"
-  exit 1
-}
+IFS=: read -r _ _ NE_GID NE_MEMBERS <<< "$NE_ENTRY"
 OTHERS=
 for member in ${NE_MEMBERS//,/ }; do
   case "$member" in ubuntu|utexo) ;; *) OTHERS="$OTHERS $member" ;; esac
 done
-while IFS=: read -r account _ _ gid _; do
-  if [ "$gid" = "$NE_GID" ]; then OTHERS="$OTHERS $account"; fi
-done <<< "$ACCOUNTS"
 [ -z "$OTHERS" ] || {
   log "ERROR: only utexo may be in group ne, which can write the log directory of nitro-cli, but it also has$OTHERS. Take ne from them, then run this script again"
   exit 1

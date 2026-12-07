@@ -771,7 +771,6 @@ class HostPrepTests(unittest.TestCase):
         self.users = self.base / 'users.json'
         self.users.write_text(json.dumps({'groups': {'ne': ['ubuntu'], 'ubuntu': []}, 'gids': {'ubuntu': 1000},
                                           'passwd': {'ubuntu': ['/bin/bash', 1000, 1000]}}))
-        self.nsswitch('passwd:         files systemd\ngroup:          files systemd\n')
         stub = self.bin / 'host-tool'
         stub.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys
@@ -796,24 +795,11 @@ elif name == 'systemd-run':
     sys.exit(0 if args == ['--expand-environment=no', '--version'] else 1)
 elif name == 'id':
     if args == ['-u']: print(os.environ.get('TEST_UID', '0'))
-    elif args[0] == '-nG':
-        if args[1] not in users['passwd']: sys.exit(1)
-        print(' '.join([args[1]] + [g for g, m in users['groups'].items() if args[1] in m]))
     elif args[0] == '-G':
         if args[1] not in users['passwd']: sys.exit(1)
         entry = users['passwd'][args[1]]
         primary = entry[2] if isinstance(entry, list) and len(entry) > 2 else 999
         print(' '.join([str(primary)] + [str(gid_of(g)) for g, m in users['groups'].items() if args[1] in m]))
-elif name == 'getent' and args == ['group']:
-    for key, members in users['groups'].items():
-        print(f"{key}:x:{gid_of(key)}:{','.join(members)}")
-    for key, gid, members in users.get('records', []):
-        print(f"{key}:x:{gid}:{','.join(members)}")
-elif name == 'getent' and args == ['passwd']:
-    for key, entry in users['passwd'].items():
-        entry = [entry] if isinstance(entry, str) else entry
-        shell, uid, gid, home = list(entry) + [999, 999, f'{base}/root/var/lib/{key}'][len(entry) - 1:]
-        print(f"{key}:x:{uid}:{gid}::{home}:{shell}")
 elif name == 'getent':
     kind, key = args
     if kind == 'group' and key in users['groups']:
@@ -847,8 +833,6 @@ elif name == 'guard-check':
     sys.exit(int(os.environ.get('GUARD_RC', '0')))
 elif name == 'mv':
     sys.exit(1)
-elif name == 'stat':
-    print(os.environ.get('HOME_STAT', 'utexo 750'))
 elif name == 'systemctl' and args == ['daemon-reload']:
     # The drop-in of the metrics reporter that this reload loads, or None.
     dropin = base / 'root/etc/systemd/system/utexo-enclave-metrics.service.d/50-utexo-user.conf'
@@ -867,7 +851,7 @@ users_file.write_text(json.dumps(users))
 ''')
         stub.chmod(0o755)
         for name in ('id', 'uname', 'getent', 'groupadd', 'useradd', 'usermod', 'gpasswd', 'install',
-                     'systemctl', 'systemd-run', 'guard-check', 'stat', 'journalctl'):
+                     'systemctl', 'systemd-run', 'guard-check', 'journalctl'):
             (self.bin / name).symlink_to(stub)
         prefix = f'{self.root}/'
         text = PREP.read_text()
@@ -878,9 +862,6 @@ users_file.write_text(json.dumps(users))
         self.assertIn('guard-check ||', text)
         self.script = self.base / 'host-prep-vsock.sh'
         self.script.write_text(text)
-
-    def nsswitch(self, text):
-        (self.root / 'etc/nsswitch.conf').write_text(text)
 
     def lsm(self, value):
         (self.root / 'sys/kernel/security/lsm').write_text(value)
@@ -1108,31 +1089,10 @@ users_file.write_text(json.dumps(users))
                                   self.calls.read_text().splitlines())
                                   if tool not in ('id', 'uname', 'systemd-run')] if self.calls.exists() else [], [])
 
-    def test_a_utexo_account_with_other_rights_is_refused_before_it_gets_the_device(self):
-        for entry, groups, message in ((['/usr/sbin/nologin', 0, 999], [], 'a GID other than 0'),
-                                       (['/usr/sbin/nologin', 999, 0], [], 'a GID other than 0'),
-                                       ('/usr/sbin/nologin', ['sudo'], 'is in group sudo')):
-            with self.subTest(entry=entry, groups=groups):
-                self.setUp()
-                users = json.loads(self.users.read_text())
-                users['passwd']['utexo'] = entry
-                users['groups']['utexo'] = []
-                for group in groups:
-                    users['groups'][group] = ['utexo']
-                self.users.write_text(json.dumps(users))
-                result = self.run_prep()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(message, result.stdout)
-                self.assertEqual(self.calls_of('usermod'), [])
-                self.assertEqual(self.calls_of('gpasswd'), [])
-
     def test_a_failed_account_or_group_lookup_stops_the_script(self):
         for call, skip, message in (
-                ('id -nG utexo', '0', 'cannot read the account or the groups'),
-                ('getent passwd utexo', '1', 'cannot read the account or the groups'),
                 ('getent group ne', '1', 'cannot read group ne'),
                 ('getent passwd ubuntu', '0', 'cannot read the account ubuntu'),
-                ('getent group utexo', '0', 'cannot read group utexo'),
                 # A lookup that fails is not a name that does not exist.
                 ('getent group ne', '0', 'cannot read group ne'),
                 ('getent passwd utexo', '0', 'cannot read the account utexo')):
@@ -1158,19 +1118,14 @@ users_file.write_text(json.dumps(users))
                 self.assertEqual(self.calls_of('usermod'), [])
 
     def test_another_account_in_ne_is_refused_before_any_change(self):
-        for member, primary in ((['ubuntu', 'alice'], {}), (['ubuntu'], {'bob': ['/bin/bash', 1001, 986]})):
-            with self.subTest(member=member, primary=primary):
-                self.setUp()
-                users = json.loads(self.users.read_text())
-                users['groups']['ne'] = member
-                users['passwd'].update(primary)
-                self.users.write_text(json.dumps(users))
-                result = self.run_prep()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                name = 'alice' if 'alice' in member else 'bob'
-                self.assertIn('only utexo may be in group ne, which can write the log directory of '
-                              f'nitro-cli, but it also has {name}.', result.stdout)
-                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
+        users = json.loads(self.users.read_text())
+        users['groups']['ne'] = ['ubuntu', 'alice']
+        self.users.write_text(json.dumps(users))
+        result = self.run_prep()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('only utexo may be in group ne, which can write the log directory of '
+                      'nitro-cli, but it also has alice.', result.stdout)
+        self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
 
     def legacy_metrics(self):
         """The reporter unit of a host-prep-metrics.sh that runs it as root."""
@@ -1225,144 +1180,3 @@ users_file.write_text(json.dumps(users))
         self.assertEqual([call for call in self.calls_of('systemctl') if 'utexo-enclave-metrics' in ' '.join(call)],
                          [])
 
-    def test_another_group_with_the_gid_of_ne_is_refused_before_any_change(self):
-        for members in (['alice'], []):
-            with self.subTest(members=members):
-                self.setUp()
-                users = json.loads(self.users.read_text())
-                users['groups']['nitro'] = members
-                users['gids']['nitro'] = 986
-                self.users.write_text(json.dumps(users))
-                result = self.run_prep()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn('the groups nitro have the GID of ne (986)', result.stdout)
-                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-
-    def test_a_member_of_ne_on_another_record_of_ne_is_refused(self):
-        users = json.loads(self.users.read_text())
-        users['records'] = [['ne', 986, ['carol']]]
-        self.users.write_text(json.dumps(users))
-        result = self.run_prep()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('nitro-cli, but it also has carol.', result.stdout)
-        self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-
-    def test_another_holder_of_the_gid_of_utexo_is_refused_before_any_change(self):
-        for name, change, holder in (
-                ('member', lambda users: users['groups'].update(utexo=['utexo', 'mallory']), ' mallory.'),
-                ('primary', lambda users: users['passwd'].update(eve=['/bin/bash', 1001, 999]), ' eve.'),
-                ('alias', lambda users: users['groups'].update(web=[]), ' group:web.')):
-            with self.subTest(case=name):
-                self.setUp()
-                users = json.loads(self.users.read_text())
-                users['passwd']['utexo'] = '/usr/sbin/nologin'
-                users['groups']['utexo'] = []
-                change(users)
-                self.users.write_text(json.dumps(users))
-                result = self.run_prep()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn('only utexo may have the GID of group utexo (999), which can read the private '
-                              'RPC path, but also' + holder, result.stdout)
-                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-
-    def test_another_account_with_the_uid_of_utexo_is_refused(self):
-        users = json.loads(self.users.read_text())
-        users['passwd']['eve'] = ['/bin/bash', 999, 1001]
-        self.users.write_text(json.dumps(users))
-        result = self.run_prep()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('the accounts eve have the UID of utexo (999)', result.stdout)
-        self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-
-    def test_accounts_from_another_source_than_local_files_are_refused(self):
-        for text, message in (('passwd: files sss\ngroup: files\n', 'reads passwd from sss'),
-                              ('passwd: files systemd\ngroup: files [SUCCESS=merge] ldap\n',
-                               'reads group from ldap'),
-                              ('passwd:files sss # a comment\n', 'reads passwd from sss')):
-            with self.subTest(text=text):
-                self.setUp()
-                self.nsswitch(text)
-                result = self.run_prep()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(message, result.stdout)
-                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-        # The defaults of a file without these lines are local files; a comment is no source.
-        for text in ('hosts: files dns\n', 'passwd: files # sss once\ngroup: files\n'):
-            with self.subTest(text=text):
-                self.setUp()
-                self.nsswitch(text)
-                self.assertEqual(self.run_prep().returncode, 0)
-        self.setUp()
-        (self.root / 'etc/nsswitch.conf').unlink()
-        result = self.run_prep()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r'cannot read \S*/etc/nsswitch\.conf')
-
-    def test_a_failed_lookup_of_the_accounts_or_groups_stops_the_script(self):
-        for call, message in (('getent passwd', 'cannot read the accounts'),
-                              ('getent group', 'cannot read the groups')):
-            with self.subTest(call=call):
-                self.setUp()
-                result = self.run_prep(FAIL=call)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(message, result.stdout)
-                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-
-    def test_a_primary_group_ne_of_ubuntu_or_another_utexo_home_is_refused(self):
-        for user, entry, message in (('ubuntu', ['/bin/bash', 1000, 986], 'nitro-cli, but it also has ubuntu.'),
-                                     ('utexo', ['/usr/sbin/nologin', 999, 999, '/home/utexo'],
-                                      'user utexo has the home /home/utexo')):
-            with self.subTest(user=user):
-                self.setUp()
-                users = json.loads(self.users.read_text())
-                users['passwd'][user] = entry
-                users['groups'].setdefault(user, [])
-                self.users.write_text(json.dumps(users))
-                result = self.run_prep()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(message, result.stdout)
-                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-
-    def test_a_service_home_that_others_can_write_is_refused(self):
-        for name, make, env in (
-                ('link', lambda home: home.symlink_to(self.base), {}),
-                ('file', lambda home: home.write_text(''), {}),
-                ('owner', Path.mkdir, {'HOME_STAT': 'ubuntu 750'}),
-                ('group write', Path.mkdir, {'HOME_STAT': 'utexo 770'}),
-                ('other write', Path.mkdir, {'HOME_STAT': 'utexo 1757'})):
-            with self.subTest(case=name):
-                self.setUp()
-                make(self.root / 'var/lib/utexo')
-                result = self.run_prep(**env)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn('/var/lib/utexo', result.stdout)
-                self.assertEqual(self.calls_of('usermod'), [])
-
-    def test_a_utexo_user_without_its_own_group_is_refused_before_it_gets_the_device(self):
-        for groups, message in (({'utexo': []}, 'the primary group of user utexo is not group utexo'),
-                                ({}, 'there is no group utexo')):
-            with self.subTest(groups=groups):
-                self.setUp()
-                users = json.loads(self.users.read_text())
-                # The primary group of utexo is ne.
-                users['passwd']['utexo'] = ['/usr/sbin/nologin', 999, 986]
-                users['groups'].update(groups)
-                self.users.write_text(json.dumps(users))
-                result = self.run_prep()
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(message, result.stdout)
-                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-
-    def test_a_utexo_user_with_a_login_shell_is_refused(self):
-        users = json.loads(self.users.read_text())
-        users['passwd']['utexo'] = '/bin/bash'
-        users['groups']['utexo'] = []
-        self.users.write_text(json.dumps(users))
-        result = self.run_prep()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('user utexo has a login shell', result.stdout)
-        self.assertEqual(self.calls_of('usermod'), [])
-
-
-if __name__ == '__main__':
-    unittest.main()

@@ -218,10 +218,7 @@ enclave request to the enclave
   login shell. The Nitro device and `/run/nitro_enclaves`, where the sockets
   of the running enclaves are, belong to the `ne` group of nitro-cli.
   `utexo` is in `ne`, and the script removes `ubuntu` from that group. It
-  refuses a host where another account has the GID of `ne` or `utexo` or the
-  UID of `utexo`, or whose accounts do not all come from local files or
-  nss-systemd: only `utexo` can write the log directory of nitro-cli, own the
-  service files and read the private RPC path of a release. Before
+  refuses a host where another account is a member of `ne`. Before
   `utexo` joins `ne`, the script stops the metrics reporter of
   `deploy/host-prep-metrics.sh` and makes it run as `utexo` in `utexo.slice`.
 - These units run in `utexo.slice`. A BPF LSM program, the vsock guard,
@@ -254,10 +251,8 @@ Limits:
 
 - Root can run any process in `utexo.slice`, remove the guard, or boot the
   host without it. A user that can use `sudo`, such as `ubuntu`, is root here.
-- The script finds the other accounts and groups with the UID or GID of
-  `utexo` through `getent`. An account or group that `getent` does not list,
-  such as one from a userdb record, can have that UID or GID and the access of
-  `utexo`. Only root can add one.
+- The script reads the member list of `ne`. An account whose primary group
+  is `ne` can also use the Nitro device. Only root can create one.
 - A process in `utexo.slice` can open any vsock connection. Every signing
   check still runs inside the enclave.
 - The guard covers vsock sockets only. The TCP ports of the parent have their
