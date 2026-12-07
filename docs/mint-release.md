@@ -81,6 +81,9 @@ credentials remain in a restricted file referenced by path.
 
 Supported CIDs are 16, 18, 20, 24. CID 24 uses Parent 50055 and loopback health
 50065. This does not increase the Nitro enclave or CPU/memory limits of a host.
+On hosts that publish liveness metrics, run [host-prep-metrics.sh](../deploy/host-prep-metrics.sh)
+to update the reporter. In `Utexo/EnclaveHost`, filter by the instance ID and
+`Cid=24` for `EnclaveRunning`, `ParentListening` and `EnclaveResponsive`.
 
 ## First bootstrap
 

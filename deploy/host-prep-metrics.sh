@@ -4,10 +4,10 @@
 # host-prep-observability.sh ships journald logs; this script ships the
 # "is it alive?" SIGNAL that drives alarms. A systemd
 # timer runs a tiny reporter every 60s and publishes 3 custom CloudWatch metrics
-# per CID (namespace `Utexo/EnclaveHost`, dims Host=<instance-id>, Cid=<16|18|20>):
+# per CID (namespace `Utexo/EnclaveHost`, dims Host=<instance-id>, Cid=<16|18|20|24>):
 #
 #   EnclaveRunning     nitro-cli describe-enclaves has this CID in State=RUNNING   (1/0)
-#   ParentListening    the parent gRPC port (16->50051,18->50052,20->50053) listens (1/0)
+#   ParentListening    the parent gRPC port for this CID listens (1/0)
 #   EnclaveResponsive  cli `get-keys` over vsock returns OK = enclave initialized  (1/0)
 #                      + not wedged (catches "process up but empty" — a port check
 #                      alone would miss this).
@@ -49,8 +49,6 @@ cat > "$REPORTER" <<'REPORTER_EOF'
 set -uo pipefail
 REGION="${AWS_REGION:-eu-central-1}"
 NS="${METRIC_NAMESPACE:-Utexo/EnclaveHost}"
-CIDS=(16 18 20)
-declare -A PORT=([16]=50051 [18]=50052 [20]=50053)
 
 # instance-id via IMDSv2 (dimension Host)
 TOK=$(curl -sS -X PUT "http://169.254.169.254/latest/api/token" \
@@ -63,12 +61,14 @@ DESC=$(nitro-cli describe-enclaves 2>/dev/null || echo '[]')
 SS=$(ss -ltnH 2>/dev/null || true)
 
 METRICS=()
-for CID in "${CIDS[@]}"; do
+# Each pair names a supported CID and its parent gRPC port.
+for cid_port in 16:50051 18:50052 20:50053 24:50055; do
+  CID=${cid_port%:*}
+  P=${cid_port#*:}
   RUN=$(printf '%s' "$DESC" | jq -r --argjson c "$CID" \
         'if any(.[]?; .EnclaveCID==$c and .State=="RUNNING") then 1 else 0 end' 2>/dev/null)
   [ "$RUN" = "1" ] || RUN=0
 
-  P=${PORT[$CID]}
   if printf '%s' "$SS" | grep -qE ":${P}([^0-9]|$)"; then LIS=1; else LIS=0; fi
 
   # Each CID has its own parent env, and its CLUSTER_DIR holds that CID's cli binary.
