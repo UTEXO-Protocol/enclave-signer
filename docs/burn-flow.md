@@ -249,9 +249,9 @@ gives the header rules and the limits of each network.
   consignment in a block. None missing.
 - **B3.3** Each SPV proof must verify against the header that the enclave
   stores at its height. rgb-lib makes this check: the path has at most 32
-  levels and must use up the transaction position, one bit per level. It does
-  not yet refuse a path node that is a 64-byte transaction (CVE-2017-12842);
-  that guard comes with the next rgb-ops release.
+  levels and must use up the transaction position, one bit per level, and no
+  node on it may be a 64-byte transaction (CVE-2017-12842). A proof that
+  fails is a refusal: the enclave looks no witness up in its place.
 - **B3.4** Each witness transaction must be at least `SPV_MIN_CONFIRMATIONS`
   blocks deep. Validation reads headers under short locks, so afterwards the
   enclave confirms under one lock that every header a proof was checked

@@ -1,6 +1,7 @@
 //! Builds BFA consignments in process with the pinned RGB crates: a real
 //! genesis, then mints, transfers, right propagations and burns. Each one sits
-//! in a witness tx that commits its bundle in an OP_RETURN output. It is
+//! in a witness tx that commits its bundle in an OP_RETURN output
+//! (`rgb_commit_tapret` commits in a P2TR output instead). It is
 //! committed as the pinned rgb-lib does it, through psbtu's `rgb_commit`, and
 //! the RGB keys are then stripped, so the PSBT and fascia match what a signer
 //! gets. Tests need no stored fixture. Deterministic: fixed times, nonces,
@@ -853,6 +854,26 @@ pub fn rgb_commit(psbt: &mut Psbt, host: usize, entropy: u64) -> Fascia {
     output.set_opret_host();
     output.set_mpc_entropy(entropy).unwrap();
     psbt.set_rgb_close_method(CloseMethod::OpretFirst);
+    let fascia = psbt.rgb_commit().unwrap();
+    strip_rgb_data(psbt);
+    fascia
+}
+
+/// [`rgb_commit`] with a tapret commitment in output `host`, a P2TR output
+/// with an empty tap tree. psbtu tweaks `internal_key` with the commitment
+/// and rewrites the output script. A refusal fixture of the mint signer only.
+#[cfg(evm_to_rgb)]
+pub fn rgb_commit_tapret(
+    psbt: &mut Psbt,
+    host: usize,
+    internal_key: bitcoin::XOnlyPublicKey,
+    entropy: u64,
+) -> Fascia {
+    let output = &mut psbt.outputs[host];
+    output.tap_internal_key = Some(internal_key);
+    output.set_tapret_host();
+    output.set_mpc_entropy(entropy).unwrap();
+    psbt.set_rgb_close_method(CloseMethod::TapretFirst);
     let fascia = psbt.rgb_commit().unwrap();
     strip_rgb_data(psbt);
     fascia

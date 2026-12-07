@@ -656,9 +656,10 @@ The mint signer checks no witness.
    that was that deep when the validation began, which is also the safe height
    rgb-lib checks each witness against, and it serves one header for a height.
    A block that gets that deep, or a header that changes, while the validation
-   runs refuses it; the caller sends the request again. rgb-lib does not
-   yet refuse a path on which a hashed node is a 64-byte transaction
-   (CVE-2017-12842); that guard comes with the next rgb-ops release.
+   runs refuses it; the caller sends the request again. rgb-lib also refuses
+   a path on which a hashed node is a 64-byte transaction (CVE-2017-12842).
+   A proof that does not hold refuses the witness: rgb-lib then asks the
+   enclave for the witness status, and the enclave refuses.
 7. **Freshness.** The chain tip must be at most `SPV_MAX_TIP_AGE_SECS` old
    and at most `SPV_MAX_TIP_FUTURE_SECS` in the future (two hours each). This
    checks timestamps. It does not prove that the parent sent the network tip.

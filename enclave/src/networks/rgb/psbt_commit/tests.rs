@@ -305,6 +305,52 @@ fn edited_tx(sent: &gen::Committed, edit: impl FnOnce(&mut Transaction)) -> (Tra
     (tx, fascia)
 }
 
+/// A valid tapret fascia: the rights send of `send_of` with a P2TR host on
+/// vout 0 in place of the OP_RETURN, so the host is the first OP_RETURN or
+/// P2TR output, as consensus requires.
+fn tapret_send() -> (History, Transaction, Fascia) {
+    let (mut history, rights) = issued(0xB1, &[0xA0]);
+    let send = send_of(&mut history, rights[0]);
+    let mut psbt = gen::witness_psbt(vec![rights[0].outpoint], vec![p2tr(1), p2tr(2)]);
+    // The x coordinate of the secp256k1 generator: any valid key will do.
+    let internal_key: bitcoin::XOnlyPublicKey =
+        "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+            .parse()
+            .unwrap();
+    let secp = bitcoin::secp256k1::Secp256k1::verification_only();
+    psbt.unsigned_tx.output[0] = TxOut {
+        value: Amount::from_sat(1_000),
+        script_pubkey: ScriptBuf::new_p2tr(&secp, internal_key, None),
+    };
+    psbt.push_rgb_transition(send).unwrap();
+    let fascia = gen::rgb_commit_tapret(&mut psbt, 0, internal_key, ENTROPY);
+    (history, psbt.unsigned_tx, fascia)
+}
+
+/// rgb-lib verifies a valid tapret fascia and reports its close method. The
+/// mint signer signs an opret commitment only, so the core refuses it.
+#[test]
+fn refuses_a_valid_tapret_fascia() {
+    let (history, tx, fascia) = tapret_send();
+    let pin = history.contract_id;
+    let psbt = Psbt::from_unsigned_tx(tx.clone()).unwrap();
+    let inspection = inspect(
+        &psbt,
+        &gen::fascia_bytes(&fascia),
+        "fascia",
+        Pin::for_test(pin),
+    );
+    assert_eq!(
+        inspection.unwrap().close_method,
+        rgb_lib::CloseMethod::TapretFirst
+    );
+    let err = refusal(&tx, &fascia, pin);
+    assert!(
+        err.contains("close method TapretFirst") && err.contains("opret commitment only"),
+        "{err}"
+    );
+}
+
 /// Consensus reads the commitment from the first OP_RETURN or P2TR output, so
 /// a P2TR before the OP_RETURN hosts a tapret commitment, and rgb-lib refuses
 /// the opret proof of the fascia.
