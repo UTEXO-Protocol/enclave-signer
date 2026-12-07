@@ -287,7 +287,26 @@ with the same PCRs and attested policy ([Restart and upgrade](#restart-and-upgra
    failure and asks for the reboot again.
 4. Run `bash deploy/host-prep-vsock.sh` again. It checks the guard and
    restarts the running proxies.
-5. For one CID at a time, run `deploy-host.sh`, initialize or clone the keys
+5. On every Stage and release-test target host, create a working directory
+   that `utexo` can enter and write. Choose an absolute path outside `/home`,
+   `/root`, `/run/user`, `/tmp` and `/var/tmp`. This example uses
+   `/var/lib/utexo/tee`.
+
+   ```bash
+   sudo -u utexo -- mkdir -p -m 0700 /var/lib/utexo/tee
+   sudo -u utexo -- sh -c 'cd /var/lib/utexo/tee && test -w .'
+   ```
+
+6. Before the first rollout, the repository owner or an administrator sets both
+   GitHub Actions variables to the base directory prepared on the hosts. The
+   deploy appends the CID, commit and signer role.
+
+   | Deployment | Variable scope | Variable | Value |
+   | --- | --- | --- | --- |
+   | Stage | Repository | `CLUSTER_DIR` | `/var/lib/utexo/tee` |
+   | Release test | `release-test` environment | `RELEASE_TEST_CLUSTER_DIR` | `/var/lib/utexo/tee` |
+
+7. For one CID at a time, run `deploy-host.sh`, initialize or clone the keys
    ([Launch](#launch), step 7), and run `deploy/verify-identity.sh`. Go to the
    next CID only when this one passes. On a host that reports metrics, run
    `deploy/host-prep-metrics.sh` again after the deploys. Until then, a

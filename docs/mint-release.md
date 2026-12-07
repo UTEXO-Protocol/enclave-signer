@@ -132,6 +132,8 @@ instances and its OIDC trust to `environment:release-test`; it must have no
 access to working Stage instances or seed storage. Set required reviewers for
 this environment. These AWS/GitHub prerequisites are administrator work, not
 created by the workflow. Stage continues using its existing environment.
+Before dispatching the workflow, prepare the directory on each target host
+and set the matching Actions variable as described in [Vsock access](operations.md#vsock-access).
 
 Create a separate disposable namespace/VPC and fresh
 Nitro host(s), role, KMS key and seed bucket. Do not select working Stage instance
