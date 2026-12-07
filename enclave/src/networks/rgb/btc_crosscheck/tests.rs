@@ -11,7 +11,7 @@ use bitcoin::{
 use crate::keys::AccountType;
 use crate::networks::rgb::psbt_validation::MAX_FEE_CAP_CROSSOVER_VB;
 
-fn km() -> KeyManager {
+pub(crate) fn km() -> KeyManager {
     KeyManager::from_seed([0x42u8; 64], Network::Testnet).unwrap()
 }
 
@@ -23,13 +23,13 @@ fn foreign_xonly(b: u8) -> XOnlyPublicKey {
 
 /// Our BIP-86 key-path address at m/86'/1'/0'/0/0, with the key and origin
 /// that make an input controlled.
-struct OurAddress {
-    spk: ScriptBuf,
+pub(crate) struct OurAddress {
+    pub(crate) spk: ScriptBuf,
     xonly: XOnlyPublicKey,
     path: DerivationPath,
 }
 
-fn our_address(keys: &KeyManager) -> OurAddress {
+pub(crate) fn our_address(keys: &KeyManager) -> OurAddress {
     let secp = Secp256k1::new();
     let child = [
         ChildNumber::Normal { index: 0 },
@@ -58,7 +58,7 @@ fn foreign_address() -> ScriptBuf {
 /// Plain-BTC PSBT that spends `inputs` (sats each) from our address and pays
 /// `outputs`. An output back to that address names its key path, as the
 /// wallet's own outputs do, so the enclave proves it its own.
-fn psbt_from_our_address(
+pub(crate) fn psbt_from_our_address(
     keys: &KeyManager,
     inputs: &[u64],
     outputs: &[(ScriptBuf, u64)],

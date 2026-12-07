@@ -14,9 +14,9 @@
 //!     the PSBT and our own derivation. Both BIP-86 accounts count, because
 //!     `create_utxo` funds Colored UTXOs from vanilla inputs.
 //!   * Fee policy ([`crate::networks::rgb::psbt_validation::check_psbt_fee`]):
-//!     the pinned maximum fee rate and absolute fee of the mint path. All
-//!     checks here bound one transaction only. Nothing here rate-limits
-//!     `SignBtc`, so the aggregate bound is outside the enclave. Every input
+//!     the pinned maximum fee rate and absolute fee of the mint path. These
+//!     bound one transaction; the handler admits at most
+//!     `MAX_BTC_SIGNS_PER_HOUR` signed PSBT requests past them. Every input
 //!     must be sizeable: a P2TR input with no Taproot spend metadata or a
 //!     non-CHECKMULTISIG P2WSH input fails the whole request.
 //!   * Amount cap (`BTC_MAX_TOTAL_SATS`) on total input value, not output
@@ -131,4 +131,4 @@ pub fn validate_btc_request(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
