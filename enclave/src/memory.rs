@@ -39,7 +39,9 @@
 //!   full RGB validation keeps its B-trees. By the count of the test, a whole
 //!   burn request with such a consignment fits the heap each worker holds at
 //!   the image limits, with little room left: the enclave holds the decoded
-//!   request, and the validator child the validation. A smaller frame with such
+//!   request, and the validator child the validation. The enclave holds no
+//!   freed frame beside the decoded request, because glibc unmaps it
+//!   ([`check_at_boot`]). A smaller frame with such
 //!   a consignment can take more than its own request bound. rgb-lib's
 //!   validation clones the consignment it decodes, so each list of the clone
 //!   keeps only its length. `MAX_CONSIGNMENT_BYTES` can lower the image value, and
@@ -53,12 +55,11 @@
 //! readable total. The kernel keeps part of the launch value for itself, so
 //! `run-enclave --memory` must give at least [`RUN_ENCLAVE_MEMORY_MIB`].
 //!
-//! Responses from the pinned EVM RPC are outside the model. TLS pins their
-//! sender, and the host cannot change them. The reject
-//! list is the one exception, because the operator sets its length limit: each
-//! request can hold `max_reject_list_entries` entries, and `Limits::check`
-//! counts them in the heap of a burn, in the enclave and its validator child
-//! together.
+//! An EVM RPC response is at most `MAX_EVM_RPC_RESPONSE_BYTES` on the mint
+//! signer and `MAX_BURN_RPC_RESPONSE_BYTES` on the burn signer.
+//! `Limits::check` counts one in the heap of a request. Reject-list entries
+//! are counted apart, in the heap of a burn (enclave and validator child
+//! together).
 //!
 //! The values here are the values of the image. The operator can change the
 //! frame, element and size limits at run time ([`crate::limits`]). A change
@@ -75,6 +76,7 @@
 //! - attestation documents (`attestation_verify::MAX_DOCUMENT_BYTES`),
 //! - fundsOut calldata (`max_funds_out_call_data_bytes`),
 //! - the EVM RPC CA certificate (`MAX_EVM_RPC_CA_DER_BYTES`),
+//! - EVM RPC responses (`EVM_RPC_RESPONSE_CAP`),
 //! - the `SetEndpoints` strings (`MAX_ENDPOINT_STRING_BYTES`),
 //! - an imported mnemonic, on `allow-seed-import` builds only,
 //! - headers (`max_headers_per_submit`).
@@ -173,10 +175,12 @@ pub const fn request_bound(frame: usize) -> usize {
 
 /// Memory the enclave uses with no request in flight. This covers the binary
 /// and its root file system, the SPV header chain, the schema rules, the
-/// replay guards and the request queue. On the burn signer, each validator
-/// child builds its own schema rules ([`VALIDATOR_BASELINE_BYTES`]). The
-/// value is an estimate with headroom. The binary, the root file system and a
-/// mainnet header chain are each well under 200 MiB.
+/// replay guards, the request queue and the forwarder connections (two
+/// threads each, at most `MAX_CONNECTIONS` for each forwarder). On the burn
+/// signer, each validator child builds its own schema rules
+/// ([`VALIDATOR_BASELINE_BYTES`]). The value is an estimate with headroom. The
+/// binary, the root file system and a mainnet header chain are each well
+/// under 200 MiB.
 pub const BASELINE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Usable memory the enclave needs to serve `WORKER_THREADS` largest requests
@@ -288,6 +292,22 @@ pub fn check_at_boot(limits: &Limits, ctx: &BuildContext) -> Result<(), String> 
     check(total_memory_bytes(), limits, ctx)
 }
 
+/// Sets `M_MMAP_THRESHOLD` to [`MMAP_THRESHOLD_BYTES`] and refuses a release
+/// boot when glibc refuses it. glibc marks `mallopt` MT-Unsafe, so `main`
+/// calls this first, before it starts any thread. A no-op without glibc.
+#[allow(unsafe_code)]
+pub fn set_mmap_threshold(ctx: &BuildContext) -> Result<(), String> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: mallopt only sets an allocator parameter, and no other thread runs yet.
+    check_mmap_threshold(
+        unsafe { nix::libc::mallopt(nix::libc::M_MMAP_THRESHOLD, MMAP_THRESHOLD_BYTES) } == 1,
+        ctx,
+    )?;
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = ctx;
+    Ok(())
+}
+
 /// The boot check for a known total. `None` means `/proc/meminfo` could not
 /// be read or has no `MemTotal` line.
 fn check(total: Option<usize>, limits: &Limits, ctx: &BuildContext) -> Result<(), String> {
@@ -387,6 +407,30 @@ fn parse_mem_total(meminfo: &str) -> Option<usize> {
         .parse()
         .ok()?;
     kib.checked_mul(1024)
+}
+
+/// glibc's own default starting threshold, below the smallest frame limit.
+/// A fixed value only stops the threshold from rising, so glibc maps each
+/// buffer of frame size and unmaps it on free.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MMAP_THRESHOLD_BYTES: i32 = 128 * 1024;
+
+/// The check of [`set_mmap_threshold`], given mallopt's result `set`.
+/// Without the fixed threshold, a freed frame can stay resident beside the next request.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn check_mmap_threshold(set: bool, ctx: &BuildContext) -> Result<(), String> {
+    if set {
+        return Ok(());
+    }
+    let problem = format!(
+        "glibc refused an mmap threshold of {MMAP_THRESHOLD_BYTES} bytes, so a freed frame \
+         can stay resident beside the next decoded request"
+    );
+    if ctx.debug_or_test {
+        tracing::warn!("{problem}; continuing in a debug build");
+        return Ok(());
+    }
+    Err(problem)
 }
 
 /// A heap meter for the factor tests. It counts the allocations of the
@@ -545,6 +589,15 @@ mod tests {
         let err = check(None, &image, &mint).unwrap_err();
         assert!(err.contains("total memory unknown"), "{err}");
         assert!(check(Some(1), &image, &build(true)).is_ok());
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn a_refused_mmap_threshold_stops_a_release_boot_only() {
+        assert!(check_mmap_threshold(true, &build(false)).is_ok());
+        let err = check_mmap_threshold(false, &build(false)).unwrap_err();
+        assert!(err.contains("glibc refused an mmap threshold"), "{err}");
+        assert!(check_mmap_threshold(false, &build(true)).is_ok());
     }
 
     /// At boot, the limits in force need what a change to them needs: their

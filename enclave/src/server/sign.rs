@@ -20,7 +20,26 @@ use crate::state::ReplayReservation;
 
 /// Sign one bridge request. Returns the response and the uncommitted replay
 /// reservation.
+///
+/// On the mint signer, the EVM RPC calls end [`crate::conn::RESPONSE_MARGIN`]
+/// before the deadline, leaving time to write the refusal.
 pub(super) fn handle_sign(
+    ctx: &ServerContext,
+    req: SignRequest,
+    deadline: std::time::Instant,
+) -> Result<(EnclaveResponse, Option<ReplayReservation<'_>>)> {
+    #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
+    {
+        let calls_end = deadline
+            .checked_sub(crate::conn::RESPONSE_MARGIN)
+            .unwrap_or(deadline);
+        crate::networks::evm::events::with_calls_ending_by(calls_end, || sign(ctx, req, deadline))
+    }
+    #[cfg(not(all(feature = "rgb-validation", evm_to_rgb)))]
+    sign(ctx, req, deadline)
+}
+
+fn sign(
     ctx: &ServerContext,
     req: SignRequest,
     deadline: std::time::Instant,
@@ -660,6 +679,31 @@ mod early_bridge_checks {
                 Err(EnclaveError::NonceReplay)
             ));
         }
+    }
+
+    /// A stalled deposit RPC ends before the request deadline.
+    #[test]
+    fn a_stalled_deposit_rpc_ends_before_the_request_deadline() {
+        use std::time::{Duration, Instant};
+        let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut ctx = context(&Arc::new(AtomicUsize::new(0)));
+        ctx.launch.get_mut().unwrap().evm_rpc_client =
+            Some(Box::new(crate::test_support::stalled_evm_client(&stalled)));
+        let started = Instant::now();
+        let deadline = started + crate::conn::RESPONSE_MARGIN + Duration::from_millis(500);
+        let err = handle_sign(&ctx, request(), deadline)
+            .map(|(response, _)| response)
+            .unwrap_err();
+        assert!(
+            Instant::now() < deadline,
+            "the refusal came {:?} after the start",
+            started.elapsed()
+        );
+        assert!(
+            err.to_string()
+                .contains("did not end before the request deadline"),
+            "{err}"
+        );
     }
 
     /// The replay key takes the asset from the pin.

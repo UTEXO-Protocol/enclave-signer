@@ -47,17 +47,18 @@ procedure. A sync changes PCR0.
 
 ## Features
 
-The default feature set is empty. A production image has one signer role:
+The default feature set is empty. A production image has one signer role and
+NSM attestation:
 
 ```bash
 # Mint signer (EVM -> RGB)
-cargo build --release -p utexo-bridge-enclave --no-default-features --features vsock,mint-signer
+cargo build --release -p utexo-bridge-enclave --no-default-features --features vsock,kms-recipient,mint-signer
 
 # Burn signer (RGB -> EVM)
-cargo build --release -p utexo-bridge-enclave --no-default-features --features vsock,burn-signer
+cargo build --release -p utexo-bridge-enclave --no-default-features --features vsock,nsm-attestation,burn-signer
 
-# Local TCP dev build (debug profile, seed import allowed)
-cargo build -p utexo-bridge-enclave --no-default-features --features allow-seed-import,mint-signer
+# Local TCP dev build (debug profile, seed import and mock attestation)
+cargo build -p utexo-bridge-enclave --no-default-features --features allow-seed-import,mock-attestation,mint-signer
 ```
 
 | Feature | Implies | Description |
@@ -65,16 +66,22 @@ cargo build -p utexo-bridge-enclave --no-default-features --features allow-seed-
 | `mint-signer` | `rgb-validation`, `kms-persistence` | Signer role: EVM -> RGB only (mint PSBT, `SignBtc`, `SignRightsRefill`). |
 | `burn-signer` | `rgb-validation` | Signer role: RGB -> EVM only (`fundsOut`, gas transaction). |
 | `rgb-validation` | The RGB crates and the EVM client | Consignment validation, the BFA checks, the Bitcoin header chain with the witness inclusion proofs, and the EVM RPC client. Without it the enclave refuses every bridge request. |
-| `kms-persistence` | - | KMS seed generation and recovery with an encrypted copy in S3. Requires `mint-signer`. |
-| `vsock` | - | The vsock listener and forwarders (Linux). |
+| `kms-persistence` | The AWS SDK for KMS | KMS seed generation and recovery with an encrypted copy in S3. Requires `mint-signer`, and `kms-recipient` or `mock-attestation`. |
+| `kms-recipient` | `kms-persistence`, `nsm-attestation`, the CMS and RSA crates | KMS seals the seed to a one-use RSA key in the NSM attestation document. The production mint signer has it. |
+| `nsm-attestation` | The NSM crate | Attestation documents and the enclave's own PCRs from the NSM device (Linux). Every production image has it. Without it and without `mock-attestation`, the enclave cannot attest. |
+| `vsock` | The `vsock` crate | The vsock listener and forwarders (Linux). |
 | `allow-seed-import` | - | Mnemonic and raw-seed import. Dev only. |
-| `mock-attestation` | - | Raw-CBOR attestation with zero PCRs. Dev only. |
+| `mock-attestation` | - | Raw-CBOR attestation with zero PCRs. Dev only. Excludes `nsm-attestation`. |
 | `allow-debug-pcrs` | - | Removes the all-zero PCR rejection from the attestation verifier. Dev only. |
 
 Compile-time guards in `enclave/src/lib.rs`, each checked in CI:
 
 - `rgb-validation` needs exactly one of `mint-signer` and `burn-signer`.
 - `kms-persistence` needs `mint-signer`.
+- `kms-persistence` needs `kms-recipient` or `mock-attestation`.
+- `nsm-attestation` and `mock-attestation` exclude each other.
+- `nsm-attestation` needs a Linux target.
+- A `vsock` build needs `nsm-attestation` or `mock-attestation`.
 - The three dev features do not compile in a release profile.
 
 Do not combine mutually exclusive features with `--all-features`.

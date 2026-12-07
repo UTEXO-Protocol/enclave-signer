@@ -115,27 +115,53 @@ pub const GAS_TX_FEE_PER_GAS_CEILING: u64 = 10_000_000_000;
 /// The highest native value in wei a limit change can allow.
 pub const GAS_TX_VALUE_WEI_CEILING: u64 = 50_000_000_000_000_000;
 
+/// The largest EVM JSON-RPC response body the mint signer reads, in bytes
+/// (`networks::evm::capped_http`).
+pub const MAX_EVM_RPC_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The same for the burn signer: a reject-list page of the image's
+/// `reject_list_page_entries`, or a block of about 3,800 transactions.
+pub const MAX_BURN_RPC_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// Heap per byte of an EVM RPC response, above the measured worst case
+/// (`networks::evm::capped_http::tests`).
+pub(crate) const EVM_RPC_RESPONSE_RATE: u64 = 12;
+
+/// The heap of one EVM RPC response of `bytes`.
+const fn evm_rpc_response_heap_bytes(bytes: usize) -> u64 {
+    EVM_RPC_RESPONSE_RATE * bytes as u64
+}
+
+/// The response bytes of one reject-list entry: four ABI words, in hex.
+const REJECT_LIST_ENTRY_RESPONSE_BYTES: u64 = 4 * 32 * 2;
+
+/// The JSON-RPC envelope and ABI head of a reject-list page, with margin.
+const REJECT_LIST_PAGE_OVERHEAD_BYTES: u64 = 4 * 1024;
+
 limits! {
     /// Socket deadline of one request, from accept
     /// ([`crate::conn::TOTAL_REQUEST_TIMEOUT`]). The parent reads the value in
     /// force and waits longer by its margin (`ENCLAVE_WAIT_MARGIN_SECS` in
     /// `parent/src/grpc_server.rs`), so the enclave still gives up first.
     total_request_timeout_secs: TOTAL_REQUEST_TIMEOUT.as_secs(), 10, 86_400;
-    /// The longest time one socket read or write can block.
+    /// The longest time one read or write on a request socket can block. A
+    /// forwarder also gives this time to a write that moves no byte, and to
+    /// the second direction of a connection after the first has ended
+    /// ([`crate::vsock_forwarder`]).
     io_idle_timeout_secs: IO_IDLE_TIMEOUT.as_secs(), 2, 3_600;
     /// Time for the first bytes of an egress client connection.
     first_bytes_timeout_secs: crate::egress::FIRST_BYTES_TIMEOUT.as_secs(), 1, 3_600;
     /// Time for one EVM JSON-RPC call. Without a timeout, a hung RPC blocks the
     /// worker thread for ever: `block_on` has no deadline, and alloy and reqwest
-    /// set no timeout of their own. The ingress deadline does not cancel this
-    /// work, so a few stalls can hold all the workers. The value of the image
-    /// covers a healthy fetch through loopback, vsock and the RPC.
+    /// set no timeout of their own. A sign request also ends each call before its
+    /// deadline. The image value covers a healthy fetch through loopback, vsock
+    /// and the RPC.
     evm_rpc_timeout_secs: 15, 1, 3_600;
     /// Entries of a reject list. Over this value the enclave refuses each
     /// request that reads the list. The list is append-only, so it cannot get
     /// shorter again. Each page takes one RPC call of the request deadline. At
     /// about a second for each page, the value of the image fits that deadline.
-    max_reject_list_entries: 18_000, 1, 1 << 32;
+    max_reject_list_entries: 10_000, 1, 1 << 32;
     /// Entries in one `entries` call of a reject list. The value of the image
     /// is the page of rgb-lib. The page does not change what the enclave reads.
     reject_list_page_entries: 1_000, 1, 1 << 20;
@@ -223,11 +249,10 @@ impl Limits {
     /// Refuses values outside their range, or that do not fit each other.
     pub fn check(&self) -> Result<(), String> {
         self.check_ranges()?;
-        // The deadline stops the reads and writes of the request socket, but
-        // not the network calls of the enclave, beside the EVM calls that
-        // answer a validator child. So a longer network timeout lets one
-        // stalled call hold a worker past the deadline, and the request loses
-        // its reply. A longer idle timeout never applies.
+        // The deadline stops the request socket and the EVM calls of a sign
+        // request, but no other network call: a longer timeout lets one stalled
+        // call hold a worker past the deadline. A longer idle timeout never
+        // applies.
         for (name, secs) in self.per_call_timeouts() {
             if secs > self.total_request_timeout_secs {
                 return Err(format!(
@@ -257,21 +282,39 @@ impl Limits {
         let consignment =
             self.max_consignment_bytes.min(frame) * DENSE_CONSIGNMENT_RATE_TENTHS / 10;
         let list = self.max_reject_list_entries * REJECT_LIST_ENTRY_BYTES;
-        let request = (3 * frame).max(frame + consignment) + elements + list;
+        // The list grows while the burn reads its next page.
+        let request = (3 * frame).max(frame + consignment)
+            + elements
+            + list
+            + evm_rpc_response_heap_bytes(MAX_BURN_RPC_RESPONSE_BYTES);
         if request > held {
             return Err(format!(
                 "max_consignment_bytes is {} and max_reject_list_entries is {}; a burn with the \
-                 densest consignment and a list at those sizes takes {request} bytes, over the \
-                 {held} bytes of a {frame}-byte frame",
+                 densest consignment, a list at those sizes and an EVM RPC response takes \
+                 {request} bytes, over the {held} bytes of a {frame}-byte frame",
                 self.max_consignment_bytes, self.max_reject_list_entries
             ));
         }
-        let psbts = 2 * self.max_psbt_bytes.min(frame) * DENSE_PSBT_RATE + 3 * frame + elements;
+        // A mint holds its PSBT while it reads the deposit receipt.
+        let psbts = 2 * self.max_psbt_bytes.min(frame) * DENSE_PSBT_RATE
+            + 3 * frame
+            + elements
+            + evm_rpc_response_heap_bytes(MAX_EVM_RPC_RESPONSE_BYTES);
         if psbts > held {
             return Err(format!(
-                "max_psbt_bytes is {}; two dense PSBTs at that size take {psbts} bytes, over the \
-                 {held} bytes of a {frame}-byte frame",
+                "max_psbt_bytes is {}; two dense PSBTs at that size and an EVM RPC response \
+                 take {psbts} bytes, over the {held} bytes of a {frame}-byte frame",
                 self.max_psbt_bytes
+            ));
+        }
+        // Each reject-list page is one EVM RPC response.
+        let page = self.reject_list_page_entries * REJECT_LIST_ENTRY_RESPONSE_BYTES
+            + REJECT_LIST_PAGE_OVERHEAD_BYTES;
+        if page > MAX_BURN_RPC_RESPONSE_BYTES as u64 {
+            return Err(format!(
+                "reject_list_page_entries is {}; a page of that many entries takes {page} \
+                 response bytes, over MAX_BURN_RPC_RESPONSE_BYTES, {MAX_BURN_RPC_RESPONSE_BYTES}",
+                self.reject_list_page_entries
             ));
         }
         Ok(())

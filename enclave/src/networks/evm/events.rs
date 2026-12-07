@@ -824,6 +824,14 @@ pub struct AlloyEvmClient {
     provider: alloy::providers::RootProvider,
 }
 
+/// Time to open a connection to the EVM RPC: TCP to the forwarder, then the TLS
+/// handshake through the host. The call timeout does not end every connect:
+/// when a call gets another connection first, the HTTP client finishes the
+/// connect it started on its own. A host that accepts and never answers would
+/// then hold that connection, and its place in the forwarder
+/// (`MAX_CONNECTIONS` of `vsock_forwarder.rs`), for good.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl AlloyEvmClient {
     /// Builds a client that ends TLS inside the enclave. It trusts only the
     /// pinned CA, checks the certificate against the pinned host, and sends
@@ -843,6 +851,7 @@ impl AlloyEvmClient {
             // Only the pinned host can redirect. It could still point at a
             // peer the CA never certified.
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .map_err(err)?;
         let mut url: reqwest::Url = format!("https://{}:{}/", tls.host, tls.tls_port)
@@ -852,9 +861,12 @@ impl AlloyEvmClient {
             })?;
         // Change only the path; never allow credentials to change the TLS authority.
         url.set_path(&tls.path);
+        let transport = crate::networks::evm::capped_http::CappedHttp::new(client, url);
         Ok(Self {
             runtime: Self::runtime()?,
-            provider: alloy::providers::ProviderBuilder::default().connect_reqwest(client, url),
+            provider: alloy::providers::RootProvider::new(
+                alloy::rpc::client::ClientBuilder::default().transport(transport, false),
+            ),
         })
     }
 
@@ -928,10 +940,17 @@ impl EvmReceiptProvider for AlloyEvmClient {
                     ))
                 })
             })?
-            .map_err(|_| {
-                EnclaveError::CrossCheck(
-                    "evm-rpc: eth_getTransactionReceipt failed (RPC error details redacted)".into(),
-                )
+            .map_err(|e| {
+                // Transport errors may hold the RPC URL and key; the size
+                // refusal does not.
+                let detail = if super::capped_http::is_too_large(&e) {
+                    super::capped_http::RESPONSE_TOO_LARGE
+                } else {
+                    "RPC error details redacted"
+                };
+                EnclaveError::CrossCheck(format!(
+                    "evm-rpc: eth_getTransactionReceipt failed ({detail})"
+                ))
             })?;
         receipt.map(map_alloy_receipt).transpose()
     }
@@ -1013,7 +1032,7 @@ impl EvmReceiptProvider for AlloyEvmClient {
 /// Fails closed on a missing `block_number` or `block_hash`: both are required
 /// to establish canonical inclusion below the configured finality head. An
 /// identity field never defaults to zero for a pending or malformed receipt.
-fn map_alloy_receipt(r: alloy::rpc::types::TransactionReceipt) -> Result<ReceiptData> {
+pub(crate) fn map_alloy_receipt(r: alloy::rpc::types::TransactionReceipt) -> Result<ReceiptData> {
     let logs = r
         .inner
         .logs()

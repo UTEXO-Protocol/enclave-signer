@@ -204,14 +204,28 @@ fn the_size_limits_must_fit_the_heap_of_a_frame() {
 /// takes a smaller consignment or a larger frame budget.
 #[test]
 fn a_long_reject_list_must_fit_the_heap_of_a_frame() {
-    apply_to_defaults(|l| l.max_reject_list_entries = 18_300).unwrap();
-    let err = apply_to_defaults(|l| l.max_reject_list_entries = 18_400).unwrap_err();
-    assert!(err.contains("max_reject_list_entries is 18400"), "{err}");
+    apply_to_defaults(|l| l.max_reject_list_entries = 10_400).unwrap();
+    let err = apply_to_defaults(|l| l.max_reject_list_entries = 10_500).unwrap_err();
+    assert!(err.contains("max_reject_list_entries is 10500"), "{err}");
     apply_to_defaults(|l| {
-        l.max_reject_list_entries = 80_000;
+        l.max_reject_list_entries = 70_000;
         l.max_consignment_bytes = 10_000_000;
     })
     .unwrap();
+}
+
+/// A reject-list page must fit one EVM RPC response.
+#[test]
+fn a_reject_list_page_must_fit_one_rpc_response() {
+    let fits = (MAX_BURN_RPC_RESPONSE_BYTES as u64 - REJECT_LIST_PAGE_OVERHEAD_BYTES)
+        / REJECT_LIST_ENTRY_RESPONSE_BYTES;
+    assert!(Limits::DEFAULTS.reject_list_page_entries <= fits);
+    apply_to_defaults(|l| l.reject_list_page_entries = fits).unwrap();
+    let err = apply_to_defaults(|l| l.reject_list_page_entries = fits + 1).unwrap_err();
+    assert!(
+        err.contains(&format!("reject_list_page_entries is {}", fits + 1)),
+        "{err}"
+    );
 }
 
 /// An entry outlives the request that made it.
