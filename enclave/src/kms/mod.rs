@@ -31,7 +31,7 @@ use bitcoin::Network;
 #[cfg(feature = "kms-recipient")]
 use rsa::pkcs8::EncodePublicKey;
 #[cfg(feature = "kms-recipient")]
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -482,7 +482,7 @@ impl KmsClient {
 
     #[cfg(feature = "kms-recipient")]
     fn recipient(&self) -> Result<Recipient> {
-        let key = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, RECIPIENT_RSA_BITS)
+        let key = PrivateKey::new(&mut getrandom::SysRng, RECIPIENT_RSA_BITS)
             .map_err(|_| custody(CustodyFailure::Internal))?;
         Recipient::new(key)
     }
@@ -539,15 +539,15 @@ fn https_client() -> Result<SharedHttpClient> {
 /// with its public key. Dropped with the call.
 #[cfg(feature = "kms-recipient")]
 struct Recipient {
-    key: RsaPrivateKey,
+    key: PrivateKey,
     info: RecipientInfo,
 }
 
 #[cfg(feature = "kms-recipient")]
 impl Recipient {
-    fn new(key: RsaPrivateKey) -> Result<Self> {
+    fn new(key: PrivateKey) -> Result<Self> {
         let public_key = key
-            .to_public_key()
+            .as_public_key()
             .to_public_key_der()
             .map_err(|_| custody(CustodyFailure::Internal))?;
         let mut nonce = [0u8; 32];

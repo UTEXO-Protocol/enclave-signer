@@ -5,6 +5,7 @@
 
 use aes::cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
 use cms::cert::x509::der::asn1::{OctetString, SetOfVec};
+use cms::cert::x509::der::oid::{db::rfc5912, AssociatedOid, ObjectIdentifier};
 use cms::cert::x509::der::{Any, Decode, Encode};
 use cms::cert::x509::ext::pkix::SubjectKeyIdentifier;
 use cms::cert::x509::spki::AlgorithmIdentifierOwned;
@@ -13,34 +14,39 @@ use cms::enveloped_data::{
     EncryptedContentInfo, EnvelopedData, KeyTransRecipientInfo, RecipientIdentifier, RecipientInfo,
     RecipientInfos,
 };
-use rsa::pkcs1::RsaOaepParams;
+use pkcs1::RsaOaepParams;
 use rsa::sha2::Sha256;
-use rsa::{Oaep, RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 
 use super::super::recipient::{
     open_envelope, ID_AES_256_CBC, ID_DATA, ID_ENVELOPED_DATA, ID_RSAES_OAEP, MAX_ENVELOPE_BYTES,
 };
 use super::*;
 
+/// SHA-256 identifier for the CMS encoder's ASN.1 types.
+struct Sha256Oid;
+
+impl AssociatedOid for Sha256Oid {
+    const OID: ObjectIdentifier = rfc5912::ID_SHA_256;
+}
+
 /// Key generation is slow, so the tests share one key.
-fn recipient_key() -> RsaPrivateKey {
+fn recipient_key() -> PrivateKey {
     use std::sync::OnceLock;
-    static KEY: OnceLock<RsaPrivateKey> = OnceLock::new();
-    KEY.get_or_init(|| RsaPrivateKey::new(&mut rsa::rand_core::OsRng, RECIPIENT_RSA_BITS).unwrap())
+    static KEY: OnceLock<PrivateKey> = OnceLock::new();
+    KEY.get_or_init(|| PrivateKey::new(&mut getrandom::SysRng, RECIPIENT_RSA_BITS).unwrap())
         .clone()
 }
 
 /// Seal `plaintext` to `public_key` the way KMS does for a Recipient.
-fn seal(public_key: &RsaPublicKey, plaintext: &[u8]) -> Vec<u8> {
+fn seal(public_key: &PublicKey, plaintext: &[u8]) -> Vec<u8> {
     let mut cek = [0u8; 32];
     let mut iv = [0u8; 16];
     getrandom::fill(&mut cek).unwrap();
     getrandom::fill(&mut iv).unwrap();
     let ciphertext = cbc::Encryptor::<aes::Aes256>::new(&cek.into(), &iv.into())
         .encrypt_padded_vec::<Pkcs7>(plaintext);
-    let wrapped_key = public_key
-        .encrypt(&mut rsa::rand_core::OsRng, Oaep::new::<Sha256>(), &cek)
-        .unwrap();
+    let wrapped_key = public_key.oaep_encrypt::<Sha256>(&cek).unwrap();
     let ktri = KeyTransRecipientInfo {
         version: CmsVersion::V2,
         rid: RecipientIdentifier::SubjectKeyIdentifier(SubjectKeyIdentifier(
@@ -48,7 +54,7 @@ fn seal(public_key: &RsaPublicKey, plaintext: &[u8]) -> Vec<u8> {
         )),
         key_enc_alg: AlgorithmIdentifierOwned {
             oid: ID_RSAES_OAEP,
-            parameters: Some(Any::encode_from(&RsaOaepParams::new::<Sha256>()).unwrap()),
+            parameters: Some(Any::encode_from(&RsaOaepParams::new::<Sha256Oid>()).unwrap()),
         },
         enc_key: OctetString::new(wrapped_key).unwrap(),
     };
@@ -86,7 +92,7 @@ fn recipient_envelope_round_trips_and_rejects_every_deviation() {
     assert_eq!(open_envelope(&key, &envelope).unwrap().as_slice(), &seed);
 
     // A different recipient key: the OAEP unwrap fails closed.
-    let other = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, RECIPIENT_RSA_BITS).unwrap();
+    let other = PrivateKey::new(&mut getrandom::SysRng, RECIPIENT_RSA_BITS).unwrap();
     assert!(open_envelope(&other, &envelope).is_err());
 
     // Bounds and framing.
