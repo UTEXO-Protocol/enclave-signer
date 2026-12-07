@@ -795,13 +795,8 @@ def gid_of(group):
     return users.get('gids', {}).get(group, 986 if group == 'ne' else 999)
 if name == 'uname' and args == ['-m']:
     print(os.environ.get('TEST_ARCH', 'x86_64'))
-elif name == 'uname' and args == ['-r']:
-    print(os.environ.get('TEST_KERNEL', '7.0.0-1018-aws'))
 elif name == 'systemd-run':
     sys.exit(0 if args == ['--expand-environment=no', '--version'] else 1)
-elif name == 'dpkg-query':
-    print(os.environ.get('TEST_PACKAGES', 'ii  linux-aws\\nii  linux-headers-aws\\nii  linux-image-7.0.0-1018-aws\\n'
-                         'ii  linux-image-aws\\nun  linux-image\\nii  linux-libc-dev\\nrc  linux-tools-aws'))
 elif name == 'id':
     if args == ['-u']: print(os.environ.get('TEST_UID', '0'))
     elif args[0] == '-nG':
@@ -878,7 +873,7 @@ users_file.write_text(json.dumps(users))
         stub.chmod(0o755)
         for name in ('id', 'uname', 'getent', 'groupadd', 'useradd', 'usermod', 'gpasswd', 'install',
                      'systemctl', 'systemd-run', 'guard-check', 'stat', 'journalctl', 'udevadm', 'systemd-tmpfiles',
-                     'access-check', 'dpkg-query', 'apt-mark'):
+                     'access-check'):
             (self.bin / name).symlink_to(stub)
         prefix = f'{self.root}/'
         text = PREP.read_text()
@@ -996,27 +991,6 @@ users_file.write_text(json.dumps(users))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('ERROR: the vsock guard failed in this boot: ' + first + '\n', result.stdout)
         self.assertNotIn('reboot', result.stdout.lower())
-
-    def test_the_kernel_packages_of_the_running_flavour_go_on_hold_before_the_guard(self):
-        result = self.run_prep()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls_of('apt-mark'), [['hold', 'linux-aws', 'linux-headers-aws', 'linux-image-aws']])
-        calls = self.ordered_calls('apt-mark', 'systemctl')
-        self.assertLess(calls.index(['apt-mark', 'hold', 'linux-aws', 'linux-headers-aws', 'linux-image-aws']),
-                        calls.index(['systemctl', 'enable', 'utexo-vsock-guard.service']))
-        for kernel, packages in (('7.0.0-1018-generic', ''), ('7.0.0-1018-aws', 'un  linux-aws')):
-            with self.subTest(kernel=kernel):
-                self.setUp()
-                result = self.run_prep(TEST_KERNEL=kernel, TEST_PACKAGES=packages)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(self.calls_of('apt-mark'), [])
-                self.assertIn('no kernel package of the flavour', result.stdout)
-
-    def test_a_kernel_release_without_a_flavour_is_refused_before_the_guard(self):
-        result = self.run_prep(TEST_KERNEL='7.0.0')
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('cannot read the kernel flavour of 7.0.0', result.stdout)
-        self.assertNotIn(['enable', 'utexo-vsock-guard.service'], self.calls_of('systemctl'))
 
     def test_a_guard_pinned_at_another_path_needs_a_reboot(self):
         legacy = self.root / 'sys/fs/bpf/utexo-vsock/link'

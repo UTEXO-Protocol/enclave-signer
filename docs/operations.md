@@ -365,22 +365,6 @@ follows a link there and makes its target writable by all users.
 `deploy/verify-identity.sh` runs as root, and runs nitro-cli and the CLI as
 `utexo` itself.
 
-### Kernel updates
-
-The guard reads the BTF of the running kernel. On a kernel whose BTF its
-loader cannot read, the guard does not load at boot: no vsock unit starts and
-only root can log in. `host-prep-vsock.sh` puts the installed kernel packages
-of the running flavour on hold, so `unattended-upgrades` installs no new
-kernel. Change the kernel on one host at a time. As before the first reboot,
-make sure that each signer of the host can get its seed again.
-
-1. Run `apt-mark unhold` for the held kernel packages, and upgrade them.
-2. Reboot, and check that `/usr/local/lib/utexo/vsock-guard check` passes.
-3. Run `bash deploy/host-prep-vsock.sh`, which puts the new packages on hold.
-   Then deploy and verify one CID at a time as described in [Vsock access](#vsock-access).
-
-Go to the next host only when this one passes.
-
 ## Launch check
 
 `utexo-enclave-ctl.sh start` runs `set-endpoints` and then

@@ -21,7 +21,6 @@
 #   user, utexo.slice, a sandbox, and a wait until each listens on its vsock port;
 # - lets users other than root log in only after the guard check passes;
 # - masks and stops sshd-vsock.socket, an SSH server on vsock that systemd can add;
-# - holds the kernel packages, so that a kernel update is a planned step;
 # - enables the guard. A process keeps a vsock socket that it opened before the
 #   guard, so the guard attaches only at boot. After a boot with the guard, the
 #   script checks it and restarts the running proxies.
@@ -917,22 +916,6 @@ for allowlist in /etc/nitro_enclaves/vsock-proxy-evmrpc.yaml /etc/nitro_enclaves
 done
 
 # --- 4. guard and proxies ----------------------------------------------------
-# The guard reads the BTF of the running kernel, and a kernel whose BTF it cannot
-# read stops it at boot. Hold the kernel packages: the kernel changes only by the
-# steps of docs/operations.md (Kernel updates).
-FLAVOUR="$(uname -r | sed -E 's/^[0-9.]+-[0-9]+-//')"
-[[ "$FLAVOUR" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { log "ERROR: cannot read the kernel flavour of $(uname -r)"; exit 1; }
-KERNEL_PACKAGES="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'linux-*' | awk -v flavour="$FLAVOUR" \
-  '$1 == "ii" && $2 ~ ("^linux-((image|headers|modules-extra|tools|cloud-tools)-)?" flavour "$") { print $2 }')" || {
-  log "ERROR: cannot read the installed kernel packages"; exit 1
-}
-if [ -n "$KERNEL_PACKAGES" ]; then
-  # shellcheck disable=SC2086 # one package name per word
-  apt-mark hold $KERNEL_PACKAGES >/dev/null
-  log "kernel packages on hold: ${KERNEL_PACKAGES//$'\n'/ }"
-else
-  log "no kernel package of the flavour $FLAVOUR to hold"
-fi
 systemctl daemon-reload
 systemctl enable utexo-vsock-guard.service
 # The guard has this pin only after a boot with it: a first guard attaches only at boot.
