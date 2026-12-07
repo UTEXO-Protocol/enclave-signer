@@ -8,7 +8,7 @@ the deploy script are in [operations.md](operations.md).
 |------|--------|--------------|-----------|
 | [Image settings](#image-settings) | The image recipe, as `ENV` | A new image | PCR0. The attested policy also commits some of them. |
 | [Launch values](#launch-values) | The operator, once per boot (`SetEndpoints`) | A new launch | A `Production` policy commits the public ones. PCR0 does not. |
-| [Runtime limits](runtime-limits.md) | The operator, at any time (`limits set`) | The next request | Nothing. They only refuse or delay work. |
+| [Runtime limits](runtime-limits.md) | The operator, at any time (`limits set`) | See [Commands](runtime-limits.md#commands) | Nothing. They refuse or delay work, and the gas-transaction bounds also set what one gas transaction may spend, up to their image ceilings. |
 | [Parent settings](#parent-settings) | The environment of the parent | A parent restart | Nothing. The parent is not trusted. |
 
 A Nitro enclave takes no environment from the host. So an image setting

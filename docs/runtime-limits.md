@@ -4,7 +4,10 @@ The enclave has time, memory and size limits. The operator can change them on a
 running enclave. A change needs no new image, so the PCR values and the keys do
 not change.
 
-Each limit only sets when the enclave refuses a request, or how long it waits.
+Each limit sets when the enclave refuses a request, or how long it waits. The
+three bounds of a gas transaction are the exception: they also set how much one
+signed gas transaction may spend, up to ceilings that the image fixes (see
+[What the attestation shows](#what-the-attestation-shows)).
 The safety rules stay in the image (see
 [What stays in the image](#what-stays-in-the-image)). The gas limit of a gas
 transaction is a limit too: it decides how many deposits a release can cite,
@@ -42,7 +45,8 @@ values. `limits set --reset` goes back to the image values first. `limits reset`
 goes back to the image values. Each command prints the table of `limits show`.
 
 The next request uses the new values. A request that is in progress reads each
-limit when it needs it, so a change can reach it between two steps. A forwarder
+limit when it needs it, so a change can reach it between two steps. The
+enclave does not check values from two sets against each other. A forwarder
 connection keeps the `io_idle_timeout_secs` it started with, and a new
 connection uses the new value. Change the limits when the enclave is idle.
 
@@ -68,7 +72,9 @@ the timeouts above the enclave first ([The parent](#the-parent)).
 `set-endpoints`. The file is optional: with no file, the launch sends nothing and
 logs nothing. The enclave unit runs as `ubuntu`, so that user must be able to read
 the file. If the launch cannot read the file, or the enclave refuses it, the launch
-logs this and continues, and the enclave keeps the image values. A line that names
+logs this and continues, and the enclave keeps the image values. For the bounds
+of a gas transaction an image value can be higher than the value the file asks
+for, so a gas transaction can then spend more than the file allows. A line that names
 a limit reserved in the schema (`max_rgb_lib_ms`, `max_witness_check_cost`,
 `max_bundle_id_cost`, `max_reject_walk_cost`) sets nothing: the CLI skips it with a
 note, and the other lines apply.
@@ -102,7 +108,7 @@ checks them at launch.
 | `mint_max_inputs` | 16 | 1 | 2^20 | Inputs of a mint transaction, before the enclave decodes a fascia. |
 | `mint_max_outputs` | 16 | 1 | 2^20 | Outputs of a mint transaction, before the enclave decodes a fascia. |
 | `gas_tx_max_gas_limit` | 3000000 | 21000 | 32000000 | The highest `gasLimit` of a gas transaction ([burn flow](burn-flow.md), G4). A release pays gas for each deposit that it cites, so a burn with a long mint ancestry needs a higher value. |
-| `gas_tx_max_fee_per_gas` | 1000000000 | 1 | 10000000000 | The highest fee in wei for each unit of gas of a gas transaction: `maxFeePerGas`, `maxPriorityFeePerGas` and the legacy `gasPrice` ([burn flow](burn-flow.md), G4). When the gas price of the chain is above it, the gas key signs nothing. |
+| `gas_tx_max_fee_per_gas` | 1000000000 | 1 | 10000000000 | The highest fee in wei for each unit of gas of a gas transaction: `maxFeePerGas`, `maxPriorityFeePerGas` and the legacy `gasPrice` ([burn flow](burn-flow.md), G4). A block can include the transaction only while its base fee is at or below this fee, so while the base fee is above it the signed transaction waits until the base fee falls. |
 | `gas_tx_max_value_wei` | 5000000000000000 | 1 | 50000000000000000 | The highest native value in wei of a gas transaction ([burn flow](burn-flow.md), G6). Only `lzFundsOutCall` carries a value: the LayerZero fee. |
 
 The image env can set the image value of `max_consignment_bytes`, to a lower
@@ -242,8 +248,9 @@ host deploy. The release workflow does not forward the profile overrides.
 ## What the attestation shows
 
 The attestation does not cover these values. Two enclaves with the same PCR values
-can have different limits. Anyone who can reach the enclave from the parent
-instance can change them. The gRPC service of the parent does not expose
+can have different limits. With `vsock`, a caller on the parent instance can
+change them. Without it, a caller who can reach `ENCLAVE_LISTEN_ADDR` can
+change them. The enclave accepts `SetLimits` in every phase. The gRPC service of the parent does not expose
 `SetLimits`, so a gRPC client cannot change them.
 
 The image fixes the range of every limit, and PCR0 measures it. For the three
