@@ -398,6 +398,25 @@ fn install_cloning_secret(
     Ok(())
 }
 
+/// Refuses a release build whose clock sync did not start: `started` is the
+/// result of `clocksync::start`. SPV freshness, release deadlines and
+/// certificate validity read the wall clock, and without the sync it is the
+/// boot clock, which drifts. `main` panics on the refusal. A dev build runs
+/// without the PTP device, so it logs the error and goes on.
+pub fn check_clock(ctx: &BuildContext, started: Result<(), String>) -> Result<(), String> {
+    let Err(e) = started else {
+        return Ok(());
+    };
+    if ctx.debug_or_test {
+        tracing::warn!(error = %e, "the clock sync did not start");
+        return Ok(());
+    }
+    Err(format!(
+        "{e}; refusing to boot. A release build keeps its clock on the hypervisor PTP clock, \
+         so the enclave kernel must expose the PTP device."
+    ))
+}
+
 /// Refuses the TCP listener in a release build: a signer image listens on
 /// vsock only. `main` panics on the refusal.
 pub fn check_tcp_listener(ctx: &BuildContext) -> Result<(), String> {
@@ -699,7 +718,7 @@ mod tests {
 
 #[cfg(test)]
 mod release_refusal_tests {
-    use super::{check_tcp_listener, install_cloning_secret};
+    use super::{check_clock, check_tcp_listener, install_cloning_secret};
     use crate::policy::BuildContext;
     use crate::state::EnclaveState;
     use std::ffi::OsString;
@@ -790,6 +809,18 @@ mod release_refusal_tests {
             .unwrap_err();
         assert!(err.contains("not valid UTF-8"), "{err}");
         assert!(!has_secret(&state));
+    }
+
+    #[test]
+    fn only_a_dev_build_runs_without_clock_sync() {
+        for debug_or_test in [true, false] {
+            check_clock(&build(debug_or_test), Ok(())).unwrap();
+        }
+        let failed = || Err("the first copy of the PTP clock failed: open /dev/ptp0".to_string());
+        check_clock(&build(true), failed()).unwrap();
+        let err = check_clock(&build(false), failed()).unwrap_err();
+        assert!(err.contains("/dev/ptp0"), "{err}");
+        assert!(err.contains("refusing to boot"), "{err}");
     }
 
     #[test]

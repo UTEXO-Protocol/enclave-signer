@@ -481,7 +481,8 @@ signer, not the enclave process, so it removes no key
   signer on a new image cannot clone from an enclave of the old image: it
   starts from a new seed.
 - New launch values need a new launch of the same EIF. The PCR allowlists do
-  not change.
+  not change. On a mint signer a new EVM RPC host or CA also needs a
+  [re-encrypted seed](kms-persistence.md#re-encrypt-a-seed-under-another-context).
 
 Follow [rollback and identity continuity](role-rollout.md#rollback-and-identity-continuity)
 for verifier/KMS approvals, retained burn donors and registration transitions.

@@ -38,6 +38,7 @@ stateDiagram-v2
         Re-initialization from Active returns AlreadyInitialized.
         An upgrade starts a new enclave process.
         Mint signers can recover the existing KMS seed if the
-        KMS policy permits the new image. Peer cloning needs matching PCRs.
+        KMS policy permits the new image and the encryption
+        context of its launch. Peer cloning needs matching PCRs.
     end note
 ```

@@ -1182,6 +1182,38 @@ fn a_stalled_call_ends_at_the_timeout_in_force() {
     );
 }
 
+/// A host that takes the connection and never answers the TLS handshake: the
+/// connect ends at `CONNECT_TIMEOUT`, before the call timeout, and the client
+/// closes the connection.
+#[test]
+fn a_connect_that_the_host_never_answers_ends_at_the_connect_timeout() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = crate::test_support::stalled_evm_client(&stalled);
+    let rpc_timeout = Duration::from_secs(crate::limits::get().evm_rpc_timeout_secs);
+    assert!(CONNECT_TIMEOUT < rpc_timeout);
+
+    let started = Instant::now();
+    let err = client.get_chain_id().unwrap_err().to_string();
+    assert!(err.contains("eth_chainId failed"), "{err}");
+    assert!(
+        started.elapsed() >= CONNECT_TIMEOUT,
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(started.elapsed() < rpc_timeout, "{:?}", started.elapsed());
+
+    // The host side reads the ClientHello and then the close of the client.
+    let mut at_host = stalled.accept().unwrap().0;
+    at_host
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut hello = Vec::new();
+    at_host.read_to_end(&mut hello).unwrap();
+    assert!(!hello.is_empty());
+}
+
 /// A call ends at the end of the calls of its thread when that comes before
 /// the RPC timeout, as a request out of time with code 1. Otherwise, and
 /// after the scope, the RPC timeout holds.

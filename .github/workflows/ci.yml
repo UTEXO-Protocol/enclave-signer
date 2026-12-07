@@ -234,7 +234,8 @@ jobs:
           for module in kms::tests::envelope:: kms::ber::; do
             grep -q "^test $module.* \.\.\. ok$" test.txt || { echo "::error::$module ran no test"; exit 1; }
           done
-          awk '/^test result:/ { n += $4 } END { if (n < 10) { print "::error::expected at least 10 VSOCK and KMS Recipient tests, ran " n; exit 1 } }' test.log
+          vsock=$(grep -cE "^test (vsock_forwarder::|.*vsock_connect_rejects_expired_deadline_before_opening_a_socket).* \.\.\. ok$" test.txt)
+          [ "$vsock" -eq 9 ] || { echo "::error::expected 9 VSOCK tests, ran $vsock"; exit 1; }
 
       # The mint build without `vsock` and without the test-only features: the
       # public-Signet tests, and the mint requests over the wire in that build.

@@ -824,6 +824,14 @@ pub struct AlloyEvmClient {
     provider: alloy::providers::RootProvider,
 }
 
+/// Time to open a connection to the EVM RPC: TCP to the forwarder, then the TLS
+/// handshake through the host. The call timeout does not end every connect:
+/// when a call gets another connection first, the HTTP client finishes the
+/// connect it started on its own. A host that accepts and never answers would
+/// then hold that connection, and its place in the forwarder
+/// (`MAX_CONNECTIONS` of `vsock_forwarder.rs`), for good.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl AlloyEvmClient {
     /// Builds a client that ends TLS inside the enclave. It trusts only the
     /// pinned CA, checks the certificate against the pinned host, and sends
@@ -843,6 +851,7 @@ impl AlloyEvmClient {
             // Only the pinned host can redirect. It could still point at a
             // peer the CA never certified.
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .map_err(err)?;
         let mut url: reqwest::Url = format!("https://{}:{}/", tls.host, tls.tls_port)

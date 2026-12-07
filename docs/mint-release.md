@@ -18,9 +18,11 @@ Deploying an enclave clears its in-memory keys.
 2. Provision a dedicated symmetric KMS key, protected seed bucket in the same
    region, and an EC2 instance role using the [KMS policy requirements](kms-persistence.md#aws-permissions).
    Scope storage permissions to this signer. Require recipient attestation and
-   the exact context (`application`, `flow`, `seed_id`, `bitcoin_network`).
+   the exact context (`application`, `flow`, `seed_id`, `bitcoin_network`,
+   `evm_rpc_host`, `evm_rpc_ca_sha256`).
    `GenerateDataKey` is allowed only during first bootstrap; recovery needs
-   `Decrypt`. Preserve S3 versions and reject overwrite/unconditional writes.
+   `Decrypt`. Preserve S3 versions and reject overwrite/unconditional writes by the
+   signer role.
    No deploy script changes these policies.
 3. Configure IMDSv2, HTTPS egress to KMS/S3, Nitro capacity, RPC proxies/CA,
    per-CID mTLS certificates and ACLs, and prepare vsock access
@@ -110,10 +112,13 @@ After launch verification, invoke `init` to recover and attest the same identity
 A failed KMS call, absent object or wrong address must never trigger fresh init.
 
 For a new Mint image, approve its PCRs in the key policy/verifiers first. Preserve
-the key ARN, seed id, network, storage object and approved identity. Rollback
-requires retained compatible artifacts and permitted old PCRs, followed by
-recovery of the same identity. No automatic rollback or traffic activation is
-performed. A Burn image upgrade has a different identity lifecycle; follow
+the key ARN, seed id, network, EVM RPC host and CA, storage object and approved
+identity. Rollback requires retained compatible artifacts and permitted old
+PCRs, followed by recovery of the same identity. To change the RPC host or CA,
+or to deploy an image that requires different context fields, follow the
+[seed re-encryption and rollback procedure](kms-persistence.md#re-encrypt-a-seed-under-another-context).
+The operator controls rollback and traffic activation.
+A Burn image upgrade has a different identity lifecycle; follow
 [restart and upgrade](operations.md#restart-and-upgrade), not the Mint procedure.
 
 ## Isolated validation before using working Stage
