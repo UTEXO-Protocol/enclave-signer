@@ -86,7 +86,24 @@ pub struct BurnTarget {
 ///
 /// High 12 bytes zero => V0, and no record is allowed. Otherwise the record is
 /// required, its version must be known, and its hash must equal `reason`.
+/// A zero account is refused in each version: the last 20 bytes of the
+/// padded recipient, which the Bridge and a LayerZero OFT pay. The Bridge
+/// reverts a release to it. The adapter checks only the whole word, so a TRON
+/// recipient (`0x41` and 20 zero bytes) would reach the zero account.
 pub fn resolve(
+    reason: &[u8; HASH_LEN],
+    record: Option<&BurnDestinationRecord>,
+) -> Result<BurnTarget> {
+    let target = resolve_version(reason, record)?;
+    if target.recipient[HASH_LEN - ADDRESS_LEN..] == [0u8; ADDRESS_LEN] {
+        return Err(EnclaveError::CrossCheck(
+            "burn names a zero account as recipient".into(),
+        ));
+    }
+    Ok(target)
+}
+
+fn resolve_version(
     reason: &[u8; HASH_LEN],
     record: Option<&BurnDestinationRecord>,
 ) -> Result<BurnTarget> {

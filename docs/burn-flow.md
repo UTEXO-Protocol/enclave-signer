@@ -372,6 +372,10 @@ Both routes (`fundsOut` and `lzFundsOut`), in this order:
     `dstEid != 0` means the LayerZero route: the calldata `dstEid` must equal
     it, and the left-padded record `recipient` must equal the LayerZero
     `recipient`.
+  - In both versions the account, the last 20 bytes of the recipient
+    left-padded to one word, must not be zero. The Bridge reverts a release
+    to it. The LayerZero adapter checks only the whole word, so a TRON
+    recipient of `0x41` and 20 zero bytes would pay the zero account.
 - **B5.9** Settlement: `settlementData` is
   `abi.encode(bytes32[] operationIds)`. It must be canonical. The ids must be
   in strictly ascending order, so no id repeats. They must equal, as a set,

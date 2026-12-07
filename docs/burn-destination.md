@@ -84,6 +84,12 @@ when the list is empty. A direct release has no `dstEid` and needs no pair.
 The list is not in the attested policy. A new network needs a new list in
 `SetEndpoints`, not a new image.
 
+In both versions the enclave refuses a burn whose account is zero: the last
+20 bytes of the recipient, left-padded to 32 bytes. That is the address the
+Bridge or the destination OFT pays. It covers an all-zero V0 burn reason, an
+all-zero V1 recipient of any length, and a TRON recipient of `0x41` and 20
+zero bytes. Such a burn can never be released, so a wallet must not make it.
+
 A V0 burn names no chain, so it is released on the direct route only, and its
 request must carry no record.
 
