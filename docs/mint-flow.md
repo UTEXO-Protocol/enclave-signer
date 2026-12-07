@@ -313,11 +313,12 @@ rules around it are the enclave's.
   input of the enclave. rgb-lib adds the fee input when the UTXO of the
   right is too small for the fee and, for a witness mint,
   `MINT_WITNESS_SAT`. This rule counts the inputs only: the enclave does not
-  see the RGB state on the fee input, so a hostile host can name a Colored
-  UTXO that carries state, such as a right, and that state is lost (accepted
-  residual, as for a refill in section 8). No rate limit applies: each such
-  mint needs a real deposit (M6), and a mint already uses up one right per
-  deposit, so a fee input at most doubles the rights a deposit uses up.
+  see the RGB state on the fee input. A hostile host can name any Colored
+  UTXO of the enclave as the fee input, and the state on it that the mint
+  does not move is lost. One UTXO can hold more than one right, so one mint
+  can destroy several (accepted residual,
+  [tee-spec](tee-spec.md#10-known-limits), Spent state). No rate limit
+  applies: each such mint needs a real deposit (M6).
 - **Fee**:
   - not more than `MAX_FEE_SATS`;
   - not more than `MAX_FEE_RATE_SAT_VB` over the unsigned size, which the
@@ -557,10 +558,11 @@ What a refill does not check, and why that is safe:
 - **Spent state (accepted residual).** The mint signer does not see which
   RGB state an input holds. A hostile host can make it sign a refill whose
   inputs are any Colored UTXOs of the enclave (RR0, RR10). The state on them
-  that the refill does not move is lost, such as a right on the fee input or
-  state the wallet holds only once. The number of rights does not fall: the
-  refill closes one right and makes at least `MIN_REFILL_RIGHTS` (RR7, RR8),
-  each on its own output. The host cannot take a right:
+  that the refill does not move is lost, such as rights on the fee input or
+  state the wallet holds only once. The refill closes one right and makes at
+  least `MIN_REFILL_RIGHTS` (RR7, RR8), each on its own output, but the fee
+  input can hold several rights ([tee-spec](tee-spec.md#10-known-limits),
+  Spent state). The host cannot take a right:
   every new right is the enclave's (RR9) and every sat stays (RR12). What
   the host can drain is the free Colored UTXOs, one per refill, and their
   sats as fees. A mint whose right cannot pay its fee alone needs one of

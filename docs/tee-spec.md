@@ -772,15 +772,19 @@ deployed.
   holds. A compromised host can make it sign a mint or a refill that spends a
   Colored UTXO of the enclave with other state, such as a right, without
   moving that state or moving less than the UTXO holds, and that state is
-  lost. It cannot take state of the pinned contract: a mint may move it only
-  to a Colored output of the enclave (M9). State of another contract it can
+  lost. A mint may spend one such UTXO as its fee input (F7) and a refill
+  one beside its right (RR0). One UTXO can hold more than one right, so one
+  mint or refill can destroy several; each such mint needs a real deposit
+  (M6). The host cannot take state of the pinned contract: a mint may move
+  it only to a Colored output of the enclave (M9). State of another contract it can
   move anywhere, so the mint wallet must hold none of value. A refill needs
   no deposit, and its inputs can be any Colored UTXOs of the enclave that RR0
-  and RR10 allow, with fees from the enclave's Colored sats. A refill does
-  not lower the number of rights: it closes one and makes at least
-  `MIN_REFILL_RIGHTS`. The hourly refill limit is in memory and per process,
-  not a total: it bounds how fast refills drain free Colored UTXOs and their
-  sats, faster after a relaunch or with a second replica
+  and RR10 allow, with fees from the enclave's Colored sats. A refill closes
+  one right and makes at least `MIN_REFILL_RIGHTS`, and can lose the rights
+  on its fee input. The hourly refill limit is in memory and per process,
+  not a total: it bounds how fast refills destroy state and drain free
+  Colored UTXOs and their sats, faster after a relaunch or with a second
+  replica
   ([mint-flow.md](mint-flow.md), section 8).
 - **SignBtc spending.** `SignBtc` has no total or rate limit. A compromised
   host can submit the change again and again and turn the whole vanilla

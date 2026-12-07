@@ -82,6 +82,10 @@ const VANILLA_SATS: u64 = 500;
 /// A witness mint's change: the right's sats less the witness output and the fee.
 const WITNESS_BRIDGE_CHANGE: u64 = BRIDGE_FUNDS - DEFAULT_MINT_WITNESS_SAT - 300;
 const AUX_FUNDS: u64 = 2_000;
+/// The free Colored UTXO a mint of `Shape::FeeInput` spends beside its right.
+/// The change then holds more than the right alone, so the right cannot fund
+/// the mint on its own.
+const FEE_INPUT_SATS: u64 = 5_000;
 const USER_FUNDS: u64 = 1_000;
 /// The `IRgbRejectList` a listed asset names, on `EVM_CHAIN_ID`.
 const LIST: [u8; 20] = [0x4e; 20];
@@ -104,7 +108,12 @@ fn foreign(b: u8) -> Keypair {
 
 /// Our Colored key at m/86'/827167'/0'/0/0. A deposit is signed under it.
 fn colored_key(keys: &KeyManager) -> (XOnlyPublicKey, DerivationPath) {
-    let child = [ChildNumber::from(0), ChildNumber::from(0)];
+    colored_key_at(keys, 0)
+}
+
+/// Our Colored key at m/86'/827167'/0'/0/`index`.
+fn colored_key_at(keys: &KeyManager, index: u32) -> (XOnlyPublicKey, DerivationPath) {
+    let child = [ChildNumber::from(0), ChildNumber::from(index)];
     let sk = keys.derive_btc_child(AccountType::Colored, &child).unwrap();
     let xonly = XOnlyPublicKey::from_keypair(&Keypair::from_secret_key(&Secp256k1::new(), &sk)).0;
     let path = DerivationPath::from(vec![
@@ -154,6 +163,17 @@ fn coinbase(height: i64, value: u64, spk: ScriptBuf) -> Transaction {
             script_pubkey: spk,
         }],
     }
+}
+
+/// The free Colored UTXO of our key at index 1 that a mint of
+/// `Shape::FeeInput` spends as its fee input.
+fn fee_input_funding() -> Transaction {
+    let keys = KeyManager::from_seed(SEED, Network::Regtest).unwrap();
+    coinbase(
+        104,
+        FEE_INPUT_SATS,
+        bridge_address(colored_key_at(&keys, 1).0),
+    )
 }
 
 /// The BIP-16 `scriptSig` of a P2SH-wrapped input: one push of the redeemScript.
@@ -248,6 +268,9 @@ enum Shape {
     /// [`Shape::MovesRightTo`] in a tx that pays an output of our Vanilla
     /// account on vout 1, before the bridge change.
     MovesRightBesideVanilla(u32),
+    /// Consumes its right and spends [`fee_input_funding`] as a fee input
+    /// (F7), with that UTXO's sats in the bridge change.
+    FeeInput,
 }
 
 /// Issues a BFA asset, with `reject_list` if any. The issuer seeds its right
@@ -276,7 +299,7 @@ fn issue_and_mint(
     // shares it.
     let seeded_vouts: &[u32] = match shape {
         Shape::MovesRightTo(_) | Shape::MovesRightBesideVanilla(_) => &[1, 1],
-        Shape::Plain | Shape::KeepsRight => &[1],
+        Shape::Plain | Shape::KeepsRight | Shape::FeeInput => &[1],
     };
     let seed = history.send_rights(genesis_right, seeded_vouts, vec![], vec![seeded_to]);
     let rights: Vec<Utxo> = bfa_consignment::rights_made(&seed, seeded_vouts);
@@ -287,10 +310,15 @@ fn issue_and_mint(
         ScriptBuf::new_p2tr(&Secp256k1::new(), foreign(0xD1).x_only_public_key().0, None);
     let user_funding = coinbase(103, USER_FUNDS, user_spk);
 
-    let extra = aux
+    let mut extra = aux
         .map(|aux| vec![OutPoint::new(aux.funding.compute_txid(), 0)])
         .unwrap_or_default();
     let (to, mut outputs) = pay(payee, &user_funding, bridge_spk);
+    if let Shape::FeeInput = shape {
+        extra.push(OutPoint::new(fee_input_funding().compute_txid(), 0));
+        let change = outputs.last_mut().expect("the bridge change");
+        change.value += Amount::from_sat(FEE_INPUT_SATS);
+    }
     if let Shape::MovesRightBesideVanilla(_) = shape {
         let keys = KeyManager::from_seed(SEED, Network::Regtest).unwrap();
         let change = outputs.last_mut().expect("the bridge change");
@@ -302,7 +330,9 @@ fn issue_and_mint(
         outputs.insert(0, vanilla);
     }
     let mint = match shape {
-        Shape::Plain => history.mint(right, issued, BEFORE_BLOCK, to, extra, outputs),
+        Shape::Plain | Shape::FeeInput => {
+            history.mint(right, issued, BEFORE_BLOCK, to, extra, outputs)
+        }
         Shape::KeepsRight => {
             history.mint_keeping_right(right, issued, BEFORE_BLOCK, to, extra, outputs)
         }
@@ -554,6 +584,16 @@ fn build_issuing(
         psbt.inputs[1].non_witness_utxo = Some(aux.funding.clone());
         psbt.inputs[1].redeem_script = Some(aux.redeem.clone());
     }
+    if let Shape::FeeInput = shape {
+        let funding = fee_input_funding();
+        let (key, path) = colored_key_at(&keys, 1);
+        psbt.inputs[1].witness_utxo = Some(funding.output[0].clone());
+        psbt.inputs[1].non_witness_utxo = Some(funding);
+        psbt.inputs[1].tap_internal_key = Some(key);
+        psbt.inputs[1]
+            .tap_key_origins
+            .insert(key, (vec![], (*keys.master_fingerprint(), path)));
+    }
     let change = psbt.outputs.len() - 1;
     psbt.outputs[change].tap_internal_key = Some(our);
     psbt.outputs[change].tap_key_origins.insert(our, origin);
@@ -689,6 +729,14 @@ fn finalize(signed: &Psbt, aux: Option<&Aux>) -> Transaction {
     let ours = psbt.inputs[0].tap_key_sig.expect("our key-path signature");
     assert_eq!(ours.sighash_type, TapSighashType::Default);
     psbt.inputs[0].final_script_witness = Some(Witness::p2tr_key_spend(&ours));
+    if aux.is_none() {
+        for input in psbt.inputs.iter_mut().skip(1) {
+            let sig = input
+                .tap_key_sig
+                .expect("our key-path signature on a fee input");
+            input.final_script_witness = Some(Witness::p2tr_key_spend(&sig));
+        }
+    }
 
     let mut cache = SighashCache::new(psbt.unsigned_tx.clone());
     if let Some(aux) = aux {
@@ -705,21 +753,24 @@ fn finalize(signed: &Psbt, aux: Option<&Aux>) -> Transaction {
     let tx = psbt.extract_tx().unwrap();
 
     let mut cache = SighashCache::new(&tx);
-    let output_key =
-        XOnlyPublicKey::from_slice(&prevouts[0].script_pubkey.as_bytes()[2..]).unwrap();
-    let w = tx.input[0].witness.to_vec();
-    assert_eq!(w.len(), 1, "a key-path spend carries one signature");
-    let sighash = cache
-        .taproot_key_spend_signature_hash(0, &Prevouts::All(&prevouts), TapSighashType::Default)
-        .unwrap();
-    let sig = bitcoin::secp256k1::schnorr::Signature::from_slice(&w[0]).unwrap();
-    secp.verify_schnorr(
-        &sig,
-        &Message::from_digest(*sighash.as_byte_array()),
-        &output_key,
-    )
-    .expect("key-path signature verifies on the final tx");
-    if tx.input.len() > 1 {
+    let key_path_inputs = if aux.is_some() { 1 } else { tx.input.len() };
+    for i in 0..key_path_inputs {
+        let output_key =
+            XOnlyPublicKey::from_slice(&prevouts[i].script_pubkey.as_bytes()[2..]).unwrap();
+        let w = tx.input[i].witness.to_vec();
+        assert_eq!(w.len(), 1, "a key-path spend carries one signature");
+        let sighash = cache
+            .taproot_key_spend_signature_hash(i, &Prevouts::All(&prevouts), TapSighashType::Default)
+            .unwrap();
+        let sig = bitcoin::secp256k1::schnorr::Signature::from_slice(&w[0]).unwrap();
+        secp.verify_schnorr(
+            &sig,
+            &Message::from_digest(*sighash.as_byte_array()),
+            &output_key,
+        )
+        .expect("key-path signature verifies on the final tx");
+    }
+    if aux.is_some() {
         let w = tx.input[1].witness.to_vec();
         let pubkey = bitcoin::PublicKey::from_slice(&w[1]).unwrap();
         let redeem = ScriptBuf::new_p2wpkh(&pubkey.wpubkey_hash().unwrap());
@@ -1179,6 +1230,30 @@ fn signs_a_witness_mint_paying_exactly_mint_witness_sat() {
     consumer_validates(
         &witness.deposit,
         vec![witness.deposit.seed.tx.clone(), final_tx],
+    )
+    .expect("consumer resolves the bound witness");
+}
+
+/// F7: a witness mint whose right cannot fund it alone spends one free
+/// Colored UTXO of the enclave as its fee input. The enclave signs both
+/// inputs, the tx finalizes to the bound txid, and the consumer accepts it.
+#[test]
+fn signs_both_inputs_of_a_witness_mint_with_a_fee_input() {
+    let built = build_on(None, None, Shape::FeeInput, Payee::Witness);
+    let right_sats = built.psbt.inputs[0].witness_utxo.as_ref().unwrap().value;
+    let paid: Amount = built.psbt.unsigned_tx.output.iter().map(|o| o.value).sum();
+    assert!(paid > right_sats, "the right alone cannot fund this mint");
+
+    let (signed, inputs_signed) = signed_psbt(&drive(&built)).expect("the mint signs");
+    assert_eq!(inputs_signed, 2);
+    let bound = built.psbt.unsigned_tx.compute_txid();
+    assert_eq!(bound_witness(&built.deposit.consignment), bound);
+    let final_tx = finalize(&signed, None);
+    assert_eq!(final_tx.compute_txid(), bound);
+    assert_eq!(final_tx.output[1].value.to_sat(), DEFAULT_MINT_WITNESS_SAT);
+    consumer_validates(
+        &built.deposit,
+        vec![built.deposit.seed.tx.clone(), fee_input_funding(), final_tx],
     )
     .expect("consumer resolves the bound witness");
 }
