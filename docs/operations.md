@@ -219,9 +219,10 @@ enclave request to the enclave
   of the running enclaves are, belong to root, and an ACL gives the UID of
   `utexo` access to them: no group opens them. `utexo` is also in the `ne`
   group of nitro-cli, and the script removes `ubuntu` from that group. It
-  refuses a host where another account has the GID of `ne` or the UID of
-  `utexo`, or whose accounts do not all come from local files: only `utexo`
-  can write the log directory of nitro-cli and own the service files. Before
+  refuses a host where another account has the GID of `ne` or `utexo` or the
+  UID of `utexo`, or whose accounts do not all come from local files or
+  nss-systemd: only `utexo` can write the log directory of nitro-cli, own the
+  service files and read the private RPC path of a release. Before
   `utexo` joins `ne`, the script stops the metrics reporter of
   `deploy/host-prep-metrics.sh` and makes it run as `utexo` in `utexo.slice`.
 - These units run in `utexo.slice`. A BPF LSM program, the vsock guard,
@@ -254,10 +255,10 @@ Limits:
 
 - Root can run any process in `utexo.slice`, remove the guard, or boot the
   host without it. A user that can use `sudo`, such as `ubuntu`, is root here.
-- The script finds the other accounts with the UID of `utexo` through
-  `getent passwd`. An account that `getent passwd` does not list, such as one
-  from a userdb record, can have that UID and the access of `utexo`. Only root
-  can add one.
+- The script finds the other accounts and groups with the UID or GID of
+  `utexo` through `getent`. An account or group that `getent` does not list,
+  such as one from a userdb record, can have that UID or GID and the access of
+  `utexo`. Only root can add one.
 - A process in `utexo.slice` can open any vsock connection. Every signing
   check still runs inside the enclave.
 - The guard covers vsock sockets only. The TCP ports of the parent have their
@@ -278,7 +279,10 @@ with the same PCRs and attested policy ([Restart and upgrade](#restart-and-upgra
    installs the guard, `utexo.slice`, `utexo-run` and the proxy settings, and
    enables the guard.
 3. Reboot. The guard loads at boot, before the services start. Until the
-   reboot, a proxy that restarts does not start.
+   reboot, a proxy that restarts does not start, and a unit that wants the
+   guard makes `utexo-vsock-guard.service` fail: the loader attaches a first
+   guard only at boot. A run of the script before the reboot accepts that
+   failure and asks for the reboot again.
 4. Run `bash deploy/host-prep-vsock.sh` again. It checks the guard and
    restarts the running proxies.
 5. For one CID at a time, run `deploy-host.sh`, initialize or clone the keys
@@ -307,6 +311,22 @@ Run the other nitro-cli commands as `utexo` too, with
 follows a link there and makes its target writable by all users.
 `deploy/verify-identity.sh` runs as root, and runs nitro-cli and the CLI as
 `utexo` itself.
+
+### Kernel updates
+
+The guard reads the BTF of the running kernel. On a kernel whose BTF its
+loader cannot read, the guard does not load at boot: no vsock unit starts and
+only root can log in. `host-prep-vsock.sh` puts the installed kernel packages
+of the running flavour on hold, so `unattended-upgrades` installs no new
+kernel. Change the kernel on one host at a time. As before the first reboot,
+make sure that each signer of the host can get its seed again.
+
+1. Run `apt-mark unhold` for the held kernel packages, and upgrade them.
+2. Reboot, and check that `/usr/local/lib/utexo/vsock-guard check` passes.
+3. Run `bash deploy/host-prep-vsock.sh`, which puts the new packages on hold.
+   Then do step 5 of the host preparation for each CID.
+
+Go to the next host only when this one passes.
 
 ## Launch check
 

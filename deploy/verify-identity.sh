@@ -34,7 +34,7 @@
 # EXPECTED_EVM_RPC_CA_SHA256 (64 hex characters) independently approve the
 # launch endpoint. Obtain every pin from the approved deployment record,
 # never from the live keys or policy of the enclave under check.
-# For diagnostics only: bash verify-identity.sh --liveness (no map required).
+# For diagnostics only: the same CIDS and ENCLAVE_ENV with --liveness (no map required).
 # Liveness success NEVER approves a signer for routing and exports no bundles.
 #
 # Exit: 0 = identity approved, or liveness only when explicitly requested.
@@ -59,7 +59,7 @@ case "$#:$*" in
   *) fatal "usage: verify-identity.sh [--liveness]" ;;
 esac
 
-if [ "$mode" = identity ] && ! [ -r "${ENCLAVE_ENV:-}" ]; then
+if ! [ -r "${ENCLAVE_ENV:-}" ]; then
   fatal "ENCLAVE_ENV must name a readable launch env (/etc/utexo/enclave-<CID>.env)"
 fi
 # A launch env is shell code. When root sources it, every path component must
@@ -86,10 +86,8 @@ except (OSError, ValueError):
     sys.exit(1)
 PY_ROOT_ENV
 }
-if [ -n "${ENCLAVE_ENV:-}" ] && [ -r "$ENCLAVE_ENV" ]; then
-  check_root_env "$ENCLAVE_ENV" || fatal "launch env paths must be root-owned, not writable by others, and contain no symlinks"
-  set -a; . "$ENCLAVE_ENV"; set +a
-fi
+check_root_env "$ENCLAVE_ENV" || fatal "launch env paths must be root-owned, not writable by others, and contain no symlinks"
+set -a; . "$ENCLAVE_ENV"; set +a
 
 # An explicitly empty list is an error; only an unset CIDS gets the default.
 CIDS="$requested_cids"
@@ -174,7 +172,7 @@ fi
 [ -n "${CLUSTER_DIR:-}" ] || fatal "CLUSTER_DIR required (the directory of the CID that deploy-host.sh prints, for the bundles)"
 # ENCLAVE_ENV names the root-owned CLI of the release that the units run, so a
 # process with the UID of utexo cannot change the CLI that root runs.
-CLI="${CLI:-$CLUSTER_DIR/utexo-bridge-parent-cli}"
+[ -n "${CLI:-}" ] || fatal "ENCLAVE_ENV names no CLI: run deploy-host.sh for this CID"
 [ -x "$CLI" ] || fatal "CLI not found/executable at $CLI"
 if [ "$(id -u)" = 0 ]; then
   check_root_env "$CLI" || fatal "the CLI must be root-owned, not writable by others, and reached without symlinks: use the CLI of ENCLAVE_ENV"

@@ -633,7 +633,9 @@ sys.exit(len(data) > limit + 2 or not 0 < len(value) <= limit
   log "FATAL: EVM_RPC_PATH_FILE must hold an RPC path that the CLI takes and be readable by its service user (docs/configuration.md)"
     exit 1
   }
-  chown utexo:utexo "$REL/.evm-rpc-path"
+  # utexo reads the copy through its group and cannot change it.
+  chown root:utexo "$REL/.evm-rpc-path"
+  chmod 0640 "$REL/.evm-rpc-path"
   mv -f "$REL/.evm-rpc-path" "$REL/evm-rpc-path"
   EVM_RPC_PATH_FILE=$REL/evm-rpc-path
 fi

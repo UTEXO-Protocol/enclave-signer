@@ -923,12 +923,12 @@ class DeployRpcPathTests(unittest.TestCase):
         self.assertEqual((self.release / 'evm-rpc-ca.der').read_bytes(), self.der)
         self.assertEqual((self.release / 'evm-rpc-ca.der').stat().st_mode & 0o777, 0o644)
         self.assertEqual((self.release / 'evm-rpc-path').read_text(), '/v2/key\n')
-        self.assertEqual((self.release / 'evm-rpc-path').stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.release / 'evm-rpc-path').stat().st_mode & 0o777, 0o640)
         calls = self.calls.read_text()
         self.assertIn(f'runuser -u utexo -- realpath -- {ca}', calls)
         self.assertIn(f'runuser -u utexo -- realpath -- {path}', calls)
         self.assertIn('runuser -u utexo -- openssl x509 -inform DER -outform DER', calls)
-        self.assertIn(f'chown utexo:utexo {self.release}/.evm-rpc-path', calls)
+        self.assertIn(f'chown root:utexo {self.release}/.evm-rpc-path', calls)
         self.assertEqual(sorted(p.name for p in self.release.iterdir()), ['evm-rpc-ca.der', 'evm-rpc-path'])
 
     def test_a_deploy_without_the_variables_keeps_the_files_of_the_release_that_runs(self):

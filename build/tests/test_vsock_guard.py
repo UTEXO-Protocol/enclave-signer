@@ -774,7 +774,7 @@ class HostPrepTests(unittest.TestCase):
         (self.root / 'sys/fs/cgroup/cgroup.controllers').write_text('cpu memory\n')
         self.lsm('lockdown,capability,yama,apparmor,bpf')
         self.users = self.base / 'users.json'
-        self.users.write_text(json.dumps({'groups': {'ne': ['ubuntu'], 'ubuntu': []},
+        self.users.write_text(json.dumps({'groups': {'ne': ['ubuntu'], 'ubuntu': []}, 'gids': {'ubuntu': 1000},
                                           'passwd': {'ubuntu': ['/bin/bash', 1000, 1000]}}))
         self.nsswitch('passwd:         files systemd\ngroup:          files systemd\n')
         stub = self.bin / 'host-tool'
@@ -797,6 +797,11 @@ def gid_of(group):
     return users.get('gids', {}).get(group, 986 if group == 'ne' else 999)
 if name == 'uname' and args == ['-m']:
     print(os.environ.get('TEST_ARCH', 'x86_64'))
+elif name == 'uname' and args == ['-r']:
+    print(os.environ.get('TEST_KERNEL', '7.0.0-1018-aws'))
+elif name == 'dpkg-query':
+    print(os.environ.get('TEST_PACKAGES', 'ii  linux-aws\\nii  linux-headers-aws\\nii  linux-image-7.0.0-1018-aws\\n'
+                         'ii  linux-image-aws\\nun  linux-image\\nii  linux-libc-dev\\nrc  linux-tools-aws'))
 elif name == 'id':
     if args == ['-u']: print(os.environ.get('TEST_UID', '0'))
     elif args[0] == '-nG':
@@ -873,7 +878,7 @@ users_file.write_text(json.dumps(users))
         stub.chmod(0o755)
         for name in ('id', 'uname', 'getent', 'groupadd', 'useradd', 'usermod', 'gpasswd', 'install',
                      'systemctl', 'guard-check', 'stat', 'journalctl', 'udevadm', 'systemd-tmpfiles',
-                     'access-check'):
+                     'access-check', 'dpkg-query', 'apt-mark'):
             (self.bin / name).symlink_to(stub)
         prefix = f'{self.root}/'
         text = PREP.read_text()
@@ -965,8 +970,8 @@ users_file.write_text(json.dumps(users))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assert_warning_before(result.stdout, 'then add bpf to the lsm= kernel parameter, reboot')
 
-    def test_a_guard_that_failed_in_this_boot_stops_the_run_with_its_error(self):
-        # The line that the loader logs when a first guard would attach after boot.
+    def loader_refusal_after_boot(self):
+        """The line that the loader logs when a first guard would attach after boot."""
         stderr = io.StringIO()
         with mock.patch.multiple(guard, require_bpf_lsm=lambda: None, slice_cgroup_id=lambda: 1,
                                  hook_btf_id=lambda: 1, booting=lambda: False,
@@ -975,10 +980,43 @@ users_file.write_text(json.dumps(users))
             self.assertEqual(guard.main(['vsock-guard', 'load']), 1)
         line = stderr.getvalue().strip()
         self.assertIn('a first guard attaches only at boot', line)
-        result = self.run_prep(GUARD_STATE='failed', LOADER_LINE=line)
+        return line
+
+    def test_a_guard_unit_that_failed_after_boot_still_waits_for_the_reboot(self):
+        # The metrics timer or a proxy wants the guard and starts it before the reboot.
+        result = self.run_prep(GUARD_STATE='failed', LOADER_LINE=self.loader_refusal_after_boot())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_warning_before(result.stdout, 'then reboot the host, and run this script again')
+        self.assertNotIn('ERROR', result.stdout)
+
+    def test_a_guard_that_failed_at_boot_stops_the_run_with_its_first_error(self):
+        first = 'vsock guard: load failed: kernel BTF has type kind 20, which this script cannot read'
+        result = self.run_prep(GUARD_STATE='failed',
+                               LOADER_LINE=first + '\n' + self.loader_refusal_after_boot())
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('ERROR: the vsock guard failed in this boot: ' + line, result.stdout)
+        self.assertIn('ERROR: the vsock guard failed in this boot: ' + first + '\n', result.stdout)
         self.assertNotIn('reboot', result.stdout.lower())
+
+    def test_the_kernel_packages_of_the_running_flavour_go_on_hold_before_the_guard(self):
+        result = self.run_prep()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls_of('apt-mark'), [['hold', 'linux-aws', 'linux-headers-aws', 'linux-image-aws']])
+        calls = self.ordered_calls('apt-mark', 'systemctl')
+        self.assertLess(calls.index(['apt-mark', 'hold', 'linux-aws', 'linux-headers-aws', 'linux-image-aws']),
+                        calls.index(['systemctl', 'enable', 'utexo-vsock-guard.service']))
+        for kernel, packages in (('7.0.0-1018-generic', ''), ('7.0.0-1018-aws', 'un  linux-aws')):
+            with self.subTest(kernel=kernel):
+                self.setUp()
+                result = self.run_prep(TEST_KERNEL=kernel, TEST_PACKAGES=packages)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.calls_of('apt-mark'), [])
+                self.assertIn('no kernel package of the flavour', result.stdout)
+
+    def test_a_kernel_release_without_a_flavour_is_refused_before_the_guard(self):
+        result = self.run_prep(TEST_KERNEL='7.0.0')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('cannot read the kernel flavour of 7.0.0', result.stdout)
+        self.assertNotIn(['enable', 'utexo-vsock-guard.service'], self.calls_of('systemctl'))
 
     def test_a_guard_pinned_at_another_path_needs_a_reboot(self):
         legacy = self.root / 'sys/fs/bpf/utexo-vsock/link'
@@ -1234,7 +1272,7 @@ users_file.write_text(json.dumps(users))
                 self.setUp()
                 users = json.loads(self.users.read_text())
                 users['groups']['nitro'] = members
-                users['gids'] = {'nitro': 986}
+                users['gids']['nitro'] = 986
                 self.users.write_text(json.dumps(users))
                 result = self.run_prep()
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -1249,6 +1287,24 @@ users_file.write_text(json.dumps(users))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('nitro-cli, but it also has carol.', result.stdout)
         self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
+
+    def test_another_holder_of_the_gid_of_utexo_is_refused_before_any_change(self):
+        for name, change, holder in (
+                ('member', lambda users: users['groups'].update(utexo=['utexo', 'mallory']), ' mallory.'),
+                ('primary', lambda users: users['passwd'].update(eve=['/bin/bash', 1001, 999]), ' eve.'),
+                ('alias', lambda users: users['groups'].update(web=[]), ' group:web.')):
+            with self.subTest(case=name):
+                self.setUp()
+                users = json.loads(self.users.read_text())
+                users['passwd']['utexo'] = '/usr/sbin/nologin'
+                users['groups']['utexo'] = []
+                change(users)
+                self.users.write_text(json.dumps(users))
+                result = self.run_prep()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('only utexo may have the GID of group utexo (999), which can read the private '
+                              'RPC path, but also' + holder, result.stdout)
+                self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
 
     def test_another_account_with_the_uid_of_utexo_is_refused(self):
         users = json.loads(self.users.read_text())

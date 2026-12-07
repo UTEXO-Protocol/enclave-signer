@@ -432,7 +432,8 @@ elif name == 'pkill':
         self.assertEqual(first['EVM_RPC_TLS_CA_DER_FILE'], str(release / 'evm-rpc-ca.der'))
         self.assertEqual(first['EVM_RPC_PATH_FILE'], str(release / 'evm-rpc-path'))
         self.assertEqual((release / 'evm-rpc-ca.der').stat().st_mode & 0o777, 0o644)
-        self.assertEqual((release / 'evm-rpc-path').stat().st_mode & 0o777, 0o600)
+        # Root owns the private path, and utexo reads it through its group.
+        self.assertEqual((release / 'evm-rpc-path').stat().st_mode & 0o777, 0o640)
         self.assertEqual([p.exists() for p in legacy], [False, False])
         calls = self.calls_made()
         for source in (self.base / 'ca-16', self.base / 'path-16'):
@@ -440,7 +441,7 @@ elif name == 'pkill':
                        and 'python3' in args and str(source) in args]
             self.assertEqual(readers, ['utexo'])
         self.assertTrue(any(name == 'openssl' for name, args in calls))
-        self.assertIn(['chown', ['utexo:utexo', str(release / '.evm-rpc-path')]], calls)
+        self.assertIn(['chown', ['root:utexo', str(release / '.evm-rpc-path')]], calls)
         # A deploy without EVM_RPC_PATH_FILE copies the path of the release that runs.
         self.calls.write_text('')
         result = self.deploy(16, EVM_RPC_PATH_FILE='')
@@ -449,7 +450,7 @@ elif name == 'pkill':
         second = Path(self.config(16)['EVM_RPC_PATH_FILE'])
         self.assertEqual(second.parent, Path(self.config(16)['RELEASE_DIR']))
         self.assertEqual(second.read_text(), '/private/provider-16')
-        self.assertEqual(second.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(second.stat().st_mode & 0o777, 0o640)
 
     def test_debug_deploy_allows_peers_with_different_measurements(self):
         self.assert_success(self.deploy(16, 'mint'))
@@ -1123,10 +1124,10 @@ elif name == 'pkill':
         self.assertEqual(Path(cfg['EVM_RPC_TLS_CA_DER_FILE']).read_bytes(), ca_for_cid(16))
         target = Path(cfg['EVM_RPC_PATH_FILE'])
         self.assertEqual(target.read_text(), '/v2/earlier-key\n')
-        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o640)
         self.assertEqual([args[1] for name, args in self.calls_made() if name == 'runuser'
                           and 'python3' in args and str(copies[1]) in args], ['utexo', 'ubuntu'])
-        self.assertIn(['chown', ['utexo:utexo', str(target.parent / '.evm-rpc-path')]], self.calls_made())
+        self.assertIn(['chown', ['root:utexo', str(target.parent / '.evm-rpc-path')]], self.calls_made())
         self.assertEqual([p.exists() for p in copies], [False, False])
 
     def test_explicit_inputs_in_an_older_release_and_at_a_legacy_alias_can_be_reused(self):

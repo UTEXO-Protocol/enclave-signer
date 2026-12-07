@@ -97,8 +97,9 @@ the CA. If you omit the private path, deployment copies the active release's
 path when present. On a host with `/etc/utexo/evm-rpc-path-<CID>` owned by
 `ubuntu` with mode `0600`, the deploy can read that fixed file as `ubuntu`
 when `utexo` lacks access. It requires a single link and root-controlled
-directories. The new copy belongs to `utexo`. An explicit input remains
-available for the next deployment with the same configuration.
+directories. The new copy belongs to root, and `utexo` reads it through its
+group. An explicit input remains available for the next deployment with the
+same configuration.
 
 | CLI flag / variable | Build | Description |
 |---------------------|-------|-------------|

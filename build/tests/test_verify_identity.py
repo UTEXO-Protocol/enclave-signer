@@ -29,7 +29,9 @@ class VerifyIdentityTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.calls = self.base / 'calls.jsonl'
         self.launch = self.base / 'enclave.env'
-        self.launch.write_text('')
+        # deploy-host.sh names the CLI of the release in the launch env.
+        self.cli_line = f'CLI={self.base}/utexo-bridge-parent-cli\n'
+        self.launch.write_text(self.cli_line)
         self.ca = self.base / 'rpc-ca.der'
         self.ca.write_bytes(CA)
         self.env = dict(
@@ -144,7 +146,7 @@ os.execvp(sys.argv[2], sys.argv[2:])
             with self.subTest(extra=extra):
                 self.assert_denied(self.run_gate(**extra), 2)
                 self.assertFalse(self.calls.exists())
-        self.launch.write_text('EXPECTED_EVM_RPC_HOST=rpc.example.test\n'
+        self.launch.write_text(self.cli_line + 'EXPECTED_EVM_RPC_HOST=rpc.example.test\n'
                                'EXPECTED_EVM_RPC_CA_SHA256=' + hashlib.sha256(CA).hexdigest() + '\n')
         self.assert_denied(self.run_gate(EXPECTED_EVM_RPC_HOST='other.example.test'), 2)
         self.assert_denied(self.run_gate(EXPECTED_EVM_RPC_CA_SHA256='ab' * 32), 2)
@@ -153,6 +155,7 @@ os.execvp(sys.argv[2], sys.argv[2:])
 
     def test_launch_files_cannot_supply_or_override_caller_approvals(self):
         self.launch.write_text(
+            self.cli_line +
             f"EXPECTED_EVM='{APPROVED}'\n"
             f"EXPECTED_XPUB_VANILLA='{pin_map(VANILLA)}'\n"
             f"EXPECTED_XPUB_COLORED='{pin_map(COLORED)}'\n"
@@ -180,6 +183,21 @@ os.execvp(sys.argv[2], sys.argv[2:])
         self.assert_denied(self.run_gate(), 2)
         self.assert_denied(self.run_gate(ENCLAVE_ENV=str(self.base / 'missing.env')), 2)
         self.assert_denied(self.run_gate(ENCLAVE_ENV=str(self.launch), SIGNER_ROLE='combined'), 2)
+        self.assertFalse(self.calls.exists())
+
+    def test_both_modes_take_the_cli_from_the_launch_env(self):
+        for args in ((), ('--liveness',)):
+            with self.subTest(args=args):
+                env = {k: v for k, v in self.env.items() if k != 'ENCLAVE_ENV'}
+                result = subprocess.run(['bash', str(ROOT / 'deploy/verify-identity.sh'), *args],
+                                        env=env, capture_output=True, text=True, timeout=15)
+                self.assert_denied(result, 2)
+                self.assertIn('ENCLAVE_ENV must name a readable launch env', result.stdout)
+                self.launch.write_text('')
+                result = self.run_gate(*args)
+                self.assert_denied(result, 2)
+                self.assertIn('ENCLAVE_ENV names no CLI', result.stdout)
+                self.launch.write_text(self.cli_line)
         self.assertFalse(self.calls.exists())
 
     def test_root_refuses_a_service_user_controlled_env_before_sourcing(self):

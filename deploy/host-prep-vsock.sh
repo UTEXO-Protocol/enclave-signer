@@ -9,9 +9,10 @@
 # The script:
 # - creates the utexo system user with no login shell, removes ubuntu from the
 #   ne group, and then adds utexo to it. It refuses a host where another account
-#   has the GID of ne or the UID of utexo, or whose accounts do not all come from
-#   local files: only utexo can write the log directory of nitro-cli and own the
-#   service files. Before utexo joins ne, the metrics reporter runs as utexo;
+#   has the GID of ne or utexo or the UID of utexo, or whose accounts do not all
+#   come from local files or nss-systemd: only utexo can write the log directory
+#   of nitro-cli, own the service files and read the private RPC path. Before
+#   utexo joins ne, the metrics reporter runs as utexo;
 # - installs the guard loader, utexo.slice, utexo-vsock-guard.service and
 #   /usr/local/sbin/utexo-run;
 # - lets only root and utexo use the Nitro device and reach the sockets of the
@@ -20,6 +21,7 @@
 #   user, utexo.slice, a sandbox, and a wait until each listens on its vsock port;
 # - lets users other than root log in only after the guard check passes;
 # - masks and stops sshd-vsock.socket, an SSH server on vsock that systemd can add;
+# - holds the kernel packages, so that a kernel update is a planned step;
 # - enables the guard. A process keeps a vsock socket that it opened before the
 #   guard, so the guard attaches only at boot. After a boot with the guard, the
 #   script checks it and restarts the running proxies.
@@ -123,6 +125,22 @@ for group in $UTEXO_GROUPS; do
     *) log "ERROR: user utexo is in group $group. It may be in utexo and ne only"; exit 1 ;;
   esac
 done
+# Group utexo can read the private RPC path of each release, so only utexo has its GID.
+GROUP_OTHERS=
+while IFS=: read -r group _ gid members; do
+  [ "$gid" = "$UTEXO_GID" ] || continue
+  [ "$group" = utexo ] || GROUP_OTHERS="$GROUP_OTHERS group:$group"
+  for member in ${members//,/ }; do
+    [ "$member" = utexo ] || GROUP_OTHERS="$GROUP_OTHERS $member"
+  done
+done <<< "$ALL_GROUPS"
+while IFS=: read -r account _ _ gid _; do
+  if [ "$gid" = "$UTEXO_GID" ] && [ "$account" != utexo ]; then GROUP_OTHERS="$GROUP_OTHERS $account"; fi
+done <<< "$ACCOUNTS"
+[ -z "$GROUP_OTHERS" ] || {
+  log "ERROR: only utexo may have the GID of group utexo ($UTEXO_GID), which can read the private RPC path, but also$GROUP_OTHERS. Give them another group, then run this script again"
+  exit 1
+}
 # The deploy steps run as utexo with this home, so only utexo may write in it.
 if [ -L /var/lib/utexo ] || { [ -e /var/lib/utexo ] && [ ! -d /var/lib/utexo ]; }; then
   log "ERROR: /var/lib/utexo is not a directory"; exit 1
@@ -898,6 +916,22 @@ for allowlist in /etc/nitro_enclaves/vsock-proxy-evmrpc.yaml /etc/nitro_enclaves
 done
 
 # --- 4. guard and proxies ----------------------------------------------------
+# The guard reads the BTF of the running kernel, and a kernel whose BTF it cannot
+# read stops it at boot. Hold the kernel packages: the kernel changes only by the
+# steps of docs/operations.md (Kernel updates).
+FLAVOUR="$(uname -r | sed -E 's/^[0-9.]+-[0-9]+-//')"
+[[ "$FLAVOUR" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { log "ERROR: cannot read the kernel flavour of $(uname -r)"; exit 1; }
+KERNEL_PACKAGES="$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'linux-*' | awk -v flavour="$FLAVOUR" \
+  '$1 == "ii" && $2 ~ ("^linux-((image|headers|modules-extra|tools|cloud-tools)-)?" flavour "$") { print $2 }')" || {
+  log "ERROR: cannot read the installed kernel packages"; exit 1
+}
+if [ -n "$KERNEL_PACKAGES" ]; then
+  # shellcheck disable=SC2086 # one package name per word
+  apt-mark hold $KERNEL_PACKAGES >/dev/null
+  log "kernel packages on hold: ${KERNEL_PACKAGES//$'\n'/ }"
+else
+  log "no kernel package of the flavour $FLAVOUR to hold"
+fi
 systemctl daemon-reload
 systemctl enable utexo-vsock-guard.service
 # The guard has this pin only after a boot with it: a first guard attaches only at boot.
@@ -906,9 +940,14 @@ if [ ! -e /sys/fs/bpf/utexo-vsock/boot-link ]; then
     log "ERROR: cannot read the state of utexo-vsock-guard.service"; exit 1
   }
   if [ "$GUARD_STATE" = failed ]; then
-    LOADER="$(journalctl -b -u utexo-vsock-guard.service -o cat --no-pager | grep '^vsock guard:' | tail -n 1)" || true
-    log "ERROR: the vsock guard failed in this boot: ${LOADER:-see journalctl -u utexo-vsock-guard.service}"
-    exit 1
+    # A unit that wants the guard starts it after boot, where the loader refuses a
+    # first guard. Only a first load that ran at boot is an error.
+    LOADER="$(journalctl -b -u utexo-vsock-guard.service -o cat --no-pager | grep '^vsock guard:' | head -n 1)" || true
+    case "$LOADER" in
+      *'a first guard attaches only at boot'*) ;;
+      *) log "ERROR: the vsock guard failed in this boot: ${LOADER:-see journalctl -u utexo-vsock-guard.service}"
+         exit 1 ;;
+    esac
   fi
   log "the vsock guard loads at the next boot"
   before_reboot
