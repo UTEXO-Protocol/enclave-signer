@@ -47,8 +47,8 @@ attestation-verify = { path = "../attestation-verify" }
 serde = { version = "1", features = ["derive"] }
 
 # Optional seed custody (`kms-persistence`). The AWS SDK for KMS does
-# transport, SigV4 and the request model. The Recipient envelope crates (cms,
-# rsa, aes, cbc) come with `kms-recipient`.
+# transport, SigV4 and the request model. The Recipient envelope crates
+# come with `kms-recipient`.
 base64 = { version = "0.23", optional = true }
 serde_json = { version = "1", optional = true }
 aws-sdk-kms = { version = "1.121", default-features = false, features = ["rt-tokio", "behavior-version-latest"], optional = true }
