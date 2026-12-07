@@ -13,12 +13,11 @@
 //! carry, and it validates no operation. So the shape rules are the enclave's
 //! own, as are the rules around the inspection: the one transition of the
 //! pinned asset that the signer reads, every other transition of that asset a
-//! move of state to this enclave's own outputs, and an opret host the enclave
-//! can read. The rule ids (F3-F6, M9) are those of `docs/mint-flow.md`
+//! move of state to this enclave's own outputs, and the opret close method.
+//! The rule ids (F3-F6, M9) are those of `docs/mint-flow.md`
 //! section 5.
 
 use bitcoin::psbt::Psbt;
-use bitcoin::Transaction;
 use rgb_lib::no_wallet::{inspect_fascia, RgbInputInfo, RgbInspection, RgbOutputInfo};
 use rgb_lib::{BitcoinNetwork, CloseMethod, ContractId, OpId, TypeOfAssignment, TypeOfTransition};
 
@@ -129,7 +128,6 @@ pub fn committed_transition(
     }
     crate::config::check_fascia_size(field, bytes)?;
     let txid = psbt.unsigned_tx.compute_txid();
-    assert_opret_host(&psbt.unsigned_tx)?;
     let inspection = inspect(psbt, bytes, field, pin)?;
     let transition = pinned_transition(&inspection, field, pin, txid, psbt, own_vout)?;
     let opid = OpId::from(decode_opid(&transition.opid)?);
@@ -138,25 +136,6 @@ pub fn committed_transition(
         opid,
         transition,
     })
-}
-
-/// F3: consensus reads the commitment from the first OP_RETURN or P2TR output.
-/// A P2TR first would make it a tapret host that our opret check never sees.
-fn assert_opret_host(tx: &Transaction) -> Result<()> {
-    let host = tx
-        .output
-        .iter()
-        .position(|out| out.script_pubkey.is_op_return() || out.script_pubkey.is_p2tr());
-    match host {
-        Some(i) if tx.output[i].script_pubkey.is_op_return() => Ok(()),
-        Some(i) => Err(EnclaveError::CrossCheck(format!(
-            "tx output {i} is a P2TR before the OP_RETURN, so RGB consensus reads a tapret \
-             commitment there - refusing to sign"
-        ))),
-        None => Err(EnclaveError::CrossCheck(
-            "tx has no OP_RETURN output to commit its RGB bundle".into(),
-        )),
-    }
 }
 
 /// rgb-lib's wallet-less fascia inspection, over the request bytes in a
@@ -204,9 +183,11 @@ fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspec
 /// does not see which state an input holds, so a refusal would not keep that
 /// state: the host can spend the UTXO without moving it at all.
 ///
-/// F3: rgb-lib verifies the commitment with the DBC proof of the fascia, so a
-/// tapret proof is refused here; F3 then makes the OP_RETURN the host that
-/// consensus reads. F5 and F6: the counts bind the whole input map, which
+/// F3: rgb-lib verifies the commitment with the DBC proof of the fascia. That
+/// proof holds only when the first OP_RETURN or P2TR output of the tx is of
+/// the proof's kind, which is the output consensus reads the commitment from.
+/// So requiring the opret method here makes that output an OP_RETURN, and a
+/// tx with no such output fails the inspection. F5 and F6: the counts bind the whole input map, which
 /// rgb-lib checks only for the transitions it inspects, so a bundle that
 /// closes a seal for a transition the inspection does not report is refused.
 ///

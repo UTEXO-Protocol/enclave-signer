@@ -4,7 +4,7 @@ use amplify::confinement::NonEmptyOrdMap;
 use bitcoin::hashes::Hash as _;
 use bitcoin::psbt::raw::ProprietaryKey;
 use bitcoin::psbt::Psbt;
-use bitcoin::{Amount, OutPoint, ScriptBuf, TxOut};
+use bitcoin::{Amount, OutPoint, ScriptBuf, Transaction, TxOut};
 use psrgbt::{OpoutAndOpids, RgbPropKeyExt, RgbPsbtExt};
 use rgb_lib::no_wallet::Opout;
 use rgb_lib::TypeOfTransition;
@@ -305,12 +305,15 @@ fn edited_tx(sent: &gen::Committed, edit: impl FnOnce(&mut Transaction)) -> (Tra
     (tx, fascia)
 }
 
+/// Consensus reads the commitment from the first OP_RETURN or P2TR output, so
+/// a P2TR before the OP_RETURN hosts a tapret commitment, and rgb-lib refuses
+/// the opret proof of the fascia.
 #[test]
 fn refuses_p2tr_output_before_the_op_return() {
     let (history, tx, fascia) = with_output_before_the_op_return(p2tr(9));
     let err = refusal(&tx, &fascia, history.contract_id);
     assert!(
-        err.contains("output 0 is a P2TR before the OP_RETURN"),
+        err.contains("can only host a tapret1st commitment"),
         "{err}"
     );
 }
@@ -335,7 +338,7 @@ fn refuses_a_tx_without_an_op_return() {
         tx.output.remove(0);
     });
     let err = refusal(&tx, &fascia, history.contract_id);
-    assert!(err.contains("no OP_RETURN"), "{err}");
+    assert!(err.contains("has no taproot or OP_RETURN output"), "{err}");
 }
 
 #[test]

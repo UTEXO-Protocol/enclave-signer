@@ -115,3 +115,8 @@ utexo-bridge-enclave = { path = "../enclave", features = ["burn-signer", "mock-a
 rcgen = "0.14"
 # Real-format documents under a test root, for the offline bundle tests.
 attestation-verify = { path = "../attestation-verify", features = ["mock", "test-util"] }
+
+# The rgb-consensus patch of the root `Cargo.toml`, for the enclave these
+# tests build. Keep the two equal.
+[patch.crates-io]
+rgb-consensus = { git = "https://github.com/rgb-protocol/rgb-consensus", rev = "09c49d2943019257406269794adc9275937cbfef" }
