@@ -557,13 +557,15 @@ What a refill does not check, and why that is safe:
 - **Spent state (accepted residual).** The mint signer does not see which
   RGB state an input holds. A hostile host can make it sign a refill whose
   inputs are any Colored UTXOs of the enclave (RR0, RR10). The state on them
-  is lost: up to two UTXOs, such as rights, per refill, with fees from the
-  enclave's Colored sats. The host cannot take a right: every new right is
-  the enclave's (RR9) and every sat stays (RR12). RR15 is an in-memory rate
-  per enclave process, not a total: at `MAX_REFILLS_PER_HOUR` the host can
-  destroy the rights of a full mint wallet within a day, and faster after a
-  relaunch or with a second replica. Minting then stops until the issuer
-  sends new rights.
+  that the refill does not move is lost, such as a right on the fee input or
+  state the wallet holds only once. The number of rights does not fall: the
+  refill closes one right and makes at least `MIN_REFILL_RIGHTS` (RR7, RR8),
+  each on its own output. The host cannot take a right:
+  every new right is the enclave's (RR9) and every sat stays (RR12). What
+  the host can drain is the free Colored UTXOs, one per refill, and their
+  sats as fees. A mint whose right cannot pay its fee alone needs one of
+  them as its fee input (F7). RR15 is an in-memory rate per enclave process, not a
+  total; a relaunch or a second replica makes it faster.
 - **Fees.** Each refill signature can burn at most the fee limits of Stage 3
   (RR13). RR15 bounds how many signatures an enclave makes in an hour.
 
