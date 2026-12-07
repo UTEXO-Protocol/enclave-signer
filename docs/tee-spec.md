@@ -761,6 +761,16 @@ deployed.
   ([runtime-limits.md](runtime-limits.md)). A burn above that is
   refused after its units are burned, and it is never released. The backend
   or wallet must count the lineage mints before a burn.
+- **Consignment size.** A burn whose consignment is over
+  `max_consignment_bytes` is refused after its units are burned. Nothing
+  stops a wallet from making one, and the history only grows. The operator
+  can raise the limit only so far ([runtime-limits.md](runtime-limits.md)),
+  and a burn above that is never released. Today the wallet checks the
+  size of the burn consignment only after it broadcasts the burn. Planned
+  follow-ups: first, the wallet checks the final consignment against the
+  bridge's limit before it broadcasts the burn. Longer term, rgb-lib itself
+  refuses a burn whose consignment is over that limit, since consignments
+  only get larger.
 - **Release route (contracts).** The Bridge release route for source chain
   827166 must use `RgbSettlementModule`. Only its `beforeFundsOut` checks that
   each cited deposit exists.

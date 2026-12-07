@@ -140,7 +140,9 @@ check of B2.8 runs after Stage 3. B4.8 and B4.9 run before B4.4. The
 
 ### Stage 1 - Is the request within the limits?
 
-- **B1.1** The consignment must be at most `max_consignment_bytes`.
+- **B1.1** The consignment must be at most `max_consignment_bytes`. A
+  larger burn is refused after its units are burned
+  ([known limits](tee-spec.md#10-known-limits)).
 - **B1.2** `keccak256(consignment)` must equal `consignment_hash`. This check
   finds a damaged copy only. It is not a safety proof.
 
