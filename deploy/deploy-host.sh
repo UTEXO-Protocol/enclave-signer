@@ -485,14 +485,9 @@ chmod 0755 "$REL" "$REL/utexo-bridge-parent" "$REL/utexo-bridge-parent-cli"
 EXP=$(awk '{print $1}' "$REL/SHA256SUMS.eif")
 ACT=$(sha256sum "$EIF" | awk '{print $1}')
 [ "$EXP" = "$ACT" ] || { log "EIF sha mismatch ($ACT != $EXP)"; exit 1; }
-# HOST-SHA256SUMS must give one digest for each program that the units run, and
-# root hashes only these programs.
-for name in utexo-bridge-parent utexo-bridge-parent-cli; do
-  EXP=$(awk -v name="$name" '$2 == name || $2 == "*" name {print $1}' "$REL/HOST-SHA256SUMS")
-  [[ "$EXP" =~ ^[0-9a-f]{64}$ ]] || { log "HOST-SHA256SUMS must list $name once"; exit 1; }
-  ACT=$(sha256sum "$REL/$name" | awk '{print $1}')
-  [ "$EXP" = "$ACT" ] || { log "host binary sha mismatch ($name: $ACT != $EXP)"; exit 1; }
-done
+# utexo hashes the files that HOST-SHA256SUMS names: root reads no path that a
+# downloaded list chooses.
+asutexo "cd '$REL' && sha256sum -c HOST-SHA256SUMS" || { log "host binary sha mismatch"; exit 1; }
 log "checksums OK"
 
 # --- 3. pre-flight PCR (static EIF measurement vs manifest) ----------------

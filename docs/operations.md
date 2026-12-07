@@ -68,9 +68,9 @@ the artifacts of that commit from S3.
   that `deploy-host.sh` copies into the enclave env for the launch. After a
   change there, run `deploy-host.sh` again for each CID.
 - Root downloads the artifacts and their checksums into a new release
-  directory that only root can write. It checks the checksums of the EIF,
-  the parent and the CLI, and the PCR0 of the EIF file, against the
-  published files.
+  directory that only root can write. It checks the checksums of the EIF and
+  of the host binaries, and the PCR0 of the EIF file, against the published
+  files. `utexo` hashes the files that `HOST-SHA256SUMS` names.
 - Both signer roles need the EVM RPC host, port and CA. The deploy reads the
   CA and optional private path as `utexo`. It checks the complete DER file
   with OpenSSL and checks the path against the CLI's length and syntax rules

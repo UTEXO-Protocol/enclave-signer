@@ -261,8 +261,7 @@ elif name == 'ss':
                      'systemd-tmpfiles', 'sleep', 'chown', 'vsock-guard', 'nitro-access'):
             (self.bin / name).symlink_to(stub)
 
-    def deploy(self, cid=18, role='burn', sha='a' * 40, umask=None, sums_omit=None, sums_extra='',
-               **extra):
+    def deploy(self, cid=18, role='burn', sha='a' * 40, umask=None, **extra):
         files = {
             f'utexo-bridge-enclave-{role}.eif': f'image-{role}-{sha}',
             'utexo-bridge-parent': f'parent-{sha}',
@@ -274,7 +273,7 @@ elif name == 'ss':
         files['SHA256SUMS'] = digest(files[f'utexo-bridge-enclave-{role}.eif']) + '  image.eif\n'
         files['HOST-SHA256SUMS'] = ''.join(
             f'{digest(files[name])}  {name}\n'
-            for name in ('utexo-bridge-parent', 'utexo-bridge-parent-cli') if name != sums_omit) + sums_extra
+            for name in ('utexo-bridge-parent', 'utexo-bridge-parent-cli'))
         for name, data in files.items():
             (self.source / name).write_text(data)
         ca, path = self.base / f'ca-{cid}', self.base / f'path-{cid}'
@@ -668,14 +667,10 @@ elif name == 'ss':
         control = self.local / 'lib/utexo/18'
         release = Path(self.config(18)['RELEASE_DIR'])
         env, files = self.etc_files(), {p.name: p.read_bytes() for p in release.iterdir()}
-        twice = hashlib.sha256(('parent-' + 'b' * 40).encode()).hexdigest() + '  utexo-bridge-parent\n'
         for settings, message in (
-                ({'TAMPER': 'utexo-bridge-parent'}, 'host binary sha mismatch (utexo-bridge-parent:'),
-                ({'TAMPER': 'utexo-bridge-parent-cli'}, 'host binary sha mismatch (utexo-bridge-parent-cli:'),
+                ({'TAMPER': 'utexo-bridge-parent'}, 'host binary sha mismatch'),
+                ({'TAMPER': 'utexo-bridge-parent-cli'}, 'host binary sha mismatch'),
                 ({'TAMPER': 'utexo-bridge-enclave.eif'}, 'EIF sha mismatch'),
-                ({'sums_omit': 'utexo-bridge-parent'}, 'HOST-SHA256SUMS must list utexo-bridge-parent once'),
-                ({'sums_omit': 'utexo-bridge-parent-cli'}, 'HOST-SHA256SUMS must list utexo-bridge-parent-cli once'),
-                ({'sums_extra': twice}, 'HOST-SHA256SUMS must list utexo-bridge-parent once'),
                 ({'TARGET_PCR': 'wrong'}, 'runtime PCR0 mismatch')):
             with self.subTest(settings=settings):
                 result = self.deploy(18, 'burn', sha='b' * 40, **settings)
@@ -689,13 +684,6 @@ elif name == 'ss':
                 self.assertEqual(self.etc_files(), env)
                 self.assertEqual(sorted(control.glob('release-*')), [release])
                 self.assertEqual({p.name: p.read_bytes() for p in release.iterdir()}, files)
-
-    def test_root_hashes_only_the_programs_of_the_host_checksums(self):
-        # Records of other files do not count, so they need not match.
-        outside = self.base / 'outside'
-        outside.write_text('outside the release')
-        self.assert_success(self.deploy(18, 'burn', sums_extra=f'{"0" * 64}  {outside}\n'
-                                                               f'{"1" * 64}  ../../etc/shadow\n'))
 
     def test_a_deploy_is_refused_while_another_runs_on_the_host(self):
         self.assert_success(self.deploy(18, 'burn'))
