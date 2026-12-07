@@ -90,8 +90,9 @@ tag.
 The burn signer reads no deposit. It derives each deposit id, and it reads
 the RPC only for a reject list.
 
-**Clock.** The deadline check, the SPV tip-age check, the header time rule,
-the header rate limit and the certificate checks read the system clock.
+**Clock.** The deadline check, the SPV tip-age and tip-height checks, the
+header time rule, the header rate limit and the certificate checks read the
+system clock.
 Inside Nitro this is the hypervisor clock, and the enclave uses no attested
 time. So the AWS hypervisor is trusted for coarse time, as it is for
 isolation. No request sets the clock. On Linux the enclave copies the
@@ -134,11 +135,11 @@ version field. Each connection carries one request.
 - Each socket read or write can block for `io_idle_timeout_secs`. The socket
   deadline `total_request_timeout_secs` starts when the connection is
   accepted, time in the queue included.
-- The socket deadline does not cancel the work of a handler, with one
-  exception: the burn signer ends its validator child before the deadline
-  ([validator child](#validator-child-burn-signer)). Other work, such as the
-  fascia inspection of the mint signer or a slow RPC call, can go on after
-  the deadline; its reply is then lost.
+- The socket deadline does not cancel the work of a handler, with two
+  exceptions: the burn signer's validator child
+  ([validator child](#validator-child-burn-signer)) and the EVM RPC calls of a
+  sign request both end `RESPONSE_MARGIN` before it, which leaves time to
+  parse the last response. Other work can go on after the deadline; its reply is then lost.
 
 ### Validator child (burn signer)
 
@@ -362,9 +363,10 @@ endpoint.
 ### Runtime limits and memory
 
 The operator can change the time, memory and size limits of a running
-enclave. Each limit only sets when the enclave refuses a request or how long
-it waits, so the attestation does not cover them. The safety rules stay in the
-image. [runtime-limits.md](runtime-limits.md) lists the limits and their
+enclave. The attestation does not cover them. The rule and its one exception,
+the bounds of a gas transaction, are in
+[runtime-limits.md](runtime-limits.md#what-the-attestation-shows). The safety
+rules stay in the image. [runtime-limits.md](runtime-limits.md) lists the limits and their
 image values.
 
 The enclave has a fixed amount of memory and no swap. So the heap that one
@@ -659,6 +661,10 @@ The mint signer checks no witness.
 7. **Freshness.** The chain tip must be at most `SPV_MAX_TIP_AGE_SECS` old
    and at most `SPV_MAX_TIP_FUTURE_SECS` in the future (two hours each). This
    checks timestamps. It does not prove that the parent sent the network tip.
+   On mainnet, the tip may also trail the height predicted from the
+   checkpoint time by at most `SPV_MAX_TIP_HEIGHT_LAG_BLOCKS` (2,500). This
+   refuses a fork of a BtcRelay tip stale for more than about 17 days,
+   longer if blocks came faster than every 10 minutes since the checkpoint.
 8. **Pins until the key is used.** The enclave records the hash and the
    required depth of each block that a check used. It checks both again while
    it holds the lock of the header chain, and keeps the lock until it has
@@ -806,6 +812,11 @@ deployed.
   the commission (M5). The Bridge records the amount it actually received, so
   a token that takes a fee on transfer nets less, and the mint signer refuses
   every deposit of it. The pinned token must not take such a fee.
+- **Large RPC responses.** A deposit whose receipt is over
+  `MAX_EVM_RPC_RESPONSE_BYTES` backs no mint. A burn of an asset with a reject
+  list refuses while the latest or finalized block is over
+  `MAX_BURN_RPC_RESPONSE_BYTES`
+  ([runtime limits](runtime-limits.md#the-reject-list)).
 - **Fee after the lock.** The mint transaction cannot change after the lock,
   and no fee bump is implemented. It must confirm at its original fee.
 - **Spent state.** The mint signer does not see which RGB state an input
@@ -845,16 +856,25 @@ deployed.
   (`EVM_CHAIN_ID=42161`), so its burn signers sign real mainnet releases: a
   compromised stage host can report forged burns and release up to the
   stage Bridge's outflow limits. The stage token must have no market value.
+- **Tip height lag.** The 2,500-block slack assumes a checkpoint under about
+  a year old. A larger hashrate drop than in 2021, or an older checkpoint,
+  refuses every burn until a new image ships.
 - **Test networks.** Testnet4 SPV is test-grade: a host can make
   min-difficulty blocks at almost no cost, and they count for depth and
   freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
   the same rule. The signets and regtest check no proof of work (section 7),
   so they never resolve to `Production`.
-- **Request deadline.** The socket deadline cancels no work of a handler
-  other than the validator child of the burn signer. A handler with slow RPC
-  calls can run past it.
-- **Build reproducibility.** CI does not pin the Docker and BuildKit versions
-  ([building.md](building.md#reproducibility)).
+- **Request deadline.** Apart from the validator child and the EVM RPC calls,
+  the socket deadline cancels no work of a handler.
+- **Build reproducibility.** For a pull request, `reproducible-eif.yml` builds
+  the mint and burn EIFs twice, with the tools pinned in
+  [`build/toolchain.json`](../build/toolchain.json), and fails when the PCRs of
+  the two builds differ. The two builds run on GitHub-hosted Ubuntu 22.04
+  runners only. The APT packages of the builder host and the packages that the
+  Nitro CLI helper image installs are not frozen. So a pass of
+  `reproducible-eif.yml` does not show that another builder host gives the
+  same PCRs. Approve PCR0, PCR1 and PCR2 only after an independent build gives
+  the same values ([building.md](building.md#reproducibility)).
 - **Contract integration.** The Bridge must derive RGB deposit ids as the
   enclave does. Tests compare identifiers, the EIP-712 domain and digests
   with [independent protocol vectors](burn-vector-provenance.md). They do

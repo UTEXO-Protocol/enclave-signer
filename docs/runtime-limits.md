@@ -4,7 +4,10 @@ The enclave has time, memory and size limits. The operator can change them on a
 running enclave. A change needs no new image, so the PCR values and the keys do
 not change.
 
-Each limit only sets when the enclave refuses a request, or how long it waits.
+Each limit sets when the enclave refuses a request, or how long it waits. The
+three bounds of a gas transaction are the exception: they also set how much one
+signed gas transaction may spend, up to ceilings that the image fixes (see
+[What the attestation shows](#what-the-attestation-shows)).
 The safety rules stay in the image (see
 [What stays in the image](#what-stays-in-the-image)). The gas limit of a gas
 transaction is a limit too: it decides how many deposits a release can cite,
@@ -42,7 +45,8 @@ values. `limits set --reset` goes back to the image values first. `limits reset`
 goes back to the image values. Each command prints the table of `limits show`.
 
 The next request uses the new values. A request that is in progress reads each
-limit when it needs it, so a change can reach it between two steps. A forwarder
+limit when it needs it, so a change can reach it between two steps. The
+enclave does not check values from two sets against each other. A forwarder
 connection keeps the `io_idle_timeout_secs` it started with, and a new
 connection uses the new value. Change the limits when the enclave is idle.
 
@@ -68,7 +72,9 @@ the timeouts above the enclave first ([The parent](#the-parent)).
 `set-endpoints`. The file is optional: with no file, the launch sends nothing and
 logs nothing. The enclave unit runs as `ubuntu`, so that user must be able to read
 the file. If the launch cannot read the file, or the enclave refuses it, the launch
-logs this and continues, and the enclave keeps the image values. A line that names
+logs this and continues, and the enclave keeps the image values. For the bounds
+of a gas transaction an image value can be higher than the value the file asks
+for, so a gas transaction can then spend more than the file allows. A line that names
 a limit reserved in the schema (`max_rgb_lib_ms`, `max_witness_check_cost`,
 `max_bundle_id_cost`, `max_reject_walk_cost`) sets nothing: the CLI skips it with a
 note, and the other lines apply.
@@ -86,7 +92,7 @@ checks them at launch.
 | `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one read or write on a request socket. A forwarder also gives this time to a write that moves no byte, and to the second direction of a connection after the first has ended ([outbound connections](tee-spec.md#outbound-connections)). |
 | `first_bytes_timeout_secs` | 10 | 1 | 3600 | Time for the first bytes of an egress client. |
 | `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call. |
-| `max_reject_list_entries` | 18000 | 1 | 2^32 | Entries of a reject list. |
+| `max_reject_list_entries` | 10000 | 1 | 2^32 | Entries of a reject list. |
 | `reject_list_page_entries` | 1000 | 1 | 2^20 | Entries in one RPC call that reads a reject list. |
 | `max_message_bytes` | 25165824 | 1048576 | 2^32 - 1 | Size of one frame. |
 | `max_wire_elements` | 524288 | 1024 | 2^32 | Protobuf field occurrences in a request. |
@@ -102,7 +108,7 @@ checks them at launch.
 | `mint_max_inputs` | 16 | 1 | 2^20 | Inputs of a mint transaction, before the enclave decodes a fascia. |
 | `mint_max_outputs` | 16 | 1 | 2^20 | Outputs of a mint transaction, before the enclave decodes a fascia. |
 | `gas_tx_max_gas_limit` | 3000000 | 21000 | 32000000 | The highest `gasLimit` of a gas transaction ([burn flow](burn-flow.md), G4). A release pays gas for each deposit that it cites, so a burn with a long mint ancestry needs a higher value. |
-| `gas_tx_max_fee_per_gas` | 1000000000 | 1 | 10000000000 | The highest fee in wei for each unit of gas of a gas transaction: `maxFeePerGas`, `maxPriorityFeePerGas` and the legacy `gasPrice` ([burn flow](burn-flow.md), G4). When the gas price of the chain is above it, the gas key signs nothing. |
+| `gas_tx_max_fee_per_gas` | 1000000000 | 1 | 10000000000 | The highest fee in wei for each unit of gas of a gas transaction: `maxFeePerGas`, `maxPriorityFeePerGas` and the legacy `gasPrice` ([burn flow](burn-flow.md), G4). A block can include the transaction only while its base fee is at or below this fee, so while the base fee is above it the signed transaction waits until the base fee falls. |
 | `gas_tx_max_value_wei` | 5000000000000000 | 1 | 50000000000000000 | The highest native value in wei of a gas transaction ([burn flow](burn-flow.md), G6). Only `lzFundsOutCall` carries a value: the LayerZero fee. |
 
 The image env can set the image value of `max_consignment_bytes`, to a lower
@@ -122,19 +128,24 @@ refuses the request and changes nothing.
 - Each value must be in its range.
 - Each per-call timeout must be at most `total_request_timeout_secs`:
   `io_idle_timeout_secs`, `first_bytes_timeout_secs` and `evm_rpc_timeout_secs`.
-  The deadline does not stop a network call of the enclave, so a longer network
-  timeout lets one stalled call hold a worker past the deadline. With the image
-  timeouts, a deadline below 15 s also needs a lower `evm_rpc_timeout_secs`.
+  The EVM RPC calls of a sign request end 2 s before the deadline, which leaves
+  time to parse the last response. No other network call ends at the deadline,
+  so a longer timeout lets one stalled call hold a worker past it. With the
+  image timeouts, a deadline below 15 s also needs a lower
+  `evm_rpc_timeout_secs`.
 - `mint_replay_ttl_secs` must be above `total_request_timeout_secs`, so an entry
   outlives the request that made it.
 - The densest consignment at `max_consignment_bytes` must fit the heap of a frame
   (`enclave/src/memory.rs`). So a larger consignment needs a larger
   `max_message_bytes`.
-- A densest consignment and a reject list at `max_reject_list_entries` must fit
-  the heap of a frame together. At the image values, the list limit stops at about
-  18,300 entries. Each MiB less of `max_consignment_bytes` gives room for about
-  140,000 more entries.
-- Two dense PSBTs at `max_psbt_bytes` must fit the heap of a frame.
+- A densest consignment, a reject list at `max_reject_list_entries` and one EVM
+  RPC response must fit the heap of a frame together. At the image values, the
+  list limit stops at about 10,400 entries. Each MiB less of
+  `max_consignment_bytes` gives room for about 140,000 more entries.
+- Two dense PSBTs at `max_psbt_bytes` and one EVM RPC response at its size limit
+  must fit the heap of a frame.
+- A reject-list page must fit one EVM RPC response of the burn signer: at most
+  1,008 entries.
 - A release build must have enough usable memory for four requests at the new
   limits, a consignment scratch file for each request, on the burn signer a
   validator reserve for each request, and the baseline. rgb-lib reads a
@@ -163,6 +174,12 @@ Each page is one RPC call, and the calls use the time of the request deadline. A
 about a second for each page, a long list also needs a larger
 `total_request_timeout_secs`. `reject_list_page_entries` does not change what the
 enclave reads.
+
+The enclave refuses an EVM RPC response over a compiled-in size: 4 MiB on the
+mint signer (`MAX_EVM_RPC_RESPONSE_BYTES`), 256 KiB on the burn signer
+(`MAX_BURN_RPC_RESPONSE_BYTES`). An honest deposit receipt is far smaller; only
+a transaction that does little but emit events can reach it. 256 KiB holds a
+page of 1,000 entries or a block of about 3,800 transactions.
 
 ## The mint replay guard
 
@@ -231,8 +248,9 @@ host deploy. The release workflow does not forward the profile overrides.
 ## What the attestation shows
 
 The attestation does not cover these values. Two enclaves with the same PCR values
-can have different limits. Anyone who can reach the enclave from the parent
-instance can change them. The gRPC service of the parent does not expose
+can have different limits. With `vsock`, a caller on the parent instance can
+change them. Without it, a caller who can reach `ENCLAVE_LISTEN_ADDR` can
+change them. The enclave accepts `SetLimits` in every phase. The gRPC service of the parent does not expose
 `SetLimits`, so a gRPC client cannot change them.
 
 The image fixes the range of every limit, and PCR0 measures it. For the three

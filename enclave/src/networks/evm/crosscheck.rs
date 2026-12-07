@@ -286,7 +286,9 @@ struct ProofBlock {
 /// 2. Require a header there. This proves the TEE is in sync.
 /// 3. Require the calldata `proof` to name that height.
 /// 4. Require both commitment words to equal the relay record that the
-///    enclave builds from its own chain ([`relay_record`]).
+///    enclave builds from its own chain ([`relay_record`]), and every witness
+///    of the consignment `min_confirmations` deep at `latest`, so the relay
+///    covers each block and its confirmations (`assert_witnesses_within_relay`).
 ///
 /// The `proof` slot is `abi.encode(uint256 sourceHeight, bytes32 sourceCommit,
 /// uint256 latestHeight, bytes32 latestCommit)` (`RGBVerifier` proof `abi.decode`).
@@ -380,7 +382,9 @@ pub fn verify_btc_relay_agreement(
                 }
             }
             assert_relay_commitment(chain, &source, "source")?;
-            assert_relay_commitment(chain, &latest, "latest")
+            assert_relay_commitment(chain, &latest, "latest")?;
+            // After the `latest` compare, so that a wrong word is named as such.
+            assert_witnesses_within_relay(validated, &latest, min_confirmations)
         }
         BtcRelayMode::None => {
             for (block, label) in [(&source, "source"), (&latest, "latest")] {
@@ -405,6 +409,43 @@ pub fn verify_btc_relay_agreement(
             Ok(())
         }
     }
+}
+
+/// Refuses a consignment with a witness less than `min_confirmations` deep
+/// at the proof's `latest` block.
+///
+/// The `latest` commitment covers its header and so, by hash linkage, every
+/// header below it: those blocks are in the relay's chain. A block above it
+/// is only in the headers the parent sent. RGB validation does not require a
+/// transfer's witness to be mined before the witness of a later transfer, so
+/// an older transfer can sit in such a block, or have its confirmations
+/// there, mined in private. RGBVerifier bounds the depth of `latest` from
+/// above only, so it can be the relay tip, and the enclave counts each
+/// confirmation within it. A later relay block in the proof covers more.
+fn assert_witnesses_within_relay(
+    validated: &ValidatedConsignment,
+    latest: &ProofBlock,
+    min_confirmations: u32,
+) -> Result<()> {
+    let deepest_allowed = u64::from(latest.height) + 1;
+    if let Some(block) = validated
+        .witness_blocks
+        .iter()
+        .find(|block| u64::from(block.height) + u64::from(min_confirmations) > deepest_allowed)
+    {
+        // The bridge matches "at height N, above the relay latest height M" and
+        // waits for the relay to reach N.
+        return Err(EnclaveError::CrossCheck(format!(
+            "witness tx {} at height {} has {min_confirmations} confirmations at height {}, above \
+             the relay latest height {} - the relay does not cover its confirmations, refusing to \
+             sign (a proof with a later latest block covers it)",
+            hex::encode(block.txid),
+            block.height,
+            (u64::from(block.height) + u64::from(min_confirmations)).saturating_sub(1),
+            latest.height
+        )));
+    }
+    Ok(())
 }
 
 /// Refuses unless the calldata commitment is `keccak256` of the relay record

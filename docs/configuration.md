@@ -8,7 +8,7 @@ the deploy script are in [operations.md](operations.md).
 |------|--------|--------------|-----------|
 | [Image settings](#image-settings) | The image recipe, as `ENV` | A new image | PCR0. The attested policy also commits some of them. |
 | [Launch values](#launch-values) | The operator, once per boot (`SetEndpoints`) | A new launch | A `Production` policy commits the public ones. PCR0 does not. |
-| [Runtime limits](runtime-limits.md) | The operator, at any time (`limits set`) | The next request | Nothing. They only refuse or delay work. |
+| [Runtime limits](runtime-limits.md) | The operator, at any time (`limits set`) | See [Commands](runtime-limits.md#commands) | Nothing. They refuse or delay work, and the gas-transaction bounds also set what one gas transaction may spend, up to their image ceilings. |
 | [Parent settings](#parent-settings) | The environment of the parent | A parent restart | Nothing. The parent is not trusted. |
 
 A Nitro enclave takes no environment from the host. So an image setting
@@ -41,7 +41,7 @@ All of the first three are required for a `Production` policy.
 | `RGB_ASSET_ID` | empty | Pinned RGB contract id, written as rgb-lib writes it (`rgb:` and hyphenated groups, no mnemonic). A mint or burn signer reads the pin once, at launch, and does not start without it, or with one that is not a contract id or is in another form. There is no default asset. |
 | `FUNDS_IN_CONTRACT` | the proxy address | The emitter of `FundsIn` and `BridgeFundsIn`. Unset uses the proxy address; a set value that is not an address stops the boot. Attested. It must be non-zero in production. |
 | `TOKEN_CONTRACT` | zero | The ERC-20 that the Bridge releases. An input of `burnId` and of the deposit id. Attested. It must be non-zero in production. |
-| `BTC_RELAY_MODE` | `required` | `required` checks both BtcRelay words of a release against the enclave's own records. `none` requires both words to be zero. A production policy refuses to boot on `none`. A public-Signet image runs with `none`, and a release build on `signet` refuses to boot on `required`. Any other value stops the boot. |
+| `BTC_RELAY_MODE` | `required` | `required` checks both BtcRelay words of a release against the enclave's own records, and requires every witness of the consignment to be `SPV_MIN_CONFIRMATIONS` deep at the proof's latest block. `none` requires both words to be zero. A production policy refuses to boot on `none`. A public-Signet image runs with `none`, and a release build on `signet` refuses to boot on `required`. Any other value stops the boot. |
 | `BITCOIN_NETWORK` | `bitcoin` | `bitcoin` (or `mainnet`), `testnet3` (or `testnet`), `testnet4`, `signet`, `signetcustom` or `regtest`. It selects the SPV rules and checkpoint, the RGB chain network, the coin types and the xpub prefix. An unknown value stops the boot. Attested. A production policy on EVM chain 1 or 42161 requires `bitcoin`. A release build never gets a production policy on `signet`, `signetcustom` or `regtest`: of these it boots only as the public-Signet image. |
 
 ### Acceptance rules

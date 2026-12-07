@@ -2,6 +2,8 @@
 // the RGB -> EVM direction only.
 #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
 pub mod burn_destination;
+#[cfg(feature = "rgb-validation")]
+pub mod capped_http;
 #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
 pub mod crosscheck;
 #[cfg(feature = "rgb-validation")]

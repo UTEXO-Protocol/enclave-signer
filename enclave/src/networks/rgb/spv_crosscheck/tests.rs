@@ -509,3 +509,38 @@ fn a_shorter_heavier_reorg_above_a_witness_block_refuses_at_signing() {
         "got: {err}"
     );
 }
+
+/// A mainnet chain of the real headers 951_553..=951_564 on `checkpoint`.
+fn mainnet_chain_on(checkpoint: Checkpoint) -> HeaderChain {
+    let raw: Vec<Vec<u8>> = include_str!("../spv/chain/mainnet_951553_951564.hex")
+        .lines()
+        .map(|line| hex::decode(line).unwrap())
+        .collect();
+    let mut chain = HeaderChain::new(Network::Mainnet, checkpoint);
+    chain
+        .submit_headers(951_553, &raw, ANY_HEADER_CLOCK)
+        .unwrap();
+    chain
+}
+
+/// Backdating the checkpoint makes the same real headers look short for the
+/// time passed: 10 days passes, 30 days refuses.
+#[test]
+fn a_mainnet_tip_too_low_for_the_time_since_the_checkpoint_refuses() {
+    use crate::networks::rgb::spv::checkpoint::MAINNET_CHECKPOINT;
+
+    let day = 24 * 60 * 60;
+    let fresh = |chain: &HeaderChain| unix(u64::from(chain.tip_time()) + 600);
+    let backdated = |days: u32| Checkpoint {
+        time: MAINNET_CHECKPOINT.time - days * day,
+        ..MAINNET_CHECKPOINT
+    };
+
+    let chain = mainnet_chain_on(MAINNET_CHECKPOINT);
+    assert_chain_fresh(&chain, fresh(&chain)).unwrap();
+    let chain = mainnet_chain_on(backdated(10));
+    assert_chain_fresh(&chain, fresh(&chain)).unwrap();
+    let chain = mainnet_chain_on(backdated(30));
+    let err = assert_chain_fresh(&chain, fresh(&chain)).unwrap_err();
+    assert!(err.to_string().contains("lowest plausible height"), "{err}");
+}

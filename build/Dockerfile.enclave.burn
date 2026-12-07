@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # Burn signer enclave image: RGB -> EVM only (vsock + burn-signer).
 # Every dependency of the enclave workspace is public: the build takes no secret.
 # Example: docker build --build-arg RGB_ASSET_ID="$RGB_ASSET_ID" -f build/Dockerfile.enclave.burn .
@@ -74,7 +74,7 @@ RUN --mount=type=bind,source=build/apt-snapshot-install.sh,target=/usr/local/bin
 
 WORKDIR /app
 COPY --from=builder /build/target/release/utexo-bridge-enclave /app/utexo-bridge-enclave
-COPY build/entrypoint.sh /app/entrypoint.sh
+COPY --chmod=0755 build/entrypoint.sh /app/entrypoint.sh
 
 RUN chmod +x /app/utexo-bridge-enclave /app/entrypoint.sh
 # Reject missing libraries or incompatible symbol versions before EIF conversion.
