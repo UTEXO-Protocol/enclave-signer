@@ -230,9 +230,10 @@ rules around it are the enclave's.
   first would make it a tapret host that the opret check never sees. P2A is
   not P2TR. rgb-lib verifies the commitment with the DBC proof that the
   fascia carries, and that proof holds only when this first output is of the
-  proof's kind. The enclave requires the inspection to report the opret close
-  method, so the inspection refuses a transaction whose first such output is
-  a P2TR, or that has none.
+  proof's kind. A valid tapret proof passes the inspection, and the enclave
+  refuses it, because the mint signer signs an opret commitment only. An
+  opret proof does not hold in a transaction whose first such output is a
+  P2TR, or that has none, so the inspection refuses it.
 - **F4** `fascia` must not be empty and must be at most `MAX_FASCIA_BYTES`,
   which the enclave checks before the bytes reach rgb-lib. It must then decode
   as rgb-lib reads its fascia file: strict encoding, nothing after it. Its
