@@ -8,8 +8,6 @@
 //! the rate limit, then the committed transition, then key ownership of each
 //! new right. No network.
 
-use std::time::Instant;
-
 use super::context::ServerContext;
 use super::signers::sign_colored_psbt;
 use crate::error::Result;
@@ -25,7 +23,7 @@ pub(super) fn handle_sign_rights_refill(
     ctx.state
         .with_keys(|keys| psbt_validation::refill_gate(&psbt, keys))?;
     // RR15 counts only requests past the gate, so junk cannot use it up.
-    ctx.state.refill_rate.admit(Instant::now())?;
+    ctx.state.refill_rate.admit()?;
     let own_colored_vout = |psbt: &bitcoin::psbt::Psbt, vout: u32| {
         ctx.state
             .with_keys(|keys| {

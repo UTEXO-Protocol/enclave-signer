@@ -12,7 +12,8 @@ use crate::error::{EnclaveError, Result};
 /// Rights refills admitted past the cheap gate in any sliding `WINDOW`.
 pub const MAX_REFILLS_PER_HOUR: usize = 12;
 
-/// Plain-BTC requests admitted past their checks in any sliding `WINDOW`.
+/// Signed plain-BTC PSBT requests in any sliding `WINDOW`. One request can
+/// sign several inputs; it counts once.
 pub const MAX_BTC_SIGNS_PER_HOUR: usize = 12;
 
 const WINDOW: Duration = Duration::from_secs(60 * 60);
@@ -34,12 +35,17 @@ impl HourlyLimit {
         }
     }
 
-    /// Admits one request at `now`, or refuses it once the last `WINDOW` holds
+    /// Admits one request now, or refuses it once the last `WINDOW` holds
     /// `max`. A refused request does not count.
-    pub fn admit(&self, now: Instant) -> Result<()> {
+    pub fn admit(&self) -> Result<()> {
+        self.admit_at(Instant::now)
+    }
+
+    fn admit_at(&self, clock: impl FnOnce() -> Instant) -> Result<()> {
         let mut admitted = self.admitted.lock().map_err(|e| {
             EnclaveError::Internal(format!("{} rate limit poisoned: {e}", self.what))
         })?;
+        let now = clock();
         while admitted
             .front()
             .is_some_and(|t| now.saturating_duration_since(*t) >= WINDOW)
@@ -67,14 +73,30 @@ mod tests {
         HourlyLimit::new("test", MAX)
     }
 
+    /// Concurrent requests must enqueue in time order, or an expired entry
+    /// behind a newer one keeps its slot. So the clock is read under the lock.
+    #[test]
+    fn reads_the_clock_while_holding_the_lock() {
+        let limit = limit();
+        limit
+            .admit_at(|| {
+                assert!(
+                    limit.admitted.try_lock().is_err(),
+                    "clock read before the lock"
+                );
+                Instant::now()
+            })
+            .unwrap();
+    }
+
     #[test]
     fn admits_max_in_an_hour_then_refuses_the_next() {
         let limit = limit();
         let t0 = Instant::now();
         for i in 0..MAX as u64 {
-            limit.admit(t0 + Duration::from_secs(i)).unwrap();
+            limit.admit_at(|| t0 + Duration::from_secs(i)).unwrap();
         }
-        let err = limit.admit(t0 + Duration::from_secs(60)).unwrap_err();
+        let err = limit.admit_at(|| t0 + Duration::from_secs(60)).unwrap_err();
         assert!(err.to_string().contains("test rate limit"), "{err}");
     }
 
@@ -83,14 +105,14 @@ mod tests {
         let limit = limit();
         let t0 = Instant::now();
         for _ in 0..MAX {
-            limit.admit(t0).unwrap();
+            limit.admit_at(|| t0).unwrap();
         }
         for _ in 0..3 {
-            assert!(limit.admit(t0 + Duration::from_secs(1)).is_err());
+            assert!(limit.admit_at(|| t0 + Duration::from_secs(1)).is_err());
         }
         // Only the admitted ones age out, so the next window is full again.
         for _ in 0..MAX {
-            limit.admit(t0 + WINDOW).unwrap();
+            limit.admit_at(|| t0 + WINDOW).unwrap();
         }
     }
 
@@ -98,12 +120,14 @@ mod tests {
     fn the_window_slides_one_admission_at_a_time() {
         let limit = limit();
         let t0 = Instant::now();
-        limit.admit(t0).unwrap();
+        limit.admit_at(|| t0).unwrap();
         for _ in 1..MAX {
-            limit.admit(t0 + Duration::from_secs(600)).unwrap();
+            limit.admit_at(|| t0 + Duration::from_secs(600)).unwrap();
         }
-        assert!(limit.admit(t0 + WINDOW - Duration::from_secs(1)).is_err());
-        limit.admit(t0 + WINDOW).unwrap();
-        assert!(limit.admit(t0 + WINDOW).is_err());
+        assert!(limit
+            .admit_at(|| t0 + WINDOW - Duration::from_secs(1))
+            .is_err());
+        limit.admit_at(|| t0 + WINDOW).unwrap();
+        assert!(limit.admit_at(|| t0 + WINDOW).is_err());
     }
 }

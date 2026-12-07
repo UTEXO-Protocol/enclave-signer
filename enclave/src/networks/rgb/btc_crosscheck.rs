@@ -16,7 +16,7 @@
 //!   * Fee policy ([`crate::networks::rgb::psbt_validation::check_psbt_fee`]):
 //!     the pinned maximum fee rate and absolute fee of the mint path. These
 //!     bound one transaction; the handler admits at most
-//!     `MAX_BTC_SIGNS_PER_HOUR` requests past them. Every input
+//!     `MAX_BTC_SIGNS_PER_HOUR` signed PSBT requests past them. Every input
 //!     must be sizeable: a P2TR input with no Taproot spend metadata or a
 //!     non-CHECKMULTISIG P2WSH input fails the whole request.
 //!   * Amount cap (`BTC_MAX_TOTAL_SATS`) on total input value, not output

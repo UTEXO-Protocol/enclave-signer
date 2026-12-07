@@ -207,7 +207,7 @@ pub(super) fn handle_sign_btc(ctx: &ServerContext, req: SignBtcRequest) -> Resul
     }
     // Counts only requests that would return a signature, so a request that
     // signs nothing cannot use it up. A refused one drops its signature.
-    ctx.state.btc_rate.admit(std::time::Instant::now())?;
+    ctx.state.btc_rate.admit()?;
 
     tracing::info!(inputs_signed, "plain-BTC PSBT signed");
 

@@ -455,8 +455,8 @@ is a request of its own: a `Sign` request cannot reach this path.
   0 sat.
 - The fee limits of Stage 3 apply. An input whose size the enclave cannot
   estimate refuses the request.
-- At most `MAX_BTC_SIGNS_PER_HOUR` (12) requests in any sliding hour
-  return a signature. The count is in memory and per enclave, and a restart
+- At most `MAX_BTC_SIGNS_PER_HOUR` (12) signed PSBT requests in any
+  sliding hour. One request can sign several inputs; it counts once. The count is in memory and per enclave, and a restart
   resets it. A request that the checks refuse, or that signs no input, does
   not count.
 
@@ -475,8 +475,8 @@ tree, so no rule accepts it.
 
 No deposit backs a plain-BTC request, and the change goes back to a vanilla
 output that the host can submit again. So a compromised host can turn the
-vanilla balance into fees, at most `MAX_FEE_SATS` per signature and
-`MAX_BTC_SIGNS_PER_HOUR` signatures an hour per enclave process. A relaunch
+vanilla balance into fees, at most `MAX_FEE_SATS` per request and
+`MAX_BTC_SIGNS_PER_HOUR` signed PSBT requests an hour per enclave process. A relaunch
 or a second replica makes that faster. It cannot pay an address outside the
 wallet. The limit can also lock the connector out for the rest of the hour
 ([tee-spec](tee-spec.md#10-known-limits), SignBtc spending).

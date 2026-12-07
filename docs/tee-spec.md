@@ -549,7 +549,7 @@ state the spent output holds. It then signs with the colored account.
   attests that switch. Each request must pay its
   outputs back into the custody of its inputs, within a value cap, an
   unowned-sats budget and the fee policy, and at most
-  `MAX_BTC_SIGNS_PER_HOUR` requests pass in any hour
+  `MAX_BTC_SIGNS_PER_HOUR` signed PSBT requests pass in any hour
   ([mint-flow.md](mint-flow.md#7-plain-btc-signbtc)).
 - **`SignRightsRefill`** signs the mint wallet's own send of one mint right
   to new rights. No deposit backs it, so its rule checks shape only: every
@@ -791,8 +791,8 @@ deployed.
   ([mint-flow.md](mint-flow.md), section 8).
 - **SignBtc spending.** `SignBtc` has an hourly rate limit, not a total. A
   compromised host can submit the change again and again and turn the
-  vanilla balance into miner fees, at most `MAX_FEE_SATS` per signature and
-  `MAX_BTC_SIGNS_PER_HOUR` signatures an hour per enclave process. It cannot
+  vanilla balance into miner fees, at most `MAX_FEE_SATS` per request and
+  `MAX_BTC_SIGNS_PER_HOUR` signed PSBT requests an hour per enclave process. It cannot
   pay an address outside the wallet. The enclave does not check that an
   input exists, and the attested key bundle publishes the vanilla account
   key. So any caller that reaches the enclave can use up the hour with
