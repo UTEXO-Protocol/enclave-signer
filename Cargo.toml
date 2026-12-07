@@ -26,3 +26,11 @@ codegen-units = 1
 # profile above is untouched, so image measurements do not change.
 [profile.dev.package."*"]
 opt-level = 2
+
+# rgb-lib patches rgb-consensus to this commit, but Cargo applies only the
+# `[patch]` of the root workspace, so this one repeats rgb-lib's. Its DBC proof
+# verifiers require the first OP_RETURN or P2TR output of a transaction to be
+# of the proof's kind, which `inspect_fascia` relies on for mint rule F3.
+# `parent/Cargo.toml` repeats this patch for its tests that build the enclave.
+[patch.crates-io]
+rgb-consensus = { git = "https://github.com/rgb-protocol/rgb-consensus", rev = "09c49d2943019257406269794adc9275937cbfef" }
