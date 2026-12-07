@@ -271,13 +271,52 @@ first reboot, make sure that each signer of the host can get its seed again: a
 mint signer through KMS, and a burn signer from a live donor on another host
 with the same PCRs and attested policy ([Restart and upgrade](#restart-and-upgrade)).
 
+Before that reboot, check that the Parent can read its mTLS files for every CID
+you plan to deploy on this host. If the `utexo` service account does not yet
+exist, create it with the same settings as host preparation:
+
+```bash
+sudo useradd --system --user-group --home-dir /var/lib/utexo --no-create-home \
+  --shell /usr/sbin/nologin utexo
+```
+
+Set the CID list and TLS directory to the values for this host. The check opens
+each file as `utexo` with the Parent's filesystem restrictions and reports the
+path of any missing, empty or unreadable file.
+
+```bash
+cids=(16 24)  # Replace with every CID planned on this host.
+sudo systemd-run --quiet --wait --pipe --collect --expand-environment=no \
+  -p User=utexo -p ProtectHome=yes -p PrivateTmp=yes -- \
+  /bin/sh -c '
+    dir=$1
+    shift
+    [ "$#" -gt 0 ] || exit 1
+    status=0
+    for cid do
+      for name in server.pem server.key client-ca.pem clients.acl; do
+        file=$dir/$cid/$name
+        if ! (test -f "$file" && test -s "$file" && : < "$file"); then
+          printf "Missing, empty or unreadable: %s\n" "$file" >&2
+          status=1
+        fi
+      done
+    done
+    exit "$status"
+  ' check "${PARENT_TLS_DIR:-/etc/utexo/tls}" "${cids[@]}"
+```
+
+If the check fails, provision the named files and grant `utexo` access through
+their parent directories. Keep the server key private. Repeat the check and
+proceed with the reboot only when it succeeds.
+
 1. When `/sys/kernel/security/lsm` has no `bpf`, add `bpf` at the end of the
    `lsm=` kernel parameter and reboot. On this AMI, a GRUB drop-in under
    `/etc/default/grub.d/` can append
    `lsm=<list>,bpf` to `GRUB_CMDLINE_LINUX_DEFAULT`, then run `update-grub`.
    For `<list>`, take the `lsm=` that the GRUB settings give, or else the
    content of `/sys/kernel/security/lsm`.
-2. Run `bash deploy/host-prep-vsock.sh` as root. It creates the user,
+2. Run `bash deploy/host-prep-vsock.sh` as root. It checks the service account,
    installs the guard, `utexo.slice`, `utexo-run` and the proxy settings, and
    enables the guard.
 3. Reboot. The guard loads at boot, before the services start. Until the
@@ -317,13 +356,8 @@ with the same PCRs and attested policy ([Restart and upgrade](#restart-and-upgra
 Run the parent CLI and `nitro-cli console` as root through `utexo-run`. It
 runs the guard check, then one command as `utexo` in `utexo.slice`, with the
 working directory, terminal and environment of the caller. The command can read
-only the files that `utexo` can read. The CLI of the release that runs is the
-`CLI` of `/etc/utexo/enclave-<CID>.env`:
-
-```bash
-CLI=$(sed -n 's/^CLI=//p' /etc/utexo/enclave-16.env)
-sudo utexo-run "$CLI" --addr vsock://16:5000 health
-```
+only the files that `utexo` can read. Use the active release's `CLI` from
+`/etc/utexo/enclave-<CID>.env`, as in the [readiness check](#readiness).
 
 Run the other nitro-cli commands as `utexo` too, with
 `sudo runuser -u utexo -- nitro-cli`: `describe-enclaves` and
@@ -345,7 +379,7 @@ make sure that each signer of the host can get its seed again.
 1. Run `apt-mark unhold` for the held kernel packages, and upgrade them.
 2. Reboot, and check that `/usr/local/lib/utexo/vsock-guard check` passes.
 3. Run `bash deploy/host-prep-vsock.sh`, which puts the new packages on hold.
-   Then do step 5 of the host preparation for each CID.
+   Then deploy and verify one CID at a time as described in [Vsock access](#vsock-access).
 
 Go to the next host only when this one passes.
 
@@ -409,7 +443,8 @@ other hosts. The deploy script gives the three parents the health ports
 `header_sync`:
 
 ```bash
-utexo-bridge-parent-cli --addr vsock://16:5000 health
+CLI=$(sed -n 's/^CLI=//p' /etc/utexo/enclave-16.env)
+sudo utexo-run "$CLI" --addr vsock://16:5000 health
 ```
 
 ## Lost `SetEndpoints` reply
