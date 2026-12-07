@@ -42,6 +42,8 @@ const WITNESS_SATS: u64 = DEFAULT_MINT_WITNESS_SAT;
 /// The fee of a witness mint: its right pays it, the witness output and the change.
 const WITNESS_MINT_FEE: u64 = 300;
 const WITNESS_CHANGE_SATS: u64 = RIGHT_SATS - WITNESS_SATS - WITNESS_MINT_FEE;
+/// Sats on a fee input of a mint (F7).
+const FEE_INPUT_SATS: u64 = 1_000;
 
 /// Our Colored key-path output at `[0, index]`.
 fn ours(keys: &KeyManager, index: u32, sats: u64) -> TxOut {
@@ -57,8 +59,8 @@ fn seeded(keys: &KeyManager) -> (History, Vec<Utxo>) {
     seeded_to(keys, &[1, 2])
 }
 
-/// [`seeded`] with both rights on vout 1. A mint spends one input (F7), so
-/// state rgb-lib moves beside it sits on the UTXO of its right.
+/// [`seeded`] with both rights on vout 1. These mints spend only the UTXO of
+/// their right, so state rgb-lib moves beside it sits on that UTXO.
 fn seeded_on_one_utxo(keys: &KeyManager) -> (History, Vec<Utxo>) {
     seeded_to(keys, &[1, 1])
 }
@@ -1140,27 +1142,67 @@ fn refuses_foreign_input() {
     );
 }
 
-/// A fee input beside the right: F7 refuses a second input.
-#[test]
-fn refuses_a_mint_with_a_fee_input() {
+/// A mint on seed right 0 that also spends `fee_inputs` plain Colored UTXOs
+/// of ours at `[0, 3]` and on, change to `[0, 99]`.
+fn mint_with_fee_inputs(fee_inputs: u8) -> (History, Made) {
     let keys = fx::km();
     let (mut history, rights) = seeded(&keys);
     let to = BuilderSeal::Concealed(recipient());
-    let change = ours(&keys, 99, CHANGE_SATS);
-    let extra = vec![rights[1].outpoint];
+    let change = ours(
+        &keys,
+        99,
+        CHANGE_SATS + FEE_INPUT_SATS * u64::from(fee_inputs),
+    );
+    let extra = (0..fee_inputs)
+        .map(|i| gen::outpoint(0xF1 + i, 0))
+        .collect();
     let mut mint = history.mint(rights[0], MINTED, BEFORE_BLOCK, to, extra, vec![change]);
     our_input(&mut mint.psbt, &keys, 1);
-    fx::anchor_input(
-        &mut mint.psbt,
-        1,
-        &keys,
-        AccountType::Colored,
-        0,
-        2,
-        RIGHT_SATS,
-    );
+    for i in 0..fee_inputs {
+        let (index, child) = (1 + usize::from(i), 3 + u32::from(i));
+        fx::anchor_input(
+            &mut mint.psbt,
+            index,
+            &keys,
+            AccountType::Colored,
+            0,
+            child,
+            FEE_INPUT_SATS,
+        );
+    }
+    claim_change(&mut mint.psbt, &keys, 1);
+    (history, mint)
+}
+
+/// F7: the right and one fee input, when the right's sats do not cover the fee.
+#[test]
+fn signs_a_mint_with_one_fee_input() {
+    let (history, mint) = mint_with_fee_inputs(1);
+    let (minted, bound) = run_mint(&destination(&mint), &pinned(&history));
+    assert_eq!(minted.unwrap(), MINTED);
+    assert!(bound.is_some());
+}
+
+#[test]
+fn refuses_a_mint_with_two_fee_inputs() {
+    let (history, mint) = mint_with_fee_inputs(2);
     let err = mint_refusal(&destination(&mint), &history);
-    assert!(err.contains("spends 2 inputs"), "{err}");
+    assert!(err.contains("spends 3 inputs"), "{err}");
+}
+
+/// A fee input that is not a Colored key-path input of ours is refused.
+#[test]
+fn refuses_a_fee_input_of_someone_else() {
+    let (history, mut mint) = mint_with_fee_inputs(1);
+    let input = &mut mint.psbt.inputs[1];
+    input.witness_utxo.as_mut().unwrap().script_pubkey = fx::foreign_address(0xB2);
+    input.tap_internal_key = None;
+    input.tap_key_origins.clear();
+    let err = mint_refusal(&destination(&mint), &history);
+    assert!(
+        err.contains("input 1 is not a Colored key-path input"),
+        "{err}"
+    );
 }
 
 /// A mint signer without `RGB_ASSET_ID` refuses.

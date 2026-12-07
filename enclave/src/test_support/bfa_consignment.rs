@@ -426,7 +426,7 @@ impl History {
     ) -> Committed {
         assert_eq!(
             beside.outpoint, right.outpoint,
-            "the mint tx spends only its right"
+            "this fixture's mint tx spends only the UTXO of its right"
         );
         let moved = self.rights_transition(beside, &[vout]);
         let mint = self

@@ -152,17 +152,18 @@ fn pinned_commitment(
     psbt_commit::committed_transition(psbt, fascia, "fascia", pin, own_vout)
 }
 
-/// F7: the mint spends [`psbt_validation::MINT_INPUTS`] inputs, all Colored
-/// key-path inputs of this enclave. Returns them, for the fee bound.
+/// F7: the mint spends its right and at most
+/// [`psbt_validation::MAX_MINT_FEE_INPUTS`] fee inputs, all Colored key-path
+/// inputs of this enclave. Returns them, for the fee bound.
 #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
 fn mint_inputs(psbt: &bitcoin::psbt::Psbt, ctx: &ValidationContext<'_>) -> Result<Vec<usize>> {
     use crate::error::EnclaveError;
 
     let inputs = psbt.unsigned_tx.input.len();
-    if inputs != psbt_validation::MINT_INPUTS {
+    if inputs > 1 + psbt_validation::MAX_MINT_FEE_INPUTS {
         return Err(EnclaveError::CrossCheck(format!(
-            "mint PSBT spends {inputs} inputs - F7 allows {} input, and its sats pay the fee",
-            psbt_validation::MINT_INPUTS
+            "mint PSBT spends {inputs} inputs - F7 allows its right and at most {} fee input",
+            psbt_validation::MAX_MINT_FEE_INPUTS
         )));
     }
     let resolve_colored = ctx.psbt_fee_key_paths.ok_or_else(|| {

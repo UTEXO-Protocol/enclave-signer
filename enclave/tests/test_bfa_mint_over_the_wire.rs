@@ -272,7 +272,8 @@ fn issue_and_mint(
         value: Amount::from_sat(BRIDGE_FUNDS),
         script_pubkey: bridge_spk.clone(),
     };
-    // A mint spends one input, so the right it moves shares its UTXO.
+    // These mints spend only the UTXO of their right, so the right they move
+    // shares it.
     let seeded_vouts: &[u32] = match shape {
         Shape::MovesRightTo(_) | Shape::MovesRightBesideVanilla(_) => &[1, 1],
         Shape::Plain | Shape::KeepsRight => &[1],

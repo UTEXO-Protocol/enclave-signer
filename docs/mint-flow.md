@@ -138,7 +138,7 @@ one of them and no fascia fails F4.
 | `GS_ISSUED_SUPPLY` | 2010 | Mint global: the units it issues. |
 | `MS_BEFORE_BLOCK` | 1003 | Mint metadata: the lock must be in an earlier EVM (L2) block. |
 | `RGB_CHAIN_ID` | 827166 | The bridge's id for the RGB network. Compiled in. |
-| `MINT_INPUTS` | 1 | Inputs of a mint (F7). |
+| `MAX_MINT_FEE_INPUTS` | 1 | Fee inputs a mint may spend beside its right (F7). |
 | `MAX_FEE_RATE_SAT_VB` | 200 | Maximum fee rate, over the unsigned size. |
 | `MAX_FEE_SATS` | 100,000 | Maximum fee. |
 | `MAX_FASCIA_BYTES` | 65,536 | Size of a fascia (F4). Compiled in, not a runtime limit. |
@@ -308,11 +308,16 @@ rules around it are the enclave's.
   carries state is still refused by the inspection, which pairs each
   assignment type with the kind of state it holds and gives an `OS_MINT` none
   (RR7).
-- **F7** The PSBT spends exactly one input (`MINT_INPUTS`), a Colored
-  key-path input of the enclave. So the UTXO of the right must pay the fee
-  and, for a witness mint, `MINT_WITNESS_SAT`. If that UTXO is too small for
-  the fee rate, rgb-lib adds a second input and F7 refuses the mint. The
-  bridge must refuse such a mint before `mint_begin`.
+- **F7** The PSBT spends 1 or 2 inputs: the UTXO of the right and at most
+  one fee input (`MAX_MINT_FEE_INPUTS`). Every input is a Colored key-path
+  input of the enclave. rgb-lib adds the fee input when the UTXO of the
+  right is too small for the fee and, for a witness mint,
+  `MINT_WITNESS_SAT`. This rule counts the inputs only: the enclave does not
+  see the RGB state on the fee input, so a hostile host can name a Colored
+  UTXO that carries state, such as a right, and that state is lost (accepted
+  residual, as for a refill in section 8). No rate limit applies: each such
+  mint needs a real deposit (M6), and a mint already uses up one right per
+  deposit, so a fee input at most doubles the rights a deposit uses up.
 - **Fee**:
   - not more than `MAX_FEE_SATS`;
   - not more than `MAX_FEE_RATE_SAT_VB` over the unsigned size, which the
