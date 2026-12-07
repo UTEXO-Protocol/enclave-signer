@@ -628,7 +628,7 @@ exec {} "${{args[@]}}"
     expected.initialize_from_mnemonic(TEST_MNEMONIC).unwrap();
     let keys = expected.get_keys().unwrap();
     let gate = |env: &str, expected_evm: &str, colored: Option<&str>| {
-        std::fs::write(&env_file, env).unwrap();
+        std::fs::write(&env_file, format!("CLI={}\n{env}", wrapper.display())).unwrap();
         let out = std::process::Command::new("bash")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
