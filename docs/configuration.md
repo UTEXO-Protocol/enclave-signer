@@ -156,8 +156,8 @@ an API key in the URL path. Put the path in a restricted file and pass
 - The parent supplies the file, so a compromised parent can read the key.
 - `deploy-host.sh` reads the file as `utexo` and checks the path with these
   rules before it stops the enclave. Make `utexo` its owner, with mode 0600.
-  The release keeps a copy with the same owner and mode, and the launch reads
-  that copy. A deploy without the variable copies the path of the current
+  The launch reads the copy in the release directory. A deploy without the
+  variable copies the path of the current
   release of that CID. The legacy fixed path follows the migration rule
   above. To rotate a key, deploy again with
   `EVM_RPC_PATH_FILE`. To go back to the path `/`, deploy again with a file

@@ -846,7 +846,6 @@ install_file 0755 /usr/local/lib/utexo/vsock-listen-wait <<'EOF'
 set -u
 # The endpoint proxy units use these fixed host ports.
 case "$1" in
-  vsock-proxy-electrs) port=8001 ;;
   vsock-proxy-evmrpc) port=8002 ;;
   vsock-proxy-kms) port=8003 ;;
   *) echo "vsock-listen-wait: $1 has no known vsock port" >&2; exit 1 ;;

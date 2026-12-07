@@ -630,9 +630,7 @@ if '-l' in args and '--vsock' in args:
                     ('vsock-proxy-evmrpc', [('3:8002', 12345)], 1),
                     ('vsock-proxy-evmrpc', [('3:8002', 999), ('3:8003', 1234)], 1),
                     ('vsock-proxy-kms', [], 1),
-                    ('vsock-proxy-electrs', [('3:8001', 1234)], 0),
-                    ('vsock-proxy-electrs', [('3:8002', 1234)], 1),
-                    ('unknown-proxy', [('3:8001', 1234)], 1)):
+                    ('unknown-proxy', [('3:8002', 1234)], 1)):
                 with self.subTest(unit=unit, records=records):
                     result = subprocess.run(['/bin/sh', str(SYSTEMD / 'vsock-listen-wait.sh'), unit, '1234'],
                                             capture_output=True, text=True, timeout=60,
