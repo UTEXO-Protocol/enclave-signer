@@ -9,8 +9,9 @@
 //! carries, and each bundle commits the transitions it holds. It reports each
 //! transition typed: an unknown transition, assignment, global or metadata
 //! type, and a global or metadata value of the wrong length, are refused
-//! there. It compares no type with the asset's schema, which a fascia does not
-//! carry, and it validates no operation. So the shape rules are the enclave's
+//! there. A fascia does not carry the schema of its assets, and the enclave
+//! gives rgb-lib none (see `inspect`), so rgb-lib compares no type with a
+//! schema, and it validates no operation. So the shape rules are the enclave's
 //! own, as are the rules around the inspection: the one transition of the
 //! pinned asset that the signer reads, every other transition of that asset a
 //! move of state to this enclave's own outputs, and the opret close method.
@@ -149,6 +150,11 @@ pub fn committed_transition(
 /// hashes every position of that width, taken or not. So the work follows the
 /// bundle count and the ids, which the host picks, and not the bytes. rgb-lib
 /// refuses a fascia over `MAX_FASCIA_BUNDLES` before the rebuild.
+///
+/// No schema is passed. rgb-lib checks the transitions against a schema only
+/// when it is given the schema of every asset of the fascia, and the enclave
+/// knows the schema of the pinned asset only: it reads past the bundles of
+/// other contracts.
 fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspection> {
     // rgb-lib parses the PSBT from its base64 form.
     let psbt = psbt.to_string();
@@ -165,6 +171,7 @@ fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspec
             max_bytes,
             max_bundles,
             pin.network,
+            None,
         );
         inspected.map_err(|e| {
             EnclaveError::CrossCheck(format!(
@@ -187,9 +194,9 @@ fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspec
 /// proof holds only when the first OP_RETURN or P2TR output of the tx is of
 /// the proof's kind, which is the output consensus reads the commitment from.
 /// So requiring the opret method here makes that output an OP_RETURN, and a
-/// tx with no such output fails the inspection. F5 and F6: the counts bind the whole input map, which
-/// rgb-lib checks only for the transitions it inspects, so a bundle that
-/// closes a seal for a transition the inspection does not report is refused.
+/// tx with no such output fails the inspection. F5 and F6: rgb-lib refuses a
+/// bundle that closes a seal for a transition the fascia does not carry, and
+/// the counts here bind the whole input map a second time.
 ///
 /// A fascia is the RGB data of the transaction being built, so it discloses
 /// every transition its bundle commits and F6 requires that disclosure. A

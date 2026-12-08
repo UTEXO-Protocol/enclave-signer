@@ -10,8 +10,10 @@ image measurements reproducible. Launching an image is in
   matters: another compiler gives another PCR0.
 - **Access to the private repository, for the parent only.**
   - The enclave workspace needs no credential. rgb-lib comes from the public
-    `RGB-Tools/rgb-lib` repository, at the revision in `enclave/Cargo.toml`,
-    and the RGB protocol crates from crates.io.
+    `RGB-Tools/rgb-lib` repository, at the revision in `enclave/Cargo.toml`.
+    The RGB protocol crates come from the public `rgb-protocol` repositories,
+    at the revisions in the `[patch.crates-io]` section of the root
+    `Cargo.toml`.
   - The parent needs `federated-signer-proto`, through the
     `github-federated-signer` SSH alias (deploy key `federated_key`).
   - CI wires it in `.github/workflows/ci.yml` (secret

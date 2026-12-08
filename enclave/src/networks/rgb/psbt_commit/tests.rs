@@ -663,6 +663,13 @@ fn fascia_inspection_refuses_an_input_the_witness_does_not_spend() {
 
 // ===== F6: one transition to read, moves beside it, exactly the input maps =====
 
+/// rgb-lib's refusal of an input map entry that gives the seal `opout` to
+/// transition `opid`, when no transition the fascia carries under that id
+/// closes that seal.
+fn undisclosed(opout: impl std::fmt::Display, opid: OpId) -> String {
+    format!("input {opout}, committed to transition {opid}, is not spent by a disclosed transition")
+}
+
 #[test]
 fn refuses_two_known_transitions() {
     let (mut history, rights) = issued(0xB1, &[0xA0, 0xA1]);
@@ -701,22 +708,21 @@ fn refuses_transition_stored_under_a_forged_opid() {
     );
 }
 
+/// The input map gives the disclosed transition a second seal, which that
+/// transition does not close.
 #[test]
 fn refuses_input_map_extra_key() {
     let (mut history, rights) = issued(0xB1, &[0xA0, 0xA1]);
     let send = send_of(&mut history, rights[0]);
     let cid = history.contract_id;
+    let id = send.id();
     let (tx, fascia) = crafted(vec![rights[0].outpoint, rights[1].outpoint], |psbt| {
-        let id = send.id();
         psbt.push_rgb_transition(send).unwrap();
         psbt.set_rgb_contract_consumer(cid, rights[1].opout, id)
             .unwrap();
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(
-        err.contains("closes 2 seal(s), but the transitions it discloses spend 1"),
-        "{err}"
-    );
+    assert!(err.contains(&undisclosed(rights[1].opout, id)), "{err}");
 }
 
 /// A transition that spends both rights, whose second seal the input map
@@ -737,7 +743,6 @@ fn refuses_input_map_foreign_opid() {
         .unwrap();
     let cid = history.contract_id;
     let hidden = OpId::from([0x66; 32]);
-    let both_id = both.id();
     let (tx, fascia) = crafted(vec![rights[0].outpoint, rights[1].outpoint], |psbt| {
         let id = both.id();
         psbt.push_rgb_transition(both).unwrap();
@@ -748,10 +753,7 @@ fn refuses_input_map_foreign_opid() {
         );
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(
-        err.contains(&format!("transition {} is not committed", both_id)),
-        "{err}"
-    );
+    assert!(err.contains(&undisclosed(rights[1].opout, hidden)), "{err}");
 }
 
 /// The input map names a transition the fascia does not disclose, for a seal
@@ -769,25 +771,23 @@ fn refuses_an_input_map_that_names_a_hidden_transition() {
             .unwrap();
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(
-        err.contains("commits 2 transitions of asset") && err.contains("and discloses 1"),
-        "{err}"
-    );
+    assert!(err.contains(&undisclosed(rights[1].opout, hidden)), "{err}");
 }
 
 /// A fascia must disclose every transition its bundle commits, unlike a
 /// consignment, whose export conceals the history a later holder does not
 /// need. It cannot do otherwise: `rgb_commit` builds the bundle from the input
 /// map, so a transition the map does not name is not in the bundle at all.
-/// Pushing one the map omits leaves the seals of F6 to refuse the fascia.
+/// Pushing one the map omits leaves its seal under a transition that does not
+/// close it, which rgb-lib refuses.
 #[test]
 fn refuses_a_fascia_whose_map_does_not_name_every_transition_pushed() {
     let (mut history, rights) = issued(0xB1, &[0xA0, 0xA1]);
     let first = send_of(&mut history, rights[0]);
     let second = history.rights_transition(rights[1], &[1, 2]);
     let cid = history.contract_id;
+    let only = first.id();
     let (tx, fascia) = crafted(vec![rights[0].outpoint, rights[1].outpoint], |psbt| {
-        let only = first.id();
         psbt.push_rgb_transition(first).unwrap();
         psbt.push_rgb_transition(second).unwrap();
         // Both seals filed under the first transition, so the map names one.
@@ -798,7 +798,7 @@ fn refuses_a_fascia_whose_map_does_not_name_every_transition_pushed() {
         );
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(err.contains("closes 2 seal(s)"), "{err}");
+    assert!(err.contains(&undisclosed(rights[1].opout, only)), "{err}");
 }
 
 /// Another contract's transition filed under the pinned contract's bundle.

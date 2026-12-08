@@ -305,9 +305,13 @@ rules around it are the enclave's.
   The inspection also decodes every transition type, assignment type, global
   and metadata entry against the types rgb-lib itself knows, so an unknown
   one, or a global or metadata value of the wrong length, is refused there,
-  before M1 to M4 read it. It compares no type with the BFA schema, which a
-  fascia does not carry, and it validates no operation: the shapes that M1 to
-  M4 and RR6 to RR8 require are the enclave's own rules. A `mintRight` that
+  before M1 to M4 read it. It compares no type with the BFA schema and it
+  validates no operation: the shapes that M1 to M4 and RR6 to RR8 require are
+  the enclave's own rules. A fascia does not carry the schema of its assets.
+  `inspect_fascia` checks the transitions against a schema only when the
+  caller gives the schema of every asset of the fascia, and the enclave gives
+  none: it knows the schema of the pinned asset only, and it reads past the
+  bundles of other contracts. A `mintRight` that
   carries state is still refused by the inspection, which pairs each
   assignment type with the kind of state it holds and gives an `OS_MINT` none
   (RR7).

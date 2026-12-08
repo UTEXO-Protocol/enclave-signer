@@ -308,6 +308,74 @@ fn accepts_a_burn_whose_witnesses_share_a_block() {
     );
 }
 
+/// A consignment may list one witness in two entries, each disclosing one
+/// transition of its bundle and carrying an SPV proof of its own. Consensus
+/// verifies the proof of the first entry, and rgb-lib reports the block of
+/// that proof. So a second entry whose proof does not hold changes nothing,
+/// and a first entry whose proof does not hold refuses the burn: the enclave
+/// looks no tx up.
+#[test]
+fn a_witness_listed_twice_is_placed_by_the_proof_of_its_first_entry() {
+    let (mut history, units) = minted();
+    let moved = history.transfer(units, MINTED);
+    let reason = Some(gen::burn_reason_for(PAYEE));
+    let burn = history.burn(moved, MINTED, Some(60_000), reason);
+    let burn_txid = burn.tx.compute_txid();
+    let blocks = vec![
+        vec![history.mints[0].witness_id],
+        vec![moved.outpoint.txid, burn_txid],
+    ];
+    let chain = MinedBlocks::of_blocks(&blocks);
+    // The burn's bundle holds the split and the burn that spends it. Each
+    // entry discloses one of them, the split first. `broken` is the entry
+    // whose proof names a position its merkle path does not lead to.
+    let validate_with = |broken: usize| {
+        let mut transfer = history.as_transfer();
+        gen::prove_in_blocks(&mut transfer, &blocks);
+        let mut entries: Vec<_> = transfer.bundles.iter().cloned().collect();
+        let at = entries
+            .iter()
+            .position(|entry| entry.witness_id() == burn_txid)
+            .unwrap();
+        let whole = entries.remove(at);
+        let disclosed: Vec<_> = whole.bundle.known_transitions.iter().collect();
+        assert_eq!(disclosed.len(), 2);
+        assert_eq!(disclosed[1].opid, burn.opid);
+        for (no, known) in disclosed.iter().enumerate() {
+            let mut entry = whole.clone();
+            entry.bundle = whole.bundle.to_concealed_except(known.opid).unwrap();
+            if no == broken {
+                entry.spv_proof.as_mut().unwrap().pos ^= 1;
+            }
+            entries.push(entry);
+        }
+        transfer.bundles = amplify::confinement::Confined::try_from(entries).unwrap();
+        let bytes = gen::save(&transfer);
+        validator().validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset_of(&bytes)),
+        )
+    };
+
+    let validated = validate_with(1).expect("the proof of the first entry holds");
+    let block = validated
+        .witness_blocks
+        .iter()
+        .find(|block| block.txid == display_bytes(burn_txid))
+        .expect("the burn witness has a block");
+    assert_eq!(block.height, 2);
+    assert_eq!(block.hash, chain.headers[&2].block_hash().to_byte_array());
+    assert_eq!(
+        validated.settling_transition.map(|settling| settling.op_id),
+        Some(gen::opid_bytes(burn.opid))
+    );
+
+    let err = validate_with(0).unwrap_err().to_string();
+    assert!(err.contains("is not proven on chain"), "{err}");
+}
+
 /// A header source whose block at `height` is `later` after its first read,
 /// as a chain is when a reorg replaces a block between two reads.
 struct Changing<'a> {
