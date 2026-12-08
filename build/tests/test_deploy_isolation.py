@@ -59,6 +59,7 @@ class DeployIsolationTests(unittest.TestCase):
         # run unchanged, including the installed units and verification code.
         # The vsock guard needs a kernel, so a stub answers its check.
         self.script.write_text(HOST.read_text()
+                               .replace('Path("/proc")', f'Path("{self.base}/proc")')
                                .replace('/usr/local/lib/utexo/vsock-guard', f'{self.bin}/vsock-guard')
                                .replace('/run/utexo-deploy.lock', f'{self.base}/run/utexo-deploy.lock')
                                .replace('/dev/nitro_enclaves', str(self.nitro_device))
@@ -197,7 +198,12 @@ elif name == 'systemctl':
         up = (cid in state['parents'] if unit.startswith('utexo-parent@')
               else any(e['EnclaveCID'] == cid for e in state['enclaves']))
         if args[2] == 'MainPID':
-            print(1000 + cid if up else 0)
+            pid = 1000 + cid if up else 0
+            if os.environ.get('PARENT_RESTARTS'):
+                queried = root / 'mainpid-queried'
+                if queried.exists(): pid += 1
+                queried.touch()
+            print(pid)
         else:
             print('active' if up else 'inactive')
         sys.exit(0)
@@ -239,17 +245,10 @@ elif name == 'systemctl':
 elif name == 'pkill':
     state['parents'] = []
     state_file.write_text(json.dumps(state))
-elif name == 'ss':
-    for cid in state['parents']:
-        for base in (50051, 50061):
-            port = base + (cid - 16) // 2
-            pid = 1000 + cid if str(port) != os.environ.get('FOREIGN_PORT') else 9999
-            owner = f' users:(("parent",pid={pid},fd=7))' if any('p' in flag for flag in args) else ''
-            print(f'LISTEN 0 128 127.0.0.1:{port} 0.0.0.0:*{owner}')
 ''')
         stub.chmod(0o755)
         for name in ('runuser', 'aws', 'install', 'nitro-cli', 'systemctl', 'systemd-run', 'flock',
-                     'pkill', 'ss', 'getent', 'usermod', 'groupadd', 'udevadm',
+                     'pkill', 'getent', 'usermod', 'groupadd', 'udevadm',
                      'systemd-tmpfiles', 'sleep', 'chown', 'vsock-guard'):
             (self.bin / name).symlink_to(stub)
 
@@ -286,6 +285,22 @@ elif name == 'ss':
         env = dict(self.env, ENCLAVE_CID=str(cid), SIGNER_ROLE=role, GIT_SHA=sha,
                    EVM_RPC_TLS_CA_DER_FILE=str(ca), EVM_RPC_PATH_FILE=str(path))
         (self.base / 'is-active.count').unlink(missing_ok=True)
+        (self.base / 'mainpid-queried').unlink(missing_ok=True)
+        proc = self.base / 'proc' / str(1000 + cid)
+        (proc / 'fd').mkdir(parents=True, exist_ok=True)
+        (proc / 'net').mkdir(exist_ok=True)
+        for fd, family, base_port in ((7, 'tcp', 50051), (8, 'tcp6', 50061)):
+            port = base_port + (cid - 16) // 2
+            link = proc / 'fd' / str(fd)
+            link.unlink(missing_ok=True)
+            link.symlink_to(f'socket:[{port}]')
+            row = f'0: {("0" * (8 if family == "tcp" else 32))}:{port:04X} 0:0 0A 0:0 0:0 0 0 0'
+            rows = [f'{row} {port}']
+            if str(port) == extra.get('FOREIGN_PORT'):
+                rows = [f'{row} 9999']
+            elif str(port) == extra.get('SHARED_PORT'):
+                rows.append(f'{row} 9999')
+            (proc / 'net' / family).write_text('header\n' + '\n'.join(rows) + '\n')
         (self.base / 'phase').write_text('before-stop')
         result = subprocess.run(command, text=True, capture_output=True, timeout=60,
                                 env=dict(env, **extra))
@@ -834,7 +849,8 @@ elif name == 'ss':
     def test_parent_must_own_both_listeners_before_the_old_release_is_removed(self):
         self.assert_success(self.deploy(18, 'burn'))
         old = Path(self.config(18)['RELEASE_DIR'])
-        for settings in ({'PARENT_DOWN': '1'}, {'FOREIGN_PORT': '50052'}, {'FOREIGN_PORT': '50062'}):
+        for settings in ({'PARENT_DOWN': '1'}, {'FOREIGN_PORT': '50052'}, {'FOREIGN_PORT': '50062'},
+                         {'SHARED_PORT': '50052'}, {'PARENT_RESTARTS': '1'}):
             with self.subTest(settings=settings):
                 result = self.deploy(18, 'burn', sha='b' * 40, **settings)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)

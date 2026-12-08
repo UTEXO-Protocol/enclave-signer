@@ -1151,15 +1151,43 @@ sleep 4
 # the Parent process that systemd runs for this CID.
 grpc="${PORT[$ENCLAVE_CID]}"
 health="${HPORT[$ENCLAVE_CID]}"
-listeners=$(ss -H -ltnp)
+parent_owns_listeners() {
+  python3 -I - "$@" <<'PYLISTEN'
+import os
+import sys
+from pathlib import Path
+
+proc = Path("/proc") / sys.argv[1]
+ports = set(map(int, sys.argv[2:]))
+owned = set()
+for fd in (proc / "fd").iterdir():
+    try:
+        owned.add(os.readlink(fd))
+    except FileNotFoundError:
+        pass  # The Parent may close an unrelated descriptor during the check.
+
+found = set()
+for family in ("tcp", "tcp6"):
+    try:
+        rows = (proc / "net" / family).read_text().splitlines()[1:]
+    except FileNotFoundError:
+        if family == "tcp6":  # The kernel may have IPv6 disabled.
+            continue
+        raise
+    for row in rows:
+        fields = row.split()
+        port = int(fields[1].rsplit(":", 1)[1], 16)
+        if fields[3] == "0A" and port in ports:  # TCP_LISTEN
+            if f"socket:[{fields[9]}]" not in owned:
+                sys.exit(1)
+            found.add(port)
+sys.exit(0 if found == ports else 1)
+PYLISTEN
+}
 pid=$(systemctl show -P MainPID "$parent_unit")
 if ! systemctl is-active --quiet "$parent_unit" || ! [[ "$pid" =~ ^[1-9][0-9]*$ ]] ||
-   ! awk -v owner="\",pid=$pid,fd=" -v grpc="$grpc" -v health="$health" '
-      $1 == "LISTEN" && index($0, owner) {
-        if ($4 ~ (":" grpc "$")) grpc_up = 1
-        if ($4 ~ (":" health "$")) health_up = 1
-      }
-      END { exit !(grpc_up && health_up) }' <<< "$listeners"; then
+   ! parent_owns_listeners "$pid" "$grpc" "$health" ||
+   [[ "$(systemctl show -P MainPID "$parent_unit")" != "$pid" ]]; then
   log "FATAL: $parent_unit must be active and listen on TCP ports $grpc and $health"
   exit 1
 fi
