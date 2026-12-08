@@ -658,8 +658,7 @@ fn outcome(
 /// validation, or what broke the protocol. The witness txids are the ones of
 /// the bundles, so the enclave's own B3.2 check compares them with the witness
 /// blocks. Its mint locks must be the ones the enclave bound, whose digest is
-/// `answered_locks`. The transitions by witness and the outputs of the
-/// settling transition stay empty.
+/// `answered_locks`.
 fn into_validated(
     v: ipc::Validated,
     asset_id: &str,
@@ -695,12 +694,12 @@ fn into_validated(
     if !witness_txids.is_sorted_by(|a, b| a < b) {
         return Err("witness txids out of order".into());
     }
-    let (settling_witness_txid, settling_op_id, settling_transition) = match v.settling {
+    let (settling_witness_txid, settling_transition) = match v.settling {
         Some(settling) => {
-            let (txid, op_id, transition) = settling_of(settling, &witness_txids)?;
-            (Some(txid), Some(op_id), Some(transition))
+            let (txid, transition) = settling_of(settling, &witness_txids)?;
+            (Some(txid), Some(transition))
         }
-        None => (None, None, None),
+        None => (None, None),
     };
     if Sha256::digest(&v.mint_locks).as_slice() != answered_locks {
         return Err("mint locks other than the ones the enclave bound".into());
@@ -712,19 +711,17 @@ fn into_validated(
         witness_txids,
         settling_witness_txid,
         settling_transition,
-        settling_op_id,
         witness_blocks,
-        transitions_by_witness: Vec::new(),
         mint_locks,
     })
 }
 
-/// The settling transition of a verdict, with its witness txid and OpId. The
-/// witness must be one of `witness_txids`, in display order.
+/// The settling transition of a verdict, with its witness txid. The witness
+/// must be one of `witness_txids`, in display order.
 fn settling_of(
     settling: ipc::Settling,
     witness_txids: &[[u8; 32]],
-) -> std::result::Result<(bitcoin::Txid, [u8; 32], TransitionSummary), String> {
+) -> std::result::Result<(bitcoin::Txid, TransitionSummary), String> {
     let txid = <[u8; 32]>::try_from(settling.witness_txid.as_ref())
         .map_err(|_| format!("a settling txid of {} bytes", settling.witness_txid.len()))?;
     let mut display = txid;
@@ -744,14 +741,12 @@ fn settling_of(
         ),
     };
     let transition = TransitionSummary {
-        op_id: hex::encode(op_id),
+        op_id,
         transition_type,
-        asset_output_amount: settling.asset_output_amount,
-        outputs: Vec::new(),
         burned_asset_amount: settling.burned_asset_amount,
         burn_reason,
     };
-    Ok((bitcoin::Txid::from_byte_array(txid), op_id, transition))
+    Ok((bitcoin::Txid::from_byte_array(txid), transition))
 }
 
 /// The error of a child that closed its end before its verdict. A crash

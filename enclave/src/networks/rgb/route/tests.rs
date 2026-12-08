@@ -9,26 +9,20 @@ use validation::{TransitionSummary, ValidatedConsignment};
 #[cfg(rgb_to_evm)]
 fn validated_consignment(
     transition_type: TypeOfTransition,
-    asset_output_amount: u64,
     burned_asset_amount: Option<u64>,
-    op_id: &str,
+    op_id: [u8; 32],
 ) -> ValidatedConsignment {
     ValidatedConsignment {
         contract_id: "rgb:test-asset".into(),
         chain_net: "bc:regtest".into(),
         witness_txids: vec![],
         settling_transition: Some(TransitionSummary {
-            op_id: op_id.into(),
+            op_id,
             transition_type,
-            asset_output_amount,
-            outputs: vec![],
             burned_asset_amount,
             burn_reason: None,
         }),
         settling_witness_txid: None,
-        settling_op_id: None,
-        // These cases do not reach the PSBT bind.
-        transitions_by_witness: vec![],
         ..Default::default()
     }
 }
@@ -36,10 +30,9 @@ fn validated_consignment(
 #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
 #[test]
 fn route_proof_uses_burn_metadata_amount() {
-    let op_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let op_id = [0xbb; 32];
     let proof = route_proof_from_validated_consignment(&validated_consignment(
         TypeOfTransition::Burn,
-        0,
         Some(700),
         op_id,
     ))
@@ -53,9 +46,8 @@ fn route_proof_uses_burn_metadata_amount() {
 fn route_proof_rejects_burn_without_burned_amount() {
     let err = route_proof_from_validated_consignment(&validated_consignment(
         TypeOfTransition::Burn,
-        0,
         None,
-        "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        [0xcc; 32],
     ))
     .unwrap_err();
 
@@ -66,8 +58,7 @@ fn route_proof_rejects_burn_without_burned_amount() {
 #[cfg(rgb_to_evm)]
 #[test]
 fn route_proof_rejects_a_transfer() {
-    let op_id = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
-    let wrong = validated_consignment(TypeOfTransition::Transfer, 700, None, op_id);
+    let wrong = validated_consignment(TypeOfTransition::Transfer, None, [0xdd; 32]);
 
     let err = route_proof_from_validated_consignment(&wrong).unwrap_err();
     assert!(

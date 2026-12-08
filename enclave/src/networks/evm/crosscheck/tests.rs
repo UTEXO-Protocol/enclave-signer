@@ -76,27 +76,15 @@ fn mock_funds_out_calldata_identity(
 }
 
 /// A `ValidatedConsignment` with only `transition` as its settling transition.
-/// `settling_op_id` gets the same OpId when it decodes as 32 bytes, as
-/// validation does. A malformed OpId leaves it `None`.
 fn validated_with_last(
     transition: crate::networks::rgb::validation::TransitionSummary,
 ) -> crate::networks::rgb::validation::ValidatedConsignment {
-    let settling_op_id = hex::decode(
-        transition
-            .op_id
-            .strip_prefix("0x")
-            .unwrap_or(&transition.op_id),
-    )
-    .ok()
-    .and_then(|b| <[u8; 32]>::try_from(b).ok());
     crate::networks::rgb::validation::ValidatedConsignment {
         contract_id: "rgb:test".into(),
         chain_net: "bc".into(),
         witness_txids: vec![],
         settling_transition: Some(transition),
         settling_witness_txid: None,
-        settling_op_id,
-        transitions_by_witness: vec![],
         ..Default::default()
     }
 }
@@ -133,19 +121,16 @@ mod source_burn {
     use super::*;
     use crate::networks::rgb::validation::TransitionSummary;
 
-    /// OpId as the consignment parser yields it: 64 lowercase hex chars.
     const OP_ID_HEX: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
     fn op_id_bytes() -> [u8; 32] {
         hex::decode(OP_ID_HEX).unwrap().try_into().unwrap()
     }
 
-    fn settling_transition(op_id: &str) -> TransitionSummary {
+    fn settling_transition(op_id: [u8; 32]) -> TransitionSummary {
         TransitionSummary {
-            op_id: op_id.into(),
+            op_id,
             transition_type: TypeOfTransition::Transfer,
-            asset_output_amount: 1000,
-            outputs: Vec::new(),
             burned_asset_amount: None,
             burn_reason: None,
         }
@@ -165,7 +150,7 @@ mod source_burn {
     #[test]
     fn passes_when_the_calldata_cites_the_settling_op_id() {
         let cd = calldata_with("", op_id_bytes());
-        let validated = validated_with_last(settling_transition(OP_ID_HEX));
+        let validated = validated_with_last(settling_transition(op_id_bytes()));
         assert!(validate_funds_out_source_burn_tx_id(&params_of(&cd), &validated).is_ok());
     }
 
@@ -175,7 +160,7 @@ mod source_burn {
         let mut other = op_id_bytes();
         other[31] ^= 0x01;
         let cd = calldata_with("", other);
-        let validated = validated_with_last(settling_transition(OP_ID_HEX));
+        let validated = validated_with_last(settling_transition(op_id_bytes()));
         let err = validate_funds_out_source_burn_tx_id(&params_of(&cd), &validated).unwrap_err();
         assert!(err.to_string().contains("sourceBurnTxId mismatch"), "{err}");
     }
@@ -183,7 +168,7 @@ mod source_burn {
     #[test]
     fn rejects_a_zero_id() {
         let cd = calldata_with("", [0u8; 32]);
-        let validated = validated_with_last(settling_transition(OP_ID_HEX));
+        let validated = validated_with_last(settling_transition(op_id_bytes()));
         let err = validate_funds_out_source_burn_tx_id(&params_of(&cd), &validated).unwrap_err();
         assert!(err.to_string().contains("is zero"), "{err}");
     }
@@ -191,40 +176,9 @@ mod source_burn {
     #[test]
     fn rejects_a_consignment_with_no_transition() {
         let cd = calldata_with("", op_id_bytes());
-        let mut validated = validated_with_last(settling_transition(OP_ID_HEX));
+        let mut validated = validated_with_last(settling_transition(op_id_bytes()));
         validated.settling_transition = None;
         assert!(validate_funds_out_source_burn_tx_id(&params_of(&cd), &validated).is_err());
-    }
-
-    /// The bind reads `settling_op_id`, not the settling transition's own
-    /// `op_id` string. Validation decodes the one from the other, so the two
-    /// agree on any consignment it accepts; this pins the field the bind reads
-    /// if that ever stops being true.
-    #[test]
-    fn binds_to_the_op_id_field_not_the_summary_string() {
-        let mut validated = validated_with_last(settling_transition(OP_ID_HEX));
-        let mut other = op_id_bytes();
-        other[0] ^= 0x80;
-        validated.settling_op_id = Some(other);
-
-        // The calldata cites the settling transition's own id string.
-        let cd = calldata_with("", op_id_bytes());
-        let err = validate_funds_out_source_burn_tx_id(&params_of(&cd), &validated).unwrap_err();
-        assert!(err.to_string().contains("sourceBurnTxId mismatch"), "{err}");
-
-        // The calldata cites the validated OpId.
-        let cd = calldata_with("", other);
-        assert!(validate_funds_out_source_burn_tx_id(&params_of(&cd), &validated).is_ok());
-    }
-
-    /// A burn summary with no validated OpId cannot bind a release.
-    #[test]
-    fn rejects_a_summary_without_a_validated_op_id() {
-        let cd = calldata_with("", op_id_bytes());
-        let mut validated = validated_with_last(settling_transition(OP_ID_HEX));
-        validated.settling_op_id = None;
-        let err = validate_funds_out_source_burn_tx_id(&params_of(&cd), &validated).unwrap_err();
-        assert!(err.to_string().contains("validated OpId"), "{err}");
     }
 }
 
@@ -243,10 +197,8 @@ mod burn {
 
     fn burn_transition(burned: Option<u64>, reason: Option<[u8; 32]>) -> TransitionSummary {
         TransitionSummary {
-            op_id: "burn-op".into(),
+            op_id: [0xb0; 32],
             transition_type: TypeOfTransition::Burn,
-            asset_output_amount: 0,
-            outputs: Vec::new(),
             burned_asset_amount: burned,
             burn_reason: reason,
         }
@@ -364,12 +316,10 @@ mod transfer {
 
     fn source_transition(amount: u64) -> TransitionSummary {
         TransitionSummary {
-            op_id: "burn-op".into(),
+            op_id: [0xb0; 32],
             // The destroyed amount is the burnedAsset global, never the
             // outputs.
             transition_type: TypeOfTransition::Burn,
-            asset_output_amount: 0,
-            outputs: Vec::new(),
             burned_asset_amount: Some(amount),
             // The payout target is a separate bind
             // (`validate_funds_out_burn_recipient`, tested in `mod burn`).
@@ -451,8 +401,6 @@ mod transfer {
             witness_txids: vec![],
             settling_transition: None,
             settling_witness_txid: None,
-            settling_op_id: None,
-            transitions_by_witness: vec![],
             ..Default::default()
         };
         let err = validate_funds_out_amount(&params_of(&cd), &validated).unwrap_err();
@@ -653,10 +601,8 @@ mod lz_route {
 
     fn burn_with_reason(reason: [u8; 32]) -> ValidatedConsignment {
         validated_with_last(TransitionSummary {
-            op_id: OP_ID_HEX.into(),
+            op_id: hex::decode(OP_ID_HEX).unwrap().try_into().unwrap(),
             transition_type: TypeOfTransition::Burn,
-            asset_output_amount: 0,
-            outputs: Vec::new(),
             burned_asset_amount: Some(BURNED),
             burn_reason: Some(reason),
         })
@@ -1036,13 +982,11 @@ mod btc_relay {
             witness_txids: vec![WITNESS_TXID],
             settling_transition: None,
             settling_witness_txid: Some(bitcoin::Txid::from_byte_array(internal)),
-            settling_op_id: None,
             witness_blocks: vec![WitnessBlock {
                 txid: WITNESS_TXID,
                 height,
                 hash: chain.hash_at(height).unwrap_or_default(),
             }],
-            transitions_by_witness: vec![],
             ..Default::default()
         }
     }

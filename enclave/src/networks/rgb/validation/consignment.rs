@@ -11,16 +11,17 @@
 //! refuses an input it cannot resolve, a transition the bundle does not commit
 //! under its own id, and any type the pinned BFA schema does not define. It
 //! becomes the shapes in [`super::types`], failing closed on data that cannot
-//! be read exactly.
+//! be read exactly. The summary keeps of each transition what a signing check
+//! reads: its OpId, its type and the two burn globals. It keeps no output, so
+//! the enclave reads no seal and no amount of an assignment.
 
 use bitcoin::hashes::Hash;
 use rgb_lib::no_wallet::{
-    BundleFilter, ConsignmentInspection, RgbInspection, RgbOutputInfo, RgbTransitionInfo,
-    TransitionGlobal,
+    BundleFilter, ConsignmentInspection, RgbInspection, RgbTransitionInfo, TransitionGlobal,
 };
-use rgb_lib::Assignment;
 
-use super::types::{OutputSeal, TransitionOutput, TransitionSummary};
+use super::bfa::decode_opid;
+use super::types::TransitionSummary;
 use crate::error::{EnclaveError, Result};
 
 /// The bundles the validation is asked to inspect: the terminal ones.
@@ -45,15 +46,9 @@ pub(super) const INSPECTED_BUNDLES: BundleFilter = BundleFilter::Terminals;
 pub(super) fn transition_summary_of(
     inspection: &ConsignmentInspection,
 ) -> Result<Vec<(bitcoin::Txid, Vec<TransitionSummary>)>> {
-    // A concealed seal reads as an invoice recipient: `<chain_net>:utxob:...`.
-    let recipient_prefix = format!("{}:", inspection.genesis.chain_net);
     // One tx can commit many transitions, so the summary keeps them grouped
     // by witness tx.
-    inspection
-        .witnesses
-        .iter()
-        .map(|w| witness_summary(w, &recipient_prefix))
-        .collect()
+    inspection.witnesses.iter().map(witness_summary).collect()
 }
 
 /// The summary of the bundles `filter` selects in the file at `path`, without
@@ -82,7 +77,6 @@ pub(super) fn summary_of_file(
 /// see [`super::super::psbt_commit`].
 pub(super) fn witness_summary(
     witness: &RgbInspection,
-    recipient_prefix: &str,
 ) -> Result<(bitcoin::Txid, Vec<TransitionSummary>)> {
     let [operation] = witness.operations.as_slice() else {
         return Err(EnclaveError::CrossCheck(format!(
@@ -91,47 +85,22 @@ pub(super) fn witness_summary(
             witness.txid
         )));
     };
-    let witness_txid = decode_display_txid(&witness.txid)?;
     let summaries = operation
         .transitions
         .iter()
-        .map(|t| transition_summary(t, witness_txid, recipient_prefix))
+        .map(transition_summary)
         .collect::<Result<_>>()?;
     Ok((txid_from_display_hex(&witness.txid)?, summaries))
 }
 
-/// Only `OS_ASSET` units are outputs, the one fungible type of BFA; the
-/// declarative rights are not. `witness_txid` is in display order.
-pub(super) fn transition_summary(
-    t: &RgbTransitionInfo,
-    witness_txid: [u8; 32],
-    recipient_prefix: &str,
-) -> Result<TransitionSummary> {
-    let outputs: Vec<TransitionOutput> = t
-        .outputs
-        .iter()
-        .filter_map(|o| match o.assignment {
-            Assignment::Fungible(amount) => {
-                Some(asset_output(o, amount, witness_txid, recipient_prefix))
-            }
-            _ => None,
-        })
-        .collect::<Result<_>>()?;
-    let total = outputs
-        .iter()
-        .try_fold(0u64, |acc, o| acc.checked_add(o.amount))
-        .ok_or_else(|| {
-            EnclaveError::CrossCheck(format!(
-                "consignment transition output amount overflow (op_id {})",
-                t.opid
-            ))
-        })?;
+/// The OpId, the type and the burn globals of `t`. No signing check reads an
+/// output of a consignment: the release amount of a burn is its `burnedAsset`,
+/// and a burn has no assignments.
+pub(super) fn transition_summary(t: &RgbTransitionInfo) -> Result<TransitionSummary> {
     let (burned_asset_amount, burn_reason) = burn_globals(t)?;
     Ok(TransitionSummary {
-        op_id: t.opid.clone(),
+        op_id: decode_opid(&t.opid)?,
         transition_type: t.r#type,
-        asset_output_amount: total,
-        outputs,
         burned_asset_amount,
         burn_reason,
     })
@@ -164,63 +133,22 @@ fn burn_globals(t: &RgbTransitionInfo) -> Result<(Option<u64>, Option<[u8; 32]>)
     Ok((burned, reason))
 }
 
-/// The seal as rgbstd holds it: inspect names the witness of a witness seal,
-/// which reads as `None` here.
-fn asset_output(
-    o: &RgbOutputInfo,
-    amount: u64,
-    witness_txid: [u8; 32],
-    recipient_prefix: &str,
-) -> Result<TransitionOutput> {
-    let seal = if o.is_concealed {
-        let secret_seal = o
-            .recipient_id
-            .as_deref()
-            .and_then(|r| r.strip_prefix(recipient_prefix))
-            .ok_or_else(|| {
-                EnclaveError::CrossCheck(format!(
-                    "concealed output {:?} is not a {recipient_prefix} recipient",
-                    o.recipient_id
-                ))
-            })?;
-        OutputSeal::Confidential {
-            secret_seal: secret_seal.to_string(),
-        }
-    } else {
-        let (Some(txid), Some(vout)) = (&o.txid, o.vout) else {
-            return Err(EnclaveError::CrossCheck(
-                "revealed output without a txid and vout".into(),
-            ));
-        };
-        let txid = decode_display_txid(txid)?;
-        OutputSeal::Revealed {
-            txid: (txid != witness_txid).then_some(txid),
-            vout,
-        }
-    };
-    Ok(TransitionOutput { amount, seal })
-}
-
 /// Parses a display-order (big-endian) txid hex string into a `bitcoin::Txid`.
 ///
 /// rgb-lib writes txids in display order, and `bitcoin::Txid` stores them
 /// reversed. The reversal is here, not at each comparison.
 fn txid_from_display_hex(display_hex: &str) -> Result<bitcoin::Txid> {
-    let mut raw = decode_display_txid(display_hex)?;
-    raw.reverse();
-    Ok(bitcoin::Txid::from_byte_array(raw))
-}
-
-fn decode_display_txid(hex_str: &str) -> Result<[u8; 32]> {
-    let bytes = hex::decode(hex_str).map_err(|e| {
+    let bytes = hex::decode(display_hex).map_err(|e| {
         EnclaveError::CrossCheck(format!(
-            "seal txid hex decode failed: {e} (got {hex_str:?})"
+            "witness txid hex decode failed: {e} (got {display_hex:?})"
         ))
     })?;
-    bytes.as_slice().try_into().map_err(|_| {
+    let mut raw: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
         EnclaveError::CrossCheck(format!(
-            "seal txid is not 32 bytes (got {} bytes from {hex_str:?})",
+            "witness txid is not 32 bytes (got {} bytes from {display_hex:?})",
             bytes.len()
         ))
-    })
+    })?;
+    raw.reverse();
+    Ok(bitcoin::Txid::from_byte_array(raw))
 }

@@ -1673,6 +1673,28 @@ fn consensus(
     (validated, anchors.into_inner())
 }
 
+/// The one asset leg of the mint that ends the consignment `bytes`, as
+/// rgb-lib's inspection of the file reports it.
+fn consensus_mint_leg(bytes: &[u8]) -> rgb_lib::no_wallet::RgbOutputInfo {
+    use rgb_lib::no_wallet::{inspect_consignment, BundleFilter};
+    let inspection =
+        crate::networks::rgb::scratch::with_scratch_file("consignment", bytes, |path| {
+            let path = path.to_str().unwrap().to_string();
+            Ok(inspect_consignment(path, BundleFilter::Terminals).unwrap())
+        })
+        .unwrap();
+    let [witness] = inspection.witnesses.as_slice() else {
+        panic!("one terminal bundle");
+    };
+    let [mint] = witness.operations[0].transitions.as_slice() else {
+        panic!("one mint");
+    };
+    let [leg] = mint.outputs.as_slice() else {
+        panic!("one asset leg");
+    };
+    leg.clone()
+}
+
 #[test]
 fn a_mint_reads_the_same_from_the_fascia_as_from_consensus() {
     let (history, mint) = valid_mint();
@@ -1683,19 +1705,29 @@ fn a_mint_reads_the_same_from_the_fascia_as_from_consensus() {
     let [anchor] = anchors.as_slice() else {
         panic!("one mint anchor, got {anchors:?}");
     };
-    assert_eq!(validated.settling_op_id, Some(from_fascia.opid));
+    let last = validated.settling_transition.unwrap();
+    assert_eq!(last.op_id, from_fascia.opid);
     assert_eq!(anchor.opid, from_fascia.opid);
     assert_eq!(anchor.amount, from_fascia.issued);
     assert_eq!(anchor.before_block, from_fascia.before_block);
-    let last = validated.settling_transition.unwrap();
-    assert_eq!(last.asset_output_amount, from_fascia.issued);
-    let seals: Vec<_> = last.outputs.iter().map(|o| o.seal.clone()).collect();
+    let leg = consensus_mint_leg(&history.consignment());
     assert_eq!(
-        seals,
-        vec![validation::OutputSeal::Confidential {
-            secret_seal: recipient().to_string()
-        }]
+        leg.assignment,
+        rgb_lib::Assignment::Fungible(from_fascia.issued)
     );
+    assert!(leg.is_concealed);
+    // Each recipient id carries the prefix of the network it was read under:
+    // the image's for the fascia, the genesis' for the consignment. The seal
+    // after the prefix is the same.
+    let seal = format!(":{}", recipient());
+    let in_consignment = leg
+        .recipient_id
+        .expect("a blinded seal names its recipient");
+    assert!(in_consignment.ends_with(&seal), "{in_consignment}");
+    let MintRecipient::Blinded(in_fascia) = &from_fascia.recipient else {
+        panic!("a blinded mint, got {:?}", from_fascia.recipient);
+    };
+    assert!(in_fascia.ends_with(&seal), "{in_fascia}");
 }
 
 #[test]
@@ -1710,16 +1742,15 @@ fn a_witness_mint_reads_the_same_from_the_fascia_as_from_consensus() {
         panic!("one mint anchor, got {anchors:?}");
     };
     assert_eq!(anchor.opid, from_fascia.opid);
-    let last = validated.settling_transition.unwrap();
-    assert_eq!(last.asset_output_amount, from_fascia.issued);
-    let seals: Vec<_> = last.outputs.iter().map(|o| o.seal.clone()).collect();
+    let witness = validated.settling_witness_txid.expect("the mint's witness");
+    let leg = consensus_mint_leg(&history.consignment());
     assert_eq!(
-        seals,
-        vec![validation::OutputSeal::Revealed {
-            txid: None,
-            vout: 1
-        }]
+        leg.assignment,
+        rgb_lib::Assignment::Fungible(from_fascia.issued)
     );
+    assert!(!leg.is_concealed);
+    assert_eq!(leg.txid, Some(witness.to_string()));
+    assert_eq!(leg.vout, Some(1));
 }
 
 #[test]
@@ -1740,13 +1771,11 @@ fn a_refill_reads_the_same_from_the_fascia_as_from_consensus() {
 
     let (validated, anchors) = consensus(&history.consignment());
     assert!(anchors.is_empty());
+    let settling = validated.settling_transition.expect("the propagate");
+    assert_eq!(settling.op_id, gen::opid_bytes(committed.opid));
     assert_eq!(
-        validated.settling_op_id,
-        Some(gen::opid_bytes(committed.opid))
-    );
-    assert_eq!(
-        validated.settling_transition.map(|t| t.transition_type),
-        Some(rgb_lib::TypeOfTransition::Propagate)
+        settling.transition_type,
+        rgb_lib::TypeOfTransition::Propagate
     );
     // The rights themselves are the mint signer's rule (RR8, RR9): a refill
     // moves no units, so the burn path's summary carries no output for them.

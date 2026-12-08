@@ -302,7 +302,10 @@ fn accepts_a_burn_whose_witnesses_share_a_block() {
     expected.sort();
     reported.sort();
     assert_eq!(reported, expected);
-    assert_eq!(validated.settling_op_id, Some(gen::opid_bytes(burn.opid)));
+    assert_eq!(
+        validated.settling_transition.map(|settling| settling.op_id),
+        Some(gen::opid_bytes(burn.opid))
+    );
 }
 
 /// rgb-lib gives each inspected witness one operation, the bundle of the
@@ -315,7 +318,7 @@ fn refuses_a_witness_inspected_with_other_than_one_operation() {
         asset_id: "rgb:asset".into(),
         committed_transition_count: 1,
         committed_input_count: 1,
-        transitions: vec![inspected_transition(TypeOfTransition::Burn, vec![])],
+        transitions: vec![inspected_transition(TypeOfTransition::Burn)],
     };
     let witness = |count: usize| RgbInspection {
         txid: hex::encode(WITNESS),
@@ -323,11 +326,9 @@ fn refuses_a_witness_inspected_with_other_than_one_operation() {
         commitment_hex: String::new(),
         operations: vec![operation.clone(); count],
     };
-    assert!(witness_summary(&witness(1), "bcrt:").is_ok());
+    assert!(witness_summary(&witness(1)).is_ok());
     for count in [0, 2] {
-        let err = witness_summary(&witness(count), "bcrt:")
-            .unwrap_err()
-            .to_string();
+        let err = witness_summary(&witness(count)).unwrap_err().to_string();
         let refusal = format!(
             "rgb-lib inspected {count} operations in witness {}, expected one",
             hex::encode(WITNESS)
@@ -361,7 +362,7 @@ fn accepts_a_burn_whose_witness_also_commits_another_contract() {
 
     let validated = validate(&history.consignment()).expect("a burn beside another contract");
     let settling = validated.settling_transition.expect("the settling burn");
-    assert_eq!(settling.op_id, burn_opid.to_string());
+    assert_eq!(settling.op_id, gen::opid_bytes(burn_opid));
     assert_eq!(settling.burned_asset_amount, Some(60_000));
     assert_eq!(settling.burn_reason, Some(reason));
 }

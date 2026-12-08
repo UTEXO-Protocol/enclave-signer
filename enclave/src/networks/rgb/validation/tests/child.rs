@@ -99,7 +99,6 @@ fn a_burn_validated_in_the_child_reads_as_in_process() {
         let (here, there) = here_and_in_child(&bytes, &chain, &lists);
         let (here, there) = (here.expect(case), there.expect(case));
         assert_same(&there, &here);
-        assert!(there.transitions_by_witness.is_empty(), "{case}");
     }
     assert_eq!(reads.get(), 2, "the list is read here and for the child");
 }

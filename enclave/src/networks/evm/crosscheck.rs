@@ -153,27 +153,23 @@ pub fn validate_lz_route(
 /// attests it. A new id would give a paid burn a new `burnId`. This bind maps
 /// one validated burn to one id.
 ///
-/// `op_id` is the 64-char hex form of the 32-byte OpId. The calldata word must
-/// equal those bytes.
+/// The calldata word must equal the 32 bytes of the OpId.
 pub fn validate_funds_out_source_burn_tx_id(
     release: &ReleaseIdentity,
     validated: &ValidatedConsignment,
 ) -> Result<()> {
-    if validated.settling_transition.is_none() {
-        return Err(EnclaveError::CrossCheck(
-            "fundsOut requires a consignment with at least one transition".into(),
-        ));
-    }
     // The OpId of the settling transition, which validation decodes from the
     // id the inspection reports for it, so this bind cannot name one burn and
     // pay another.
-    let expected = validated.settling_op_id.ok_or_else(|| {
-        EnclaveError::CrossCheck(
-            "fundsOut requires the validated OpId of the settling burn, but the consignment \
-             summary carries none - refusing to sign"
-                .into(),
-        )
-    })?;
+    let expected = validated
+        .settling_transition
+        .as_ref()
+        .map(|settling| settling.op_id)
+        .ok_or_else(|| {
+            EnclaveError::CrossCheck(
+                "fundsOut requires a consignment with at least one transition".into(),
+            )
+        })?;
     let cited: [u8; 32] = release.source_burn_tx_id;
 
     // The Bridge also rejects zero (`ZeroSourceBurnTxId`). Refuse here, so the

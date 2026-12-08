@@ -65,7 +65,7 @@ impl RgbValidator {
         let path = path.to_str().ok_or_else(|| {
             EnclaveError::Internal(format!("scratch path {} is not UTF-8", path.display()))
         })?;
-        let (validation, transitions_by_witness) =
+        let (validation, summary) =
             self.run_rgb_lib(path, &resolvers, lists.asset_id, headers.safe_height())?;
         let witness_blocks = witness_blocks(&validation, &resolvers.witnesses)?;
         let mint_locks = match resolvers.anchors {
@@ -77,7 +77,7 @@ impl RgbValidator {
         let validated = summarize(
             &validation,
             self.chain_net,
-            transitions_by_witness,
+            &summary,
             mint_locks,
             witness_blocks,
         )?;
@@ -230,7 +230,7 @@ pub(super) fn check_validation(validation: &ConsignmentValidation) -> Result<()>
 fn summarize(
     validation: &ConsignmentValidation,
     chain_net: ChainNet,
-    transitions_by_witness: Summary,
+    summary: &Summary,
     mint_locks: Vec<bfa::VerifiedLock>,
     witness_blocks: Vec<WitnessBlock>,
 ) -> Result<ValidatedConsignment> {
@@ -253,12 +253,7 @@ fn summarize(
         )));
     }
 
-    let settling = settling_summary(&transitions_by_witness)?;
-    let settling_op_id = settling
-        .as_ref()
-        .map(|(_, t)| bfa::decode_opid(&t.op_id))
-        .transpose()?;
-    let (settling_witness_txid, settling_transition) = match settling {
+    let (settling_witness_txid, settling_transition) = match settling_summary(summary)? {
         Some((txid, transition)) => (Some(txid), Some(transition)),
         None => (None, None),
     };
@@ -271,9 +266,7 @@ fn summarize(
         witness_txids,
         settling_witness_txid,
         settling_transition,
-        settling_op_id,
         witness_blocks,
-        transitions_by_witness,
         mint_locks,
     })
 }
@@ -341,7 +334,7 @@ pub(super) fn settling_summary(
         Some(burn) if count > 1 => Err(EnclaveError::CrossCheck(format!(
             "the terminal operations carry {count} burns - a release settles exactly one, and \
              {} is one of them",
-            burn.1.op_id
+            hex::encode(burn.1.op_id)
         ))),
         Some((txid, burn)) => Ok(Some((txid, burn.clone()))),
         None => Ok(read().last().map(|(txid, t)| (txid, t.clone()))),

@@ -59,32 +59,24 @@ fn burn() -> ValidatedConsignment {
         chain_net: "bcrt".into(),
         witness_txids: vec![[1; 32], [2; 32]],
         settling_transition: Some(TransitionSummary {
-            op_id: hex::encode([0x0b; 32]),
+            op_id: [0x0b; 32],
             transition_type: TypeOfTransition::Burn,
-            asset_output_amount: 0,
-            outputs: vec![],
             burned_asset_amount: Some(1_000),
             burn_reason: Some([0x2e; 32]),
         }),
         settling_witness_txid: Some(bitcoin::Txid::from_byte_array([2; 32])),
-        settling_op_id: Some([0x0b; 32]),
         witness_blocks: vec![block(1), block(2)],
-        transitions_by_witness: vec![],
         mint_locks: vec![lock(1), lock(2)],
     }
 }
 
-/// A settling transition comes with its witness txid and OpId, or the child
-/// refuses its own verdict.
+/// A settling transition comes with its witness txid, or the child refuses
+/// its own verdict.
 #[test]
-fn a_settling_transition_without_its_txid_or_opid_is_refused() {
+fn a_settling_transition_without_its_txid_is_refused() {
     let halves = [
         ValidatedConsignment {
             settling_witness_txid: None,
-            ..burn()
-        },
-        ValidatedConsignment {
-            settling_op_id: None,
             ..burn()
         },
         ValidatedConsignment {
@@ -102,7 +94,6 @@ fn a_settling_transition_without_its_txid_or_opid_is_refused() {
     let none = ValidatedConsignment {
         settling_transition: None,
         settling_witness_txid: None,
-        settling_op_id: None,
         ..burn()
     };
     assert!(validated(&none).unwrap().settling.is_none());
@@ -520,7 +511,6 @@ fn the_largest_fixed_part_fits_its_frame_bytes() {
         witness_txid: Bytes::from_static(&[0xff; 32]),
         op_id: Bytes::from_static(&[0xff; 32]),
         transition_type: u32::MAX,
-        asset_output_amount: u64::MAX,
         burned_asset_amount: Some(u64::MAX),
         burn_reason: Bytes::from_static(&[0xff; 32]),
     };
