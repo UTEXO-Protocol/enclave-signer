@@ -343,9 +343,9 @@ impl BuriedHeaders for Changing<'_> {
 #[test]
 fn a_header_that_changes_between_two_proofs_names_each_witness_its_own_block() {
     let (bytes, chain, _, blocks) = burn_in_a_shared_block();
-    let height = (1u32..)
+    let (height, shared) = (1u32..)
         .zip(&blocks)
-        .find_map(|(height, txids)| (txids.len() == 2).then_some(height))
+        .find(|(_, txids)| txids.len() == 2)
         .expect("a block with two witnesses");
     let first = chain.headers[&height];
     let validate = |later| {
@@ -365,25 +365,47 @@ fn a_header_that_changes_between_two_proofs_names_each_witness_its_own_block() {
         validated
     };
 
+    // Which witness has the second read: under another merkle root on that
+    // read, its proof does not hold, and the refusal names it.
+    let other_root = bitcoin::block::Header {
+        merkle_root: bitcoin::TxMerkleNode::from_byte_array([0x3c; 32]),
+        ..first
+    };
+    let err = error_of(validate(other_root));
+    assert!(err.contains("not proven on chain"), "{err}");
+    let read_second = |txid: &&bitcoin::Txid| err.contains(&txid.to_string());
+    let [second_read] = shared.iter().filter(read_second).collect::<Vec<_>>()[..] else {
+        panic!("the refusal names one witness of the block: {err}");
+    };
+    let [first_read] = shared
+        .iter()
+        .filter(|txid| !read_second(txid))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("the block has two witnesses");
+    };
+
     // The same merkle root at another time: each proof holds against both
     // headers, and the time rgb-lib placed the witness at tells them apart.
+    // Each witness gets the header of its own read.
     let later = bitcoin::block::Header {
         time: first.time + 1,
         ..first
     };
     let validated = validate(later).expect("each witness is placed in one block");
-    let mut placed: Vec<[u8; 32]> = validated
+    let mut placed: Vec<([u8; 32], [u8; 32])> = validated
         .witness_blocks
         .iter()
         .filter(|block| block.height == height)
-        .map(|block| block.hash)
+        .map(|block| (block.txid, block.hash))
         .collect();
     placed.sort_unstable();
-    let mut served = [first, later].map(|header| header.block_hash().to_byte_array());
-    served.sort_unstable();
+    let mut expected = [(first_read, first), (second_read, later)]
+        .map(|(txid, header)| (display_bytes(*txid), header.block_hash().to_byte_array()));
+    expected.sort_unstable();
     // A chain holds one block at a height, so `confirm_witness_block` then
     // refuses the witness whose block the chain no longer holds.
-    assert_eq!(placed, served);
+    assert_eq!(placed, expected);
 
     // The same merkle root and time under another nonce: nothing tells the
     // two headers apart, and rgb-lib reports no block.

@@ -3048,7 +3048,8 @@ fn consignment_validation_of_10_000_transfers_stays_within_the_factor() {
 
 /// A burn with a history of 10_000 transfers and an SPV proof on every bundle
 /// passes with the default limits: consensus, `MAX_CONSIGNMENT_BYTES` and the
-/// frame. Each proof has 13 siblings, the depth of a full mainnet block.
+/// frame. Each proof has 13 siblings, the depth of a full mainnet block, and
+/// holds against the header of its own block, which the test chain serves.
 ///
 /// Ignored by default because it is slow in a debug build.
 #[cfg(rgb_to_evm)]
@@ -3060,31 +3061,83 @@ fn a_history_of_10_000_transfers_fits_the_default_limits() {
     use crate::proto::enclave_request::Request;
     use crate::proto::sign_request::{DestinationNetwork, SourceNetwork};
     use crate::proto::{EnclaveRequest, EvmDestination, SignRequest};
-    use bitcoin::hashes::Hash;
+    use bitcoin::hashes::{sha256d, Hash, HashEngine};
 
     const TRANSFERS: usize = 10_000;
     const DEPTH: usize = 13;
+    /// The place of each witness in its block: a tx of a block of 2^13 txs.
+    const POS: u32 = 4_000;
 
-    let mut history = long_history(TRANSFERS);
-    for (i, bundle) in history.bundles.iter_mut().enumerate() {
+    // The root of a block that holds `txid` at `POS` under `siblings`.
+    let root_above = |txid: bitcoin::Txid, siblings: &[bitcoin::TxMerkleNode]| {
+        let mut node = txid.to_raw_hash();
+        let mut pos = POS;
+        for sibling in siblings {
+            let sibling = sibling.to_raw_hash();
+            let (left, right) = if pos.is_multiple_of(2) {
+                (node, sibling)
+            } else {
+                (sibling, node)
+            };
+            let mut engine = sha256d::Hash::engine();
+            engine.input(left.as_byte_array());
+            engine.input(right.as_byte_array());
+            node = sha256d::Hash::from_engine(engine);
+            pos /= 2;
+        }
+        bitcoin::TxMerkleNode::from_raw_hash(node)
+    };
+
+    // One block for each witness, from height 900_000. `as_transfer` proves
+    // each witness alone in its block, so the proofs are set after it.
+    let siblings = vec![bitcoin::TxMerkleNode::from_byte_array([0x5a; 32]); DEPTH];
+    let mut transfer = long_history(TRANSFERS).as_transfer();
+    let mut headers = std::collections::BTreeMap::new();
+    for (bundle, height) in transfer.bundles.iter_mut().zip(900_000u32..) {
+        let header = bitcoin::block::Header {
+            version: bitcoin::block::Version::ONE,
+            prev_blockhash: bitcoin::BlockHash::all_zeros(),
+            merkle_root: root_above(bundle.witness_id(), &siblings),
+            time: 1_700_000_000 + height,
+            bits: bitcoin::CompactTarget::from_consensus(0x207f_ffff),
+            nonce: 0,
+        };
+        headers.insert(height, header);
         bundle.spv_proof = Some(rgbstd::validation::SpvProof {
-            block_height: std::num::NonZeroU32::new(900_000 + i as u32).unwrap(),
-            pos: 4_000,
-            merkle: amplify::confinement::Confined::try_from(vec![
-                bitcoin::TxMerkleNode::from_byte_array(
-                    [0x5a; 32]
-                );
-                DEPTH
-            ])
-            .unwrap(),
+            block_height: std::num::NonZeroU32::new(height).unwrap(),
+            pos: POS,
+            merkle: amplify::confinement::Confined::try_from(siblings.clone()).unwrap(),
         });
     }
-    let consignment = history.consignment();
+    let chain = MinedBlocks { headers };
+    let consignment = gen::save(&transfer);
+
+    // The file carries the proofs: a proof of this depth on every bundle.
+    let saved = rgbstd::containers::Transfer::load(std::io::Cursor::new(&consignment)).unwrap();
+    assert_eq!(saved.bundles.len(), TRANSFERS + 2);
+    for bundle in saved.bundles.iter() {
+        let proof = bundle.spv_proof.as_ref().expect("a proof on every bundle");
+        assert_eq!(proof.merkle.len(), DEPTH);
+        assert_eq!(proof.pos, POS);
+    }
 
     let start = std::time::Instant::now();
-    let validated = validate(&consignment).unwrap();
+    let validated = validator()
+        .validate_consignment(
+            &consignment,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset_of(&consignment)),
+        )
+        .unwrap();
     let validate_ms = start.elapsed().as_millis();
     assert_eq!(validated.witness_txids.len(), TRANSFERS + 2);
+    // Each witness is placed in the block its proof holds in.
+    assert_eq!(validated.witness_blocks.len(), TRANSFERS + 2);
+    for block in &validated.witness_blocks {
+        let header = chain.headers[&block.height];
+        assert_eq!(block.hash, header.block_hash().to_byte_array());
+    }
 
     let cfg = BridgeConfig::default();
     assert!(
