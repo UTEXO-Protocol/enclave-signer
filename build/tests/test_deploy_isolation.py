@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -156,9 +155,6 @@ elif name == 'install':
             pos = dirs.index('-m')
             dirs = dirs[:pos] + dirs[pos + 2:]
         for arg in dirs: pathlib.Path(arg).mkdir(parents=True, exist_ok=True)
-    else:
-        shutil.copyfile(args[-2], args[-1])
-        os.chmod(args[-1], int(args[args.index('-m') + 1], 8))
 elif name == 'nitro-cli':
     # As root, nitro-cli follows a link that the ne group can put in its log directory.
     if os.environ.get('RUN_AS_USER') != 'utexo':
@@ -402,16 +398,6 @@ elif name == 'ss':
         # Use the real install command so intermediate-directory permissions
         # follow the host's filesystem behavior rather than the tool stub.
         (self.bin / 'install').unlink()
-        # The developer machine need not have a utexo user or root access.
-        # Only omit ownership switches; preserve real mode/umask handling.
-        (self.bin / 'install').write_text(
-            '#!/usr/bin/env python3\nimport os, sys\n'
-            'args = iter(sys.argv[1:]); kept = []\n'
-            'for arg in args:\n'
-            '    if arg in ("-o", "-g"): next(args)\n'
-            '    else: kept.append(arg)\n'
-            f'os.execv({shutil.which("install")!r}, ["install"] + kept)\n')
-        (self.bin / 'install').chmod(0o755)
         (self.local / 'lib').mkdir(mode=0o755)
         self.assert_success(self.deploy(18, umask='077'))
         release = Path(self.config(18)['RELEASE_DIR'])
@@ -702,6 +688,7 @@ elif name == 'ss':
                 self.assertIn(message, result.stdout + result.stderr)
                 self.assertFalse([args for name, args in self.calls_made()
                                   if name == 'systemctl' and args[0] in ('stop', 'restart')])
+                self.assertFalse([name for name, _ in self.calls_made() if name in ('udevadm', 'systemd-tmpfiles')])
                 self.assertEqual(self.state.read_bytes(), state)
                 self.assertEqual(self.etc_files(), env)
                 self.assertEqual(sorted(control.glob('release-*')), release)
@@ -755,13 +742,13 @@ elif name == 'ss':
                               [args[:8] for name, args in calls if name == 'systemd-run'])
 
     def test_a_migration_that_stops_before_the_switch_keeps_every_file(self):
-        # A CID of an earlier layout: its release files in the cluster dir, its units run as ubuntu.
+        # A CID whose units run as ubuntu and whose release files are in the cluster dir.
         legacy = {
             self.etc / 'utexo/enclave-18.env': f'EIF={self.cluster}/old/utexo-bridge-enclave.eif\n'
                                               f'CLI={self.cluster}/old/utexo-bridge-parent-cli\n',
             self.etc / 'utexo/parent-18.env': f'CLUSTER_DIR={self.cluster}/old\n',
-            self.local / 'lib/utexo/18/utexo-enclave-ctl.sh': '#!/usr/bin/env bash\n# earlier layout\n',
-            self.local / 'lib/utexo/18/utexo-parent-ctl.sh': '#!/usr/bin/env bash\n# earlier layout\n',
+            self.local / 'lib/utexo/18/utexo-enclave-ctl.sh': '#!/usr/bin/env bash\n# a wrapper of ubuntu\n',
+            self.local / 'lib/utexo/18/utexo-parent-ctl.sh': '#!/usr/bin/env bash\n# a wrapper of ubuntu\n',
             self.etc / 'systemd/system/utexo-enclave@18.service': '[Service]\nUser=ubuntu\n',
             self.etc / 'systemd/system/utexo-parent@18.service': '[Service]\nUser=ubuntu\n',
         }

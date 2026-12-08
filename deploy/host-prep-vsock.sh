@@ -63,24 +63,15 @@ LSMS="$(cat /sys/kernel/security/lsm)"
 }
 
 # --- 2. service user ---------------------------------------------------------
-# getent exits 2 when the name does not exist.
-if getent group ne >/dev/null; then :
-elif [ $? -eq 2 ]; then groupadd -g 986 ne
-else log "ERROR: cannot read group ne"; exit 1
-fi
-if getent passwd utexo >/dev/null; then :
-elif [ $? -eq 2 ]; then
-  useradd --system --user-group --home-dir /var/lib/utexo --no-create-home \
-    --shell /usr/sbin/nologin utexo
-else log "ERROR: cannot read the account utexo"; exit 1
-fi
-# The deploy steps run as utexo with this home.
-[ -d /var/lib/utexo ] || install -d -m 0750 -o utexo -g utexo /var/lib/utexo
 # Group ne can use the Nitro device and write the log directory of nitro-cli, and
 # nitro-cli as root follows a link there. So only utexo may be in ne: ubuntu
-# leaves it, and only then does utexo join it.
-NE_ENTRY="$(getent group ne)" || { log "ERROR: cannot read group ne"; exit 1; }
-IFS=: read -r _ _ NE_GID NE_MEMBERS <<< "$NE_ENTRY"
+# leaves it, and only then does utexo join it. getent exits 2 when the name does
+# not exist.
+if NE_ENTRY="$(getent group ne)"; then :
+elif [ $? -eq 2 ]; then NE_ENTRY=
+else log "ERROR: cannot read group ne"; exit 1
+fi
+IFS=: read -r _ _ _ NE_MEMBERS <<< "$NE_ENTRY"
 OTHERS=
 for member in ${NE_MEMBERS//,/ }; do
   case "$member" in ubuntu|utexo) ;; *) OTHERS="$OTHERS $member" ;; esac
@@ -89,6 +80,16 @@ done
   log "ERROR: only utexo may be in group ne, which can write the log directory of nitro-cli, but it also has$OTHERS. Take ne from them, then run this script again"
   exit 1
 }
+[ -n "$NE_ENTRY" ] || groupadd -g 986 ne
+if getent passwd utexo >/dev/null; then :
+elif [ $? -eq 2 ]; then
+  useradd --system --user-group --home-dir /var/lib/utexo --no-create-home \
+    --shell /usr/sbin/nologin utexo
+else log "ERROR: cannot read the account utexo"; exit 1
+fi
+# The deploy steps run as utexo with this home.
+[ -d /var/lib/utexo ] || install -d -m 0750 -o utexo -g utexo /var/lib/utexo
+NE_GID="$(getent group ne | cut -d: -f3)" || { log "ERROR: cannot read group ne"; exit 1; }
 UBUNTU_ENTRY=
 if UBUNTU_ENTRY="$(getent passwd ubuntu)"; then :
 elif [ $? -ne 2 ]; then
@@ -101,10 +102,10 @@ if [ -n "$UBUNTU_ENTRY" ]; then
   UBUNTU_GIDS="$(id -G ubuntu)" || { log "ERROR: cannot read the groups of ubuntu"; exit 1; }
   [[ " $UBUNTU_GIDS " != *" $NE_GID "* ]] || { log "ERROR: ubuntu is still in group ne"; exit 1; }
 fi
-# The metrics reporter of deploy/host-prep-metrics.sh runs nitro-cli. Before utexo
-# joins ne, each new run of the reporter runs as utexo in utexo.slice, also after a
-# reboot or a stopped run of this script, and a run that started before stops. The
-# timer of the reporter stays as it is.
+# The metrics reporter of deploy/host-prep-metrics.sh runs nitro-cli. A drop-in
+# makes it run as utexo in utexo.slice before utexo joins ne. The drop-in stays
+# after a reboot or a stopped run of this script. A run of the reporter that
+# started before stops. The timer of the reporter stays as it is.
 METRICS=/etc/systemd/system/utexo-enclave-metrics.service
 if [ -e "$METRICS" ]; then
   install -d -m 0755 "$METRICS.d"

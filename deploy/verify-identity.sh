@@ -64,9 +64,9 @@ esac
 if ! [ -r "${ENCLAVE_ENV:-}" ]; then
   fatal "ENCLAVE_ENV must name a readable launch env (/etc/utexo/enclave-<CID>.env)"
 fi
-# A launch env is shell code. When root sources it, every path component must
-# be controlled by root; a protected final file under a writable parent is not
-# sufficient. Service-user artifacts and test configs are read without root.
+# Root sources each launch env, which is shell code, and runs the CLI. Every path
+# component of these files must be controlled by root; a protected final file
+# under a writable parent is not sufficient.
 check_root_env() {
   [ "$(id -u)" = 0 ] || return 0
   python3 -I - "$1" <<'PY_ROOT_ENV'

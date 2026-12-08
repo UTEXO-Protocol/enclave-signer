@@ -126,11 +126,12 @@ deployment record, and confirm its on-chain registration. Do not make this
 map from the live keys of the nodes under check.
 
 Run the gate on each enclave host, once for every CID that receives traffic.
-Use the artifact directory, the launch file and the independently approved
-address of that CID. For burn CID 18:
+Use the working directory that `deploy-host.sh` prints for that CID, the
+launch file and the independently approved address of that CID. For burn CID
+18:
 
 ```bash
-CLUSTER_DIR='/path/to/artifacts/enclave-18/<git_sha>/rgb-burn' \
+CLUSTER_DIR='<CLUSTER_DIR>/enclave-18/<git_sha>/rgb-burn' \
 ENCLAVE_ENV=/etc/utexo/enclave-18.env \
 CIDS="18" \
 EXPECTED_EVM="18=0x<40-hex-address>" \
@@ -162,6 +163,10 @@ bash deploy/verify-identity.sh
   writable by group/others, and free of symlinks. These files describe launch
   values; the gate retains the caller's identity and endpoint approval maps
   and CID selection before reading them.
+- `ENCLAVE_ENV` names the CLI of the release. When run as root, the gate
+  requires that CLI and its parent directories to be root-owned, not writable
+  by group/others, and free of symlinks. It runs the CLI as `utexo` through
+  `utexo-run` ([Vsock access](operations.md#vsock-access)).
 - Mint requires `EXPECTED_XPUB_VANILLA`, `EXPECTED_XPUB_COLORED` and
   `EXPECTED_MASTER_FINGERPRINT`, each a complete `CID=value` map. The first
   two values are the approved account xpubs; fingerprints are eight hex
@@ -178,7 +183,7 @@ For a mint candidate, obtain its complete keyset from independently verified
 bootstrap evidence and approve it before configuring the gate:
 
 ```bash
-CLUSTER_DIR='/path/to/artifacts/enclave-24/<git_sha>/rgb-mint' \
+CLUSTER_DIR='<CLUSTER_DIR>/enclave-24/<git_sha>/rgb-mint' \
 ENCLAVE_ENV=/etc/utexo/enclave-24.env CIDS=24 \
 EXPECTED_EVM='24=0x<40-hex-address>' \
 EXPECTED_XPUB_VANILLA='24=<approved-account-xpub>' \
@@ -205,7 +210,7 @@ place of the passed gate: a failure can come after some bundles were written.
 For a diagnostic check of running enclaves and loaded keys only:
 
 ```bash
-CLUSTER_DIR='/path/to/artifacts/enclave-18/<git_sha>/rgb-burn' \
+CLUSTER_DIR='<CLUSTER_DIR>/enclave-18/<git_sha>/rgb-burn' \
 ENCLAVE_ENV=/etc/utexo/enclave-18.env CIDS="18" \
 bash deploy/verify-identity.sh --liveness
 ```

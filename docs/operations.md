@@ -83,8 +83,8 @@ the artifacts of that commit from S3.
   older releases of this CID.
 - It checks its inputs before it changes a service: the `utexo` user, the
   vsock guard and the access to the Nitro device
-  ([Vsock access](#vsock-access)), the proxies that the enclave uses, the TLS files of the
-  parent and the limits file as the units see them, the working directory of
+  ([Vsock access](#vsock-access)), the proxies that the enclave uses, the TLS
+  files of the parent and the limits file as the units see them, the working directory of
   the parent, the RPC files, and the memory pool. It checks the proxies again
   just before it stops the running enclave.
 - One deploy runs at a time on a host. Another deploy, also one of another
@@ -120,13 +120,13 @@ Each CID has its own files, and a deploy changes only those:
 A host with the shared `/etc/utexo/enclave.env` and shared template units
 moves to this layout one CID at a time. Deploy each CID with its approved
 launch inputs, and supply its CA and private RPC path again, also when they
-are in the shared files: the script copies them into the release directory for that CID.
-On the first deploy of each CID after `host-prep-vsock.sh`, supply them in
-files that `utexo` can read. The
-script leaves the shared files, templates and wrappers in place for the CIDs
-that use them. Do not remove them until every CID is deployed this way.
-Verify the identity and the readiness of each CID before it takes traffic,
-and keep the quorum that the other signers need.
+are in the shared files: the script copies them into the release directory for
+that CID. On the first deploy of each CID after `host-prep-vsock.sh`, supply
+them in files that `utexo` can read. The script leaves the shared files,
+templates and wrappers in place for the CIDs that use them. Do not remove them
+until every CID is deployed this way. Verify the identity and the readiness of
+each CID before it takes traffic, and keep the quorum that the other signers
+need.
 
 ### Memory
 
@@ -197,8 +197,9 @@ must report a `total_mib` of at least the usable minimum.
 
 ## Vsock access
 
-The signer host uses the Ubuntu Server 26.04.1 LTS amd64 EC2 AMI. The guard
-was verified on its `7.0.0-1018-aws` kernel with systemd 259. Before changing
+The signer host uses the Ubuntu Server 26.04.1 LTS amd64 EC2 AMI. On its
+`7.0.0-1018-aws` kernel with systemd 259, the guard loaded at boot and refused
+a vsock socket outside `utexo.slice`. Before changing
 the host, `deploy/host-prep-vsock.sh` checks that `systemd-run` accepts
 `--expand-environment=no` so `utexo-run` can pass command arguments literally.
 
@@ -333,20 +334,19 @@ proceed with the reboot only when it succeeds.
 7. For one CID at a time, run `deploy-host.sh`, initialize or clone the keys
    ([Launch](#launch), step 7), and run `deploy/verify-identity.sh`. Go to the
    next CID only when this one passes. On a host that reports metrics, run
-   `deploy/host-prep-metrics.sh` again after the deploys. Until then, a
-   reporter that it installed before `host-prep-vsock.sh` ran reports
-   `EnclaveResponsive` as 0 for every CID: `host-prep-vsock.sh` makes it run
-   as `utexo`, and its key probe uses `runuser`, which needs root.
+   `deploy/host-prep-metrics.sh` again after the deploys. Until then, the
+   reporter can report `EnclaveResponsive` as 0 for every CID.
 
-Run the parent CLI and `nitro-cli console` as root through `utexo-run`. It
+Run the parent CLI, `nitro-cli run-enclave` and `nitro-cli console` as root
+through `utexo-run`. It
 runs the guard check, then one command as `utexo` in `utexo.slice`, with the
 working directory, terminal and environment of the caller. The command can read
 only the files that `utexo` can read. Use the active release's `CLI` from
 `/etc/utexo/enclave-<CID>.env`, as in the [readiness check](#readiness).
 
-Run the other nitro-cli commands as `utexo` too, with
-`sudo runuser -u utexo -- nitro-cli`: `describe-enclaves` and
-`terminate-enclave` open no vsock socket. Do not run nitro-cli as root: the
+Run `nitro-cli describe-enclaves` and `nitro-cli terminate-enclave` as
+`utexo` too, with `sudo runuser -u utexo -- nitro-cli`: they open no vsock
+socket. Do not run nitro-cli as root: the
 `ne` group can write the log directory of nitro-cli, and nitro-cli as root
 follows a link there and makes its target writable by all users.
 `deploy/verify-identity.sh` runs as root, and runs nitro-cli and the CLI as

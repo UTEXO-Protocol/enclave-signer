@@ -461,24 +461,6 @@ log "PCR0 (manifest) = $MAN_PCR"
 log "staging the files of CID $ENCLAVE_CID"
 install -d /etc/utexo
 
-# udev: give the `ne` group the Nitro device on every boot.
-cat > /etc/udev/rules.d/99-nitro-enclaves.rules <<'EOF'
-# Give the `ne` group access to the Nitro device on every boot. utexo is the only
-# member of ne (deploy/host-prep-vsock.sh).
-KERNEL=="nitro_enclaves", GROUP="ne", MODE="0660"
-EOF
-
-# tmpfiles: recreate /run/nitro_enclaves on boot (tmpfs is wiped each boot).
-cat > /etc/tmpfiles.d/10-nitro-enclaves.conf <<'EOF'
-# Recreate the Nitro runtime dir on boot (tmpfs /run is wiped each boot).
-# nitro-cli writes here; without it run/terminate-enclave fail (E19).
-d /run/nitro_enclaves 0770 root ne -
-EOF
-
-# apply udev + tmpfiles now (so this run doesn't depend on a reboot).
-udevadm control --reload && udevadm trigger --subsystem-match=misc 2>/dev/null || true
-systemd-tmpfiles --create /etc/tmpfiles.d/10-nitro-enclaves.conf || true
-
 # env files (host-specific values; not in the repo). The enclave env names the
 # release with its EVM RPC CA and private path. The parent starts only while its
 # env and the enclave env name the same release.
@@ -509,6 +491,25 @@ if [ -n "$EVM_RPC_PATH_FILE" ]; then
   chmod 0640 "$REL/evm-rpc-path"
   EVM_RPC_PATH_FILE=$REL/evm-rpc-path
 fi
+
+# udev: give the `ne` group the Nitro device on every boot.
+cat > /etc/udev/rules.d/99-nitro-enclaves.rules <<'EOF'
+# Give the `ne` group access to the Nitro device on every boot. utexo is the only
+# member of ne (deploy/host-prep-vsock.sh).
+KERNEL=="nitro_enclaves", GROUP="ne", MODE="0660"
+EOF
+
+# tmpfiles: recreate /run/nitro_enclaves on boot (tmpfs is wiped each boot).
+cat > /etc/tmpfiles.d/10-nitro-enclaves.conf <<'EOF'
+# Recreate the Nitro runtime dir on boot (tmpfs /run is wiped each boot).
+# nitro-cli writes here; without it run/terminate-enclave fail (E19).
+d /run/nitro_enclaves 0770 root ne -
+EOF
+
+# apply udev + tmpfiles now (so this run doesn't depend on a reboot).
+udevadm control --reload && udevadm trigger --subsystem-match=misc 2>/dev/null || true
+systemd-tmpfiles --create /etc/tmpfiles.d/10-nitro-enclaves.conf || true
+
 stage 0644 "/etc/utexo/enclave-$ENCLAVE_CID.env" <<EOF
 RELEASE_DIR=$REL
 EIF=$EIF
@@ -1056,8 +1057,8 @@ describe_target "$STAGED_ENCLAVE_CTL" > "$DESC_JSON" && grep -qxF null "$DESC_JS
   log "FATAL: the enclave of CID $ENCLAVE_CID still runs after the stop, or nitro-cli cannot identify the enclave. The files of the units stay as they were"
   exit 1
 }
-# The env files first, then the wrappers, then the units: a unit of utexo never
-# meets the files of an earlier release, which the wrappers refuse.
+# A wrapper refuses an env file of another release. So activate renames the env
+# files first, then the wrappers, then the units.
 activate
 systemctl daemon-reload
 # An unmanaged process holding this CID's port must be stopped by its operator.

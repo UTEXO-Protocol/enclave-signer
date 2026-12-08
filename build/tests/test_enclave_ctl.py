@@ -291,8 +291,8 @@ if 'run-enclave' in sys.argv:
                 ('no release', {'RELEASE_DIR': ''}),
                 ('a release of another CID', files(self.base / 'lib/utexo/18/release-0123456789ab-mint.Q1w2E3')),
                 ('a directory in the release', files(self.release / 'release-x')),
-                ('the files of an earlier layout', {'EIF': str(self.base / 'cluster/utexo-bridge-enclave.eif'),
-                                                    'CLI': str(self.base / 'cluster/utexo-bridge-parent-cli')}),
+                ('files in the cluster dir', {'EIF': str(self.base / 'cluster/utexo-bridge-enclave.eif'),
+                                              'CLI': str(self.base / 'cluster/utexo-bridge-parent-cli')}),
                 ('a CLI outside the release', {'CLI': str(self.base / 'cluster/utexo-bridge-parent-cli')}),
                 ('manifests outside the release', {'PCR_FILE': str(self.base / 'PCR.json')}),
                 ('an image env outside the release', {'IMAGE_ENV': str(self.base / 'IMAGE-ENV.json')}),
@@ -888,7 +888,7 @@ class DeployRpcPathTests(unittest.TestCase):
         self.env_file = self.base / 'enclave-16.env'
 
     def run_step(self, ca='', path=''):
-        step = re.search(r'# utexo reads each RPC input:.*?\n(?=stage 0644 "/etc/utexo/enclave-)',
+        step = re.search(r'# utexo reads each RPC input:.*?\n(?=\n# udev: give the `ne` group)',
                          HOST.read_text(), re.S)
         self.assertTrue(step, 'RPC step not found in deploy-host.sh')
         script = step.group(0).replace('/etc/utexo/', f'{self.base}/')

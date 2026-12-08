@@ -210,6 +210,19 @@ os.execvp(sys.argv[2], sys.argv[2:])
         self.assertFalse(marker.exists())
         self.assertFalse(self.calls.exists())
 
+    def test_root_refuses_a_cli_that_root_does_not_control(self):
+        # The launch env passes the root check here, so the check of the CLI decides.
+        self.stub('id', 'print(0)\n')
+        text = (ROOT / 'deploy/verify-identity.sh').read_text()
+        env_check = 'check_root_env "$f" || fatal'
+        self.assertIn(env_check, text)
+        script = self.base / 'verify-identity-env-passes.sh'
+        script.write_text(text.replace(env_check, 'true || fatal'))
+        result = subprocess.run(['bash', str(script)], env=self.env, capture_output=True, text=True, timeout=15)
+        self.assert_denied(result, 2)
+        self.assertIn('the CLI must be root-owned', result.stdout)
+        self.assertFalse(self.calls.exists())
+
     def test_root_runs_the_cli_through_utexo_run_with_the_launch_values(self):
         # export-attestation reads the launch values from its environment.
         text = (ROOT / 'deploy/verify-identity.sh').read_text()

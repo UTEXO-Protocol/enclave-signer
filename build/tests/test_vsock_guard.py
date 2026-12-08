@@ -1127,16 +1127,17 @@ users_file.write_text(json.dumps(users))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('only utexo may be in group ne, which can write the log directory of '
                       'nitro-cli, but it also has alice.', result.stdout)
-        self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
+        self.assertEqual(self.calls_of('groupadd') + self.calls_of('useradd') + self.calls_of('install')
+                         + self.calls_of('usermod') + self.calls_of('gpasswd'), [])
 
-    def legacy_metrics(self):
-        """The reporter unit of a host-prep-metrics.sh that runs it as root."""
+    def root_metrics_unit(self):
+        """A reporter unit that runs the reporter as root."""
         service = self.root / 'etc/systemd/system/utexo-enclave-metrics.service'
         service.write_text('[Service]\nType=oneshot\nExecStart=/usr/local/bin/utexo-enclave-metrics.sh\n')
         return service
 
     def test_a_root_metrics_reporter_runs_as_utexo_before_utexo_joins_ne(self):
-        service = self.legacy_metrics()
+        service = self.root_metrics_unit()
         result = self.run_prep(ACTIVE_UNITS='utexo-enclave-metrics.timer utexo-enclave-metrics.service')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         dropin = Path(f'{service}.d/50-utexo-user.conf')
@@ -1165,7 +1166,7 @@ users_file.write_text(json.dumps(users))
             for fail in ('systemctl daemon-reload', 'systemctl stop utexo-enclave-metrics.service'):
                 with self.subTest(timer=timer, fail=fail):
                     self.setUp()
-                    self.legacy_metrics()
+                    self.root_metrics_unit()
                     units = f'{timer} utexo-enclave-metrics.service'
                     result = self.run_prep(FAIL=fail, ACTIVE_UNITS=units)
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
