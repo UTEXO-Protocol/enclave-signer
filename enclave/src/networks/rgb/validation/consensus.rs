@@ -134,7 +134,7 @@ impl RgbValidator {
         let list = resolvers.list.as_ref().and_then(ListResolver::asked);
         let validation =
             resolver_failure_first(validation, resolvers.take_failure(), list.as_ref())?;
-        check_validation(&validation, asset_id)?;
+        check_validation(&validation)?;
         // Only what validation passed.
         Ok((validation, extract_transition_summary(path)?))
     }
@@ -191,15 +191,15 @@ impl Resolvers<'_> {
 /// Every transition, grouped by the witness tx that commits it.
 type Summary = Vec<(bitcoin::Txid, Vec<TransitionSummary>)>;
 
-/// rgb-lib validated a transfer of `asset_id`, and warned about nothing.
-/// rgb-lib validates a contract consignment too, and it refuses another asset
-/// itself; the enclave checks both in its report.
-pub(super) fn check_validation(validation: &ConsignmentValidation, asset_id: &str) -> Result<()> {
-    if !validation.is_transfer || validation.asset_id != asset_id {
+/// rgb-lib validated a transfer, and warned about nothing. rgb-lib validates
+/// a contract consignment too, so the enclave refuses one here. rgb-lib
+/// refuses another asset than the expected one itself.
+pub(super) fn check_validation(validation: &ConsignmentValidation) -> Result<()> {
+    if !validation.is_transfer {
         return Err(EnclaveError::CrossCheck(format!(
-            "rgb-lib validated a consignment of asset {} (transfer: {}), not a transfer of \
-             {asset_id} - refusing to sign",
-            validation.asset_id, validation.is_transfer
+            "rgb-lib validated a contract consignment of asset {}, not a transfer - refusing \
+             to sign",
+            validation.asset_id
         )));
     }
     // Every warning refuses.

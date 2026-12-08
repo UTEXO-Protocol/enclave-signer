@@ -1701,23 +1701,19 @@ fn rgb_lib_report(bytes: &[u8]) -> rgb_lib::no_wallet::ConsignmentValidation {
     }
 }
 
-/// rgb-lib must have validated a transfer of the expected asset, and any
-/// warning refuses.
+/// rgb-lib must have validated a transfer, and any warning refuses.
 #[test]
-fn an_rgb_lib_report_of_another_asset_a_contract_or_with_a_warning_is_refused() {
+fn an_rgb_lib_report_of_a_contract_or_with_a_warning_is_refused() {
     use super::consensus::check_validation;
     use rgb_lib::no_wallet::ValidationWarning;
     let bytes = burn_bytes();
-    let asset = asset_of(&bytes);
-    check_validation(&rgb_lib_report(&bytes), &asset).unwrap();
-    let other = rgb_lib_report(&listed_burn().0.consignment());
-    let err = check_validation(&other, &asset).unwrap_err().to_string();
-    assert!(err.contains(&format!("not a transfer of {asset}")), "{err}");
+    check_validation(&rgb_lib_report(&bytes)).unwrap();
     let contract = rgb_lib::no_wallet::ConsignmentValidation {
         is_transfer: false,
         ..rgb_lib_report(&bytes)
     };
-    assert!(check_validation(&contract, &asset).is_err());
+    let err = check_validation(&contract).unwrap_err().to_string();
+    assert!(err.contains("not a transfer"), "{err}");
     for warning in [
         ValidationWarning::InvalidSpvProof {
             bundle_id: "b".into(),
@@ -1734,9 +1730,73 @@ fn an_rgb_lib_report_of_another_asset_a_contract_or_with_a_warning_is_refused() 
             warnings: vec![warning],
             ..rgb_lib_report(&bytes)
         };
-        let err = check_validation(&warned, &asset).unwrap_err().to_string();
+        let err = check_validation(&warned).unwrap_err().to_string();
         assert!(err.contains("with the warning"), "{err}");
     }
+}
+
+/// rgb-lib must refuse a burn that carries `burnedAsset` or `burnReason`
+/// twice. The pinned BFA schema allows a burn at most one of each, and the
+/// enclave reads the two globals without counting them, so this fails if
+/// rgb-lib stops validating the count.
+#[test]
+fn rgb_lib_refuses_a_burn_that_carries_a_global_twice() {
+    use rgbstd::stl::BurnReason;
+    let reason = || {
+        BurnReason::from(amplify::Bytes32::from_byte_array(gen::burn_reason_for(
+            PAYEE,
+        )))
+    };
+    for twice in ["burnedAsset", "burnReason"] {
+        let (mut history, units) = minted();
+        let mut burn = history
+            .transition("burn")
+            .add_input(
+                units.opout,
+                AllocatedState::from(RevealedValue::from(MINTED)),
+            )
+            .unwrap()
+            .add_global_state("burnedAsset", rgbstd::Amount::from(MINTED))
+            .unwrap()
+            .add_global_state("burnReason", reason())
+            .unwrap();
+        burn = match twice {
+            "burnedAsset" => burn.add_global_state("burnedAsset", rgbstd::Amount::from(MINTED)),
+            _ => burn.add_global_state("burnReason", reason()),
+        }
+        .unwrap();
+        let burn = burn.complete_transition().unwrap();
+        history.commit(vec![burn], vec![units.outpoint], vec![gen::dust(3)]);
+        let err = error_of(validate(&history.consignment()));
+        assert!(
+            err.contains("invalid number of global state entries"),
+            "{twice}: {err}"
+        );
+    }
+}
+
+/// rgb-lib validates a contract consignment too, and the enclave signs only
+/// for a transfer: the contract file of a valid asset is refused.
+#[test]
+fn refuses_a_contract_consignment() {
+    use rgbstd::containers::{ConsignmentExt, Contract};
+    let (history, _) = minted();
+    let transfer = history.as_transfer();
+    let asset = transfer.contract_id().to_string();
+    let contract = Contract {
+        version: transfer.version,
+        transfer: false,
+        genesis: transfer.genesis.clone(),
+        // A contract file carries the genesis alone.
+        bundles: Default::default(),
+    };
+    let mut bytes = Vec::new();
+    contract.save(&mut bytes).unwrap();
+    let chain = mined(&[]);
+    let result =
+        validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists(&asset));
+    let err = error_of(result);
+    assert!(err.contains("not a transfer"), "{err}");
 }
 
 /// The split-burn shape has one terminal bundle, and its burn settles.

@@ -50,11 +50,6 @@ fn inspect_filtered(
     let inspection = inspect_consignment(path.to_string(), filter).map_err(|e| {
         EnclaveError::CrossCheck(format!("rgb-lib inspect_consignment failed: {e}"))
     })?;
-    if !inspection.is_transfer {
-        return Err(EnclaveError::CrossCheck(
-            "consignment is a Contract, expected Transfer".into(),
-        ));
-    }
     // A concealed seal reads as an invoice recipient: `<chain_net>:utxob:...`.
     let recipient_prefix = format!("{}:", inspection.genesis.chain_net);
     // One tx can commit many transitions, so the summary keeps them grouped
@@ -143,42 +138,26 @@ pub(super) fn transition_summary(
 
 /// The `burnedAsset` and `burnReason` of a transition that carries them. A
 /// burn sets the EVM release amount with the first and its destination with
-/// the second, so each must appear at most once and read exactly.
+/// the second. The pinned BFA schema allows a burn at most one of each, and
+/// consensus validated the file against it, so neither is counted here.
 fn burn_globals(t: &RgbTransitionInfo) -> Result<(Option<u64>, Option<[u8; 32]>)> {
     let mut burned = None;
     let mut reason = None;
     for global in &t.globals {
-        let slot = match global {
-            TransitionGlobal::BurnedAsset(amount) => {
-                if burned.replace(*amount).is_some() {
-                    Some("burnedAsset")
-                } else {
-                    None
-                }
-            }
+        match global {
+            TransitionGlobal::BurnedAsset(amount) => burned = Some(*amount),
             TransitionGlobal::BurnReason(hex) => {
                 let bytes = hex::decode(hex)
                     .ok()
                     .and_then(|b| <[u8; 32]>::try_from(b).ok());
-                let bytes = bytes.ok_or_else(|| {
+                reason = Some(bytes.ok_or_else(|| {
                     EnclaveError::CrossCheck(format!(
                         "transition {} carries a burnReason that is not 32 bytes of hex: {hex:?}",
                         t.opid
                     ))
-                })?;
-                if reason.replace(bytes).is_some() {
-                    Some("burnReason")
-                } else {
-                    None
-                }
+                })?);
             }
-            _ => None,
-        };
-        if let Some(name) = slot {
-            return Err(EnclaveError::CrossCheck(format!(
-                "transition {} carries two {name} globals - a burn carries one",
-                t.opid
-            )));
+            _ => {}
         }
     }
     Ok((burned, reason))

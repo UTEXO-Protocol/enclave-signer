@@ -211,12 +211,6 @@ fn pinned_transition(
             inspection.close_method
         ));
     }
-    if inspection.txid != txid.to_string() {
-        return refuse(format!(
-            "commits tx {}, not the PSBT's tx {txid}",
-            inspection.txid
-        ));
-    }
     let pinned = pin.contract.to_string();
     let mut signing = None;
     for operation in &inspection.operations {

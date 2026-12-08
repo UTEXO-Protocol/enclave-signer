@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use amplify::confinement::NonEmptyOrdMap;
-use bitcoin::hashes::Hash as _;
 use bitcoin::psbt::raw::ProprietaryKey;
 use bitcoin::psbt::Psbt;
 use bitcoin::{Amount, OutPoint, ScriptBuf, Transaction, TxOut};
@@ -867,19 +866,14 @@ fn refuses_a_close_method_that_is_not_opret() {
     assert!(err.contains("opret commitment only"), "{err}");
 }
 
-/// The inspection must be of the PSBT's tx and of the pinned asset. rgb-lib
-/// proves the commitment; which tx and which asset it may commit for is the
-/// enclave's rule, so it is checked on what the inspection reports.
+/// The inspection must be of the pinned asset. rgb-lib proves the commitment
+/// and that the fascia is of the PSBT's tx; which asset the tx may commit for
+/// is the enclave's rule, so it is checked on what the inspection reports.
 #[test]
-fn refuses_an_inspection_that_names_another_tx_or_asset() {
+fn refuses_an_inspection_that_names_another_asset() {
     let (history, sent) = rights_send();
     let cid = history.contract_id;
     let (inspection, committed) = inspected(&sent, cid);
-
-    let mut other_tx = inspection.clone();
-    other_tx.txid = bitcoin::Txid::from_byte_array([0x11; 32]).to_string();
-    let err = agrees(&other_tx, &committed, cid).unwrap_err().to_string();
-    assert!(err.contains("not the PSBT's tx"), "{err}");
 
     let mut other_asset = inspection.clone();
     other_asset.operations[0].asset_id = issued(0xB2, &[0xA1]).0.contract_id.to_string();
