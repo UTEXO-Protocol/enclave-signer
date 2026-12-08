@@ -44,6 +44,9 @@ const WITNESS_MINT_FEE: u64 = 300;
 const WITNESS_CHANGE_SATS: u64 = RIGHT_SATS - WITNESS_SATS - WITNESS_MINT_FEE;
 /// Sats on a fee input of a mint (F7).
 const FEE_INPUT_SATS: u64 = 1_000;
+/// rgb-lib's refusal of a transition whose structure the BFA schema does not
+/// allow: M2, M3, the shape of M4 and RR7.
+const NOT_BFA: &str = "doesn't follow the BridgedFungibleAsset schema";
 
 /// Our Colored key-path output at `[0, index]`.
 fn ours(keys: &KeyManager, index: u32, sats: u64) -> TxOut {
@@ -557,42 +560,46 @@ fn refuses_a_mint_beside_a_right_moved_out_of_the_wallet() {
     }
 }
 
-/// A mint on seed right 0 beside one transfer that closes seed rights 1 and 2,
-/// all three on the UTXO the mint spends. The transfer puts one right on our
-/// change and the other on `second`.
-fn mint_beside_two_rights_moved(second: BuilderSeal<GraphSeal>) -> (History, Made) {
-    let keys = fx::km();
-    let (mut history, rights) = seeded_to(&keys, &[1, 1, 1]);
-    let mint = mint_with(&mut history, rights[0], |mint| mint);
-    let moved = history
-        .transition("transfer")
-        .add_input(rights[1].opout, AllocatedState::Void)
-        .unwrap()
-        .add_input(rights[2].opout, AllocatedState::Void)
-        .unwrap()
-        .add_rights("mintRight", GraphSeal::with_blinded_vout(1u32, 0x7704))
-        .unwrap()
-        .add_rights("mintRight", second)
-        .unwrap()
-        .complete_transition()
-        .unwrap();
-    let made = committed_bundle(&mut history, vec![moved, mint], rights[0]);
-    (history, made)
+/// A mint on seed right 0 beside one transfer that closes two allocations of
+/// units on the UTXO the mint spends. The transfer puts one on our change and
+/// the other on `second`.
+fn mint_beside_two_allocations_moved(second: BuilderSeal<GraphSeal>) -> (History, Made) {
+    mint_beside(|h, right| {
+        let held = |no| rgbstd::Opout::new(right.opout.op, bfa_schema::OS_ASSET, no);
+        let units = |amount: u64| AllocatedState::from(RevealedValue::from(amount));
+        let moved = h
+            .transition("transfer")
+            .add_input(held(0), units(3_000))
+            .unwrap()
+            .add_input(held(1), units(2_000))
+            .unwrap()
+            .add_fungible_state(
+                "assetOwner",
+                GraphSeal::with_blinded_vout(1u32, 0x7704),
+                3_000u64,
+            )
+            .unwrap()
+            .add_fungible_state("assetOwner", second, 2_000u64)
+            .unwrap()
+            .complete_transition()
+            .unwrap();
+        vec![moved]
+    })
 }
 
 /// M9 binds every seal of a side transition, not one of them. A transfer that
-/// keeps both of its rights on our change is a side transition, and the mint
-/// is signed. The same transfer with its second right on the depositor's
-/// blinded seal gives that right away behind the one it keeps, so the signer
-/// must read it and refuses.
+/// keeps both of its allocations on our change is a side transition, and the
+/// mint is signed. The same transfer with its second allocation on the
+/// depositor's blinded seal gives those units away behind the ones it keeps,
+/// so the signer must read it and refuses.
 #[test]
-fn refuses_a_mint_beside_a_move_that_keeps_one_right_and_gives_one_away() {
+fn refuses_a_mint_beside_a_move_that_keeps_one_allocation_and_gives_one_away() {
     let kept = BuilderSeal::from(GraphSeal::with_blinded_vout(1u32, 0x7705));
-    let (history, made) = mint_beside_two_rights_moved(kept);
+    let (history, made) = mint_beside_two_allocations_moved(kept);
     assert_signs_the_mint(&history, &made);
 
     let given_away = BuilderSeal::Concealed(recipient());
-    let (history, made) = mint_beside_two_rights_moved(given_away);
+    let (history, made) = mint_beside_two_allocations_moved(given_away);
     assert_refuses_a_second_transition(&history, &made);
 }
 
@@ -618,10 +625,10 @@ fn accepts_a_mint_beside_moves_of_a_link_right_and_units_to_our_change() {
 }
 
 /// An inflation right moved to our change. The BFA schema has no inflation,
-/// so the move is built as a transfer of units and then retyped, which is
-/// what rgb-lib's inspection reads: types, not a schema.
+/// so the move is built as a transfer of units and then retyped. rgb-lib
+/// checks the types against the BFA schema and refuses it.
 #[test]
-fn accepts_a_mint_beside_a_transfer_inflation_to_our_change() {
+fn refuses_a_mint_beside_a_transfer_inflation_to_our_change() {
     let (history, made) = mint_beside(|h, right| {
         let inflation = rgbstd::AssignmentType::with(4010);
         let allowance = rgbstd::Opout::new(right.opout.op, inflation, 0);
@@ -638,14 +645,37 @@ fn accepts_a_mint_beside_a_transfer_inflation_to_our_change() {
         moved.transition_type = rgbstd::TransitionType::with(bfa_schema::TS_TRANSFER_INFLATION);
         vec![moved]
     });
-    assert_signs_the_mint(&history, &made);
+    let err = mint_refusal(&destination(&made), &history);
+    assert!(err.contains("unknown assignment type: 4010"), "{err}");
 }
 
-/// rgb-lib moves state beside a mint only by a move type. The accepted move of
-/// a right to our change, retyped to any other type, is a second transition
-/// the signer must read.
+/// rgb-lib moves state beside a mint only by a move type. A second mint that
+/// follows the BFA schema and pays our change has one input and one seal on
+/// our own output, as a move has, and it is no move: the signer must read it
+/// and refuses. Without this rule the enclave would sign for units that no
+/// deposit backs.
 #[test]
-fn refuses_a_mint_beside_a_burn_an_inflate_a_link_or_a_mint_to_our_change() {
+fn refuses_a_mint_beside_a_second_mint_to_our_change() {
+    let (history, made) = mint_beside(|h, right| {
+        let second = mint_builder(h, right, 5_000)
+            .add_fungible_state(
+                "assetOwner",
+                GraphSeal::with_blinded_vout(1u32, 0x7706),
+                5_000u64,
+            )
+            .unwrap()
+            .complete_transition()
+            .unwrap();
+        vec![second]
+    });
+    assert_refuses_a_second_transition(&history, &made);
+}
+
+/// The accepted move of a right to our change, retyped to a type that is not
+/// a move. The BFA schema gives none of these types a `mintRight` output, and
+/// it does not define an inflation at all, so rgb-lib refuses each.
+#[test]
+fn refuses_a_mint_beside_a_burn_an_inflate_a_link_or_a_mint_of_a_right() {
     for transition_type in [
         bfa_schema::TS_BURN,
         bfa_schema::TS_INFLATION,
@@ -658,10 +688,7 @@ fn refuses_a_mint_beside_a_burn_an_inflate_a_link_or_a_mint_to_our_change() {
             vec![side]
         });
         let err = mint_refusal(&destination(&made), &history);
-        assert!(
-            err.contains("neither a move of state to this enclave's own outputs"),
-            "type {transition_type}: {err}"
-        );
+        assert!(err.contains(NOT_BFA), "type {transition_type}: {err}");
     }
 }
 
@@ -864,6 +891,7 @@ fn refuses_an_unknown_input_assignment_type() {
     );
 }
 
+/// M2: rgb-lib counts the `mintRight` inputs of a mint against the BFA schema.
 #[test]
 fn refuses_mint_without_one_mint_right_input() {
     let keys = fx::km();
@@ -877,36 +905,58 @@ fn refuses_mint_without_one_mint_right_input() {
         .unwrap();
     let mint = committed_mint(&mut history, mint, rights[0]);
     let err = mint_refusal(&destination(&mint), &history);
-    assert!(err.contains("exactly one mintRight"), "{err}");
+    assert!(
+        err.contains(NOT_BFA)
+            && err.contains("invalid number of input entries of type 4013")
+            && err.contains("while 2 were provided"),
+        "{err}"
+    );
 }
 
+/// M3: the BFA schema gives a mint asset units only, so rgb-lib refuses a
+/// mint that passes a right on.
 #[test]
 fn refuses_mint_passing_a_right_on() {
     let seal = GraphSeal::with_blinded_vout(1u32, 3);
     let err = mint_refusal_of(|mint| mint.add_rights("mintRight", seal).unwrap(), |_| {});
-    assert!(err.contains("mint assigns [MintRight]"), "{err}");
+    assert!(
+        err.contains(NOT_BFA) && err.contains("uses invalid assignment type 4013"),
+        "{err}"
+    );
 }
 
 #[test]
 fn refuses_mint_with_link_output() {
     let seal = GraphSeal::with_blinded_vout(1u32, 3);
     let err = mint_refusal_of(|mint| mint.add_rights("linkRight", seal).unwrap(), |_| {});
-    assert!(err.contains("assigns asset units only"), "{err}");
+    assert!(
+        err.contains(NOT_BFA) && err.contains("uses invalid assignment type 4012"),
+        "{err}"
+    );
 }
 
+/// M4: the BFA schema gives a mint exactly one `issuedSupply`.
 #[test]
 fn refuses_mint_without_issued_supply() {
     let err = edited_mint_refusal(|mint| mint.globals = Default::default());
-    assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
+    assert!(
+        err.contains(NOT_BFA)
+            && err.contains("invalid number of global state entries of type 0x07DA"),
+        "{err}"
+    );
 }
 
+/// M4: the BFA schema requires the `beforeBlock` of a mint.
 #[test]
 fn refuses_mint_without_before_block() {
     let err = edited_mint_refusal(|mint| mint.metadata = Default::default());
-    assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
+    assert!(
+        err.contains(NOT_BFA) && err.contains("required metadata type 0x03EB is not present"),
+        "{err}"
+    );
 }
 
-/// A global the BFA schema defines but a mint must not carry: M4 refuses it.
+/// A global the BFA schema defines but a mint must not carry.
 #[test]
 fn refuses_extra_global() {
     let err = edited_mint_refusal(|mint| {
@@ -915,7 +965,10 @@ fn refuses_extra_global() {
             .insert(bfa_schema::GS_BURNED_ASSET, value)
             .unwrap();
     });
-    assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
+    assert!(
+        err.contains(NOT_BFA) && err.contains("uses invalid global state type 0x07DF"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -928,7 +981,10 @@ fn refuses_allowed_inflation_metadata_on_mint() {
             )
             .unwrap();
     });
-    assert!(err.contains("issuedSupply and beforeBlock only"), "{err}");
+    assert!(
+        err.contains(NOT_BFA) && err.contains("uses invalid metadata type 0x03E8"),
+        "{err}"
+    );
 }
 
 /// A metadata type of no schema: rgb-lib's fascia inspection cannot name it,
@@ -1083,10 +1139,16 @@ fn refuses_asset_sum_not_issued_supply() {
     assert!(err.contains("declares issuedSupply"), "{err}");
 }
 
+/// M3: the BFA schema gives a mint one asset leg or more.
 #[test]
 fn refuses_mint_without_an_asset_leg() {
     let err = edited_mint_refusal(|mint| mint.assignments = Default::default());
-    assert!(err.contains("pays 0 asset legs"), "{err}");
+    assert!(
+        err.contains(NOT_BFA)
+            && err.contains("invalid number of assignment entries of type 4000")
+            && err.contains("while 0 were provided"),
+        "{err}"
+    );
 }
 
 #[test]

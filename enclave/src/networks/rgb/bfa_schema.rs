@@ -4,8 +4,9 @@
 //! type, an assignment type, a global and a metadata entry already typed, so
 //! the enclave compares typed values. A consignment carries the schema id its
 //! genesis commits, so rgb-lib types its transitions under the schema it
-//! compiles and refuses what that schema does not define; a fascia carries no
-//! schema, so there a type is only checked to be one rgb-lib knows. rgb-lib
+//! compiles and refuses what that schema does not define. A fascia carries no
+//! schema, so the mint signer gives rgb-lib the BFA schema for the pinned
+//! asset, and rgb-lib refuses a transition that does not follow it. rgb-lib
 //! also reads the reject-list global of the genesis itself.
 //!
 //! These ids stay because the tests need them: the fixtures build operations

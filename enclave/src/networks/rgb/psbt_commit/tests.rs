@@ -5,7 +5,6 @@ use bitcoin::psbt::raw::ProprietaryKey;
 use bitcoin::psbt::Psbt;
 use bitcoin::{Amount, OutPoint, ScriptBuf, Transaction, TxOut};
 use psrgbt::{OpoutAndOpids, RgbPropKeyExt, RgbPsbtExt};
-use rgb_lib::no_wallet::Opout;
 use rgb_lib::TypeOfTransition;
 use rgbstd::containers::{Fascia, SealWitness};
 use rgbstd::contract::AllocatedState;
@@ -121,28 +120,40 @@ fn reads_the_one_propagate_a_rights_send_commits() {
     assert_eq!(committed.transition.r#type, TypeOfTransition::Propagate);
 }
 
+/// M2, RR7: a propagate closes exactly one `mintRight`. rgb-lib checks the
+/// inputs against the BFA schema, so it refuses a propagate that closes a link
+/// right or an inflation right in place of the mint right. Such a propagate
+/// breaks two rules of the schema, a wrong input type and no `mintRight`
+/// input, and rgb-lib reports either.
 #[test]
 fn refuses_a_link_or_inflation_right_in_place_of_a_mint_right() {
-    let mut inputs = [RgbInputInfo {
-        opout: Opout {
-            opid: OpId::from([1; 32]).to_string(),
-            assignment_type: TypeOfAssignment::MintRight,
-            index: 0,
-        },
-        vin: None,
-        assignment: None,
-    }];
-    assert_single_right_input(&inputs, "a mint").unwrap();
-
-    for right in [
-        TypeOfAssignment::LinkRight,
-        TypeOfAssignment::InflationRight,
-    ] {
-        inputs[0].opout.assignment_type = right;
-        let err = assert_single_right_input(&inputs, "a mint").unwrap_err();
+    const OS_LINK: u16 = 4012;
+    const OS_INFLATION: u16 = 4010;
+    for ty in [OS_LINK, OS_INFLATION] {
+        let (mut history, rights) = issued(0xB1, &[0xA0]);
+        let cid = history.contract_id;
+        let other_right =
+            rgbstd::Opout::new(rights[0].opout.op, rgbstd::AssignmentType::with(ty), 0);
+        let propagate = history
+            .transition("propagate")
+            .add_input(other_right, AllocatedState::Void)
+            .unwrap()
+            .add_rights("mintRight", GraphSeal::with_blinded_vout(1u32, 1))
+            .unwrap()
+            .add_rights("mintRight", GraphSeal::with_blinded_vout(2u32, 2))
+            .unwrap()
+            .complete_transition()
+            .unwrap();
+        let (tx, fascia) = crafted(vec![rights[0].outpoint], |psbt| {
+            psbt.push_rgb_transition(propagate).unwrap();
+        });
+        let err = refusal(&tx, &fascia, cid);
+        let wrong_type = format!("uses invalid assignment type {ty}");
+        let no_right = "invalid number of input entries of type 4013";
         assert!(
-            matches!(err, EnclaveError::CrossCheck(_)),
-            "{right:?}: {err}"
+            err.contains("doesn't follow the BridgedFungibleAsset schema")
+                && (err.contains(&wrong_type) || err.contains(no_right)),
+            "type {ty}: {err}"
         );
     }
 }
@@ -884,6 +895,47 @@ fn refuses_an_inspection_that_names_another_asset() {
         err.contains("no transition of the pinned RGB_ASSET_ID"),
         "{err}"
     );
+}
+
+/// rgb-lib checks the bundle of the pinned asset against the BFA schema and
+/// the bundle of another contract against none, and reports both.
+#[test]
+fn the_inspection_reports_the_schema_each_bundle_was_checked_against() {
+    let (ours, theirs, tx, fascia) = two_contracts();
+    let psbt = Psbt::from_unsigned_tx(tx).unwrap();
+    let bytes = gen::fascia_bytes(&fascia);
+    let inspection = inspect(&psbt, &bytes, "fascia", Pin::for_test(ours.contract_id)).unwrap();
+    let checked = |cid: ContractId| {
+        let operation = inspection
+            .operations
+            .iter()
+            .find(|operation| operation.asset_id == cid.to_string())
+            .unwrap();
+        operation.checked_schema
+    };
+    assert_eq!(checked(ours.contract_id), Some(rgb_lib::AssetSchema::Bfa));
+    assert_eq!(checked(theirs.contract_id), None);
+}
+
+/// M2, M3, the shape of M4 and RR7 are the schema check of rgb-lib. So an
+/// inspection whose bundle of the pinned asset was checked against no schema,
+/// or against another one, is refused.
+#[test]
+fn refuses_a_pinned_bundle_that_was_not_checked_against_the_bfa_schema() {
+    let (history, sent) = rights_send();
+    let cid = history.contract_id;
+    let (inspection, committed) = inspected(&sent, cid);
+    agrees(&inspection, &committed, cid).unwrap();
+
+    for checked in [None, Some(rgb_lib::AssetSchema::Nia)] {
+        let mut unchecked = inspection.clone();
+        unchecked.operations[0].checked_schema = checked;
+        let err = agrees(&unchecked, &committed, cid).unwrap_err().to_string();
+        assert!(
+            err.contains("not against the BFA schema"),
+            "{checked:?}: {err}"
+        );
+    }
 }
 
 /// The densest fascia measured, just under its size limit: one propagate of

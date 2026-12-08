@@ -197,7 +197,9 @@ fn signs(shape: Shape) {
 
 /// The request memory model (`memory.rs`): a refill through `dispatch`, with
 /// the decoded request alive while both PSBTs parse and the inputs sign,
-/// stays within the request bound and within the model.
+/// stays within the request bound and within the model. The model of a
+/// request with a fascia counts the BFA schema rules that rgb-lib builds for
+/// the inspection, which take most of the heap of a refill this small.
 #[test]
 fn a_refill_through_dispatch_stays_within_the_request_bound() {
     use crate::memory::peak;
@@ -231,7 +233,14 @@ fn a_refill_through_dispatch_stays_within_the_request_bound() {
     let frame = wire.len() - 4;
     let elements = crate::framing::count_request_elements(&wire[4..]).unwrap();
     peak::assert_within_request_bound("rights refill through dispatch", frame, peak);
-    peak::assert_within_model("rights refill through dispatch", frame, elements, peak);
+    let schema = crate::memory::FASCIA_SCHEMA_BYTES;
+    peak::assert_within_model_plus(
+        "rights refill through dispatch",
+        frame,
+        elements,
+        schema,
+        peak,
+    );
 }
 
 fn refusal(shape: Shape) -> String {

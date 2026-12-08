@@ -43,8 +43,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # and inspects it in the same call (`ValidationOptions::inspect`), reports the
 # block each witness is proven in, and inspects the fascia of a mint or refill
 # transaction (`inspect_fascia`). It refuses a fascia that does not carry every
-# transition its bundles commit.
-rgb-lib = { git = "https://github.com/RGB-Tools/rgb-lib", rev = "7ccfd7b82547be7e75ab9dc76d66204a4253b240", default-features = false, optional = true }
+# transition its bundles commit, and a transition that does not follow the
+# schema the enclave gives for its asset.
+rgb-lib = { git = "https://github.com/RGB-Tools/rgb-lib", rev = "fcb10539c83ef3fd4e85b05147647346f3a93adc", default-features = false, optional = true }
 attestation-verify = { path = "../attestation-verify" }
 serde = { version = "1", features = ["derive"] }
 

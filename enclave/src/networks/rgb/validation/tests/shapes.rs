@@ -496,6 +496,8 @@ fn refuses_a_witness_inspected_with_other_than_one_operation() {
         committed_transition_count: 1,
         committed_input_count: 1,
         transitions: vec![inspected_transition(TypeOfTransition::Burn)],
+        // The inspection of a consignment checks no schema: its validation does.
+        checked_schema: None,
     };
     let witness = |count: usize| RgbInspection {
         txid: hex::encode(WITNESS),

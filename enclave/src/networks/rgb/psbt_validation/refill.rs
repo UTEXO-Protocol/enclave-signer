@@ -8,10 +8,10 @@ use std::collections::BTreeSet;
 
 use bitcoin::psbt::Psbt;
 use rgb_lib::no_wallet::{RgbOutputInfo, RgbTransitionInfo};
-use rgb_lib::{Assignment, TypeOfTransition};
+use rgb_lib::TypeOfTransition;
 
 use super::super::btc_ownership;
-use super::super::psbt_commit::{assert_single_right_input, witness_vout, Committed};
+use super::super::psbt_commit::{witness_vout, Committed};
 use super::super::signing::taproot::find_controlled_taproot_inputs;
 use super::{assert_keeps_all_sats, assert_only_colored_inputs, fee_key_path_inputs_of};
 use crate::error::{EnclaveError, Result};
@@ -59,11 +59,13 @@ fn refill_colored_inputs(psbt: &Psbt, keys: &KeyManager) -> Result<Vec<usize>> {
 
 /// RR6-RR8: one propagate that closes one right and makes rights only, on its
 /// own tx. Returns the new rights' vouts (RR9).
+///
+/// RR7 is rgb-lib's: `inspect_fascia` checks every transition of the pinned
+/// asset against the BFA schema, which gives a propagate exactly one
+/// `mintRight` input, `mintRight` assignments only, and no global or metadata.
 pub fn refill_rights(committed: &Committed) -> Result<Vec<u32>> {
     let transition = &committed.transition;
     assert_propagate(transition)?;
-    assert_single_right_input(&transition.inputs, "a rights refill")?;
-    assert_rights_only(transition)?;
     assert_refill_rights(&transition.outputs, committed.txid)
 }
 
@@ -73,30 +75,6 @@ fn assert_propagate(transition: &RgbTransitionInfo) -> Result<()> {
         return Err(EnclaveError::CrossCheck(format!(
             "rights refill requires a propagate transition, not a {:?}",
             transition.r#type
-        )));
-    }
-    Ok(())
-}
-
-/// RR7: rights out, no units, no link, no globals or metadata.
-///
-/// rgb-lib reports a `mintRight` only for a declarative assignment, so a right
-/// that carried state would not read as one here. Consensus refuses such a
-/// right, which would lose the spent one.
-fn assert_rights_only(transition: &RgbTransitionInfo) -> Result<()> {
-    let others: Vec<_> = transition
-        .outputs
-        .iter()
-        .map(|o| &o.assignment)
-        .filter(|a| !matches!(a, Assignment::MintRight))
-        .collect();
-    let empty = transition.globals.is_empty() && transition.metadata.is_empty();
-    if !others.is_empty() || !empty {
-        return Err(EnclaveError::CrossCheck(format!(
-            "rights refill assigns {others:?} with {} global(s) and {} metadata - a refill \
-             moves rights only",
-            transition.globals.len(),
-            transition.metadata.len()
         )));
     }
     Ok(())

@@ -7,20 +7,29 @@
 //! proves the commitments: the fascia is of the PSBT's tx, that tx commits
 //! exactly the bundles the fascia discloses under the entropy the fascia
 //! carries, and each bundle commits the transitions it holds and no other. It
-//! reports each transition typed: an unknown transition, assignment, global or
-//! metadata type, and a global or metadata value of the wrong length, are
-//! refused there. A fascia does not carry the schema of its assets, and the
-//! enclave gives rgb-lib none (see `inspect`), so rgb-lib compares no type
-//! with a schema, and it validates no operation. So the shape rules are the
-//! enclave's own, as are the rules around the inspection: the one transition
-//! of the pinned asset that the signer reads, every other transition of that
-//! asset a move of state to this enclave's own outputs, and the opret close
-//! method. The rule ids (F3-F6, M9) are those of `docs/mint-flow.md`
-//! section 5.
+//! reports each transition typed.
+//!
+//! A fascia does not carry the schema of its assets, so the enclave gives
+//! rgb-lib the BFA schema for the pinned asset, the schema this image signs
+//! for. rgb-lib then checks the structure of every transition against it: the
+//! transition type, and the types, the counts and the encoding of its inputs,
+//! assignments, globals and metadata. rgb-lib checks a bundle only against
+//! the schema given for its contract, so it reads a bundle of another
+//! contract as it reads any fascia without a schema, and the enclave reads
+//! past that bundle. rgb-lib runs no validation script, which needs the
+//! spent state, and it validates no operation.
+//!
+//! So the rules of the enclave are the ones the schema leaves open, and the
+//! rules around the inspection: the one transition of the pinned asset that
+//! the signer reads, every other transition of that asset a move of state to
+//! this enclave's own outputs, and the opret close method. The rule ids
+//! (F3-F6, M9) are those of `docs/mint-flow.md` section 5.
+
+use std::collections::HashMap;
 
 use bitcoin::psbt::Psbt;
-use rgb_lib::no_wallet::{inspect_fascia, RgbInputInfo, RgbInspection, RgbOutputInfo};
-use rgb_lib::{BitcoinNetwork, CloseMethod, ContractId, OpId, TypeOfAssignment, TypeOfTransition};
+use rgb_lib::no_wallet::{inspect_fascia, RgbInspection, RgbOutputInfo};
+use rgb_lib::{AssetSchema, BitcoinNetwork, CloseMethod, ContractId, OpId, TypeOfTransition};
 
 use super::validation::decode_opid;
 use crate::config::BridgeConfig;
@@ -30,13 +39,12 @@ use crate::error::{EnclaveError, Result};
 /// Colored account, which is where rgb-lib puts the RGB change of a mint.
 pub type OwnVout<'a> = &'a dyn Fn(&Psbt, u32) -> bool;
 
-/// The types rgb-lib moves the other allocations of a spent UTXO with. In the
-/// pinned contract a burn, a mint, an inflation or a link is therefore never a
-/// side transition.
-const MOVE_TYPES: [TypeOfTransition; 4] = [
+/// The types rgb-lib moves the other allocations of a spent UTXO with, of
+/// those the BFA schema defines. In the pinned contract a burn, a mint or a
+/// link is therefore never a side transition.
+const MOVE_TYPES: [TypeOfTransition; 3] = [
     TypeOfTransition::Transfer,
     TypeOfTransition::Propagate,
-    TypeOfTransition::TransferInflation,
     TypeOfTransition::TransferLink,
 ];
 
@@ -151,10 +159,10 @@ pub fn committed_transition(
 /// bundle count and the ids, which the host picks, and not the bytes. rgb-lib
 /// refuses a fascia over `MAX_FASCIA_BUNDLES` before the rebuild.
 ///
-/// No schema is passed. rgb-lib checks the transitions against a schema only
-/// when it is given the schema of every asset of the fascia, and the enclave
-/// knows the schema of the pinned asset only: it reads past the bundles of
-/// other contracts.
+/// The BFA schema is passed for the pinned asset. Nothing in a fascia binds an
+/// asset to a schema: the binding is this image's, which signs for one BFA
+/// asset. The enclave knows the schema of no other contract, so rgb-lib
+/// checks the bundles of other contracts against none.
 fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspection> {
     // rgb-lib parses the PSBT from its base64 form.
     let psbt = psbt.to_string();
@@ -171,7 +179,10 @@ fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspec
             max_bytes,
             max_bundles,
             pin.network,
-            None,
+            Some(HashMap::from([(
+                pin.contract.to_string(),
+                AssetSchema::Bfa,
+            )])),
         );
         inspected.map_err(|e| {
             EnclaveError::CrossCheck(format!(
@@ -189,6 +200,12 @@ fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspec
 /// A bundle of another contract is read past, whatever it assigns. The enclave
 /// does not see which state an input holds, so a refusal would not keep that
 /// state: the host can spend the UTXO without moving it at all.
+///
+/// rgb-lib reports the schema it checked each bundle against, and checks a
+/// bundle of a contract it was given no schema for against none. The rules of
+/// [`super::psbt_validation`] leave the structure of a mint and of a propagate
+/// to the BFA schema, so a bundle of the pinned asset that rgb-lib did not
+/// check against it is refused.
 ///
 /// F3: rgb-lib verifies the commitment with the DBC proof of the fascia. That
 /// proof holds only when the first OP_RETURN or P2TR output of the tx is of
@@ -224,6 +241,13 @@ fn pinned_transition(
     for operation in &inspection.operations {
         if operation.asset_id != pinned {
             continue;
+        }
+        if operation.checked_schema != Some(AssetSchema::Bfa) {
+            return refuse(format!(
+                "holds transitions of the pinned RGB_ASSET_ID {pinned} that rgb-lib checked \
+                 against {:?}, not against the BFA schema",
+                operation.checked_schema
+            ));
         }
         for transition in &operation.transitions {
             if is_own_move(transition, txid, psbt, own_vout) {
@@ -273,19 +297,6 @@ fn is_own_move(
                     .vout
                     .is_some_and(|vout| funded(vout) && own_vout(psbt, vout))
         })
-}
-
-/// M2, RR7: the transition closes exactly one input, a `mintRight`.
-pub fn assert_single_right_input(inputs: &[RgbInputInfo], what: &str) -> Result<()> {
-    match inputs {
-        [input] if input.opout.assignment_type == TypeOfAssignment::MintRight => Ok(()),
-        inputs => {
-            let types: Vec<_> = inputs.iter().map(|i| i.opout.assignment_type).collect();
-            Err(EnclaveError::CrossCheck(format!(
-                "{what} must close exactly one mintRight - it closes {types:?}"
-            )))
-        }
-    }
 }
 
 /// The vout of a seal on the tx that commits its transition. A blinded seal
