@@ -795,10 +795,10 @@ elif name == 'systemd-run':
 elif name == 'id':
     if args == ['-u']: print(os.environ.get('TEST_UID', '0'))
     elif args[0] == '-G':
-        if args[1] not in users['passwd']: sys.exit(1)
-        entry = users['passwd'][args[1]]
+        if args[-1] not in users['passwd']: sys.exit(1)
+        entry = users['passwd'][args[-1]]
         primary = entry[2] if isinstance(entry, list) and len(entry) > 2 else 999
-        print(' '.join([str(primary)] + [str(gid_of(g)) for g, m in users['groups'].items() if args[1] in m]))
+        print(' '.join([str(primary)] + [str(gid_of(g)) for g, m in users['groups'].items() if args[-1] in m]))
 elif name == 'getent':
     kind = args[0]
     key = args[1] if len(args) == 2 else None
@@ -1144,6 +1144,29 @@ users_file.write_text(json.dumps(users))
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
                 self.assertEqual(self.ordered_calls('groupadd', 'useradd', 'install', 'gpasswd', 'usermod'), [])
+
+    def test_an_existing_service_account_requires_its_own_private_group(self):
+        for service_gid, other_gid, members, error in (
+                (999, 1001, [], None),
+                (999, 1001, ['alice'], 'alice also belongs to group utexo'),
+                (999, 999, [], 'alice also belongs to group utexo'),
+                (1002, 1001, [], 'utexo must have utexo as its primary group'),
+                (999, 1001, None, 'cannot read group utexo')):
+            with self.subTest(service_gid=service_gid, other_gid=other_gid, members=members):
+                self.setUp()
+                users = json.loads(self.users.read_text())
+                users['passwd'].update(utexo=['/usr/sbin/nologin', 999, service_gid],
+                                       alice=['/bin/bash', 1001, other_gid])
+                if members is not None:
+                    users['groups']['utexo'] = members
+                self.users.write_text(json.dumps(users))
+                result = self.run_prep()
+                if error is None:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stdout)
+                    self.assertEqual(self.ordered_calls('groupadd', 'useradd', 'install', 'gpasswd', 'usermod'), [])
 
     def root_metrics_unit(self):
         """A reporter unit that runs the reporter as root."""

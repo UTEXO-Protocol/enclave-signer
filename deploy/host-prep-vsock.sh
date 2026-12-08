@@ -74,9 +74,10 @@ fi
 IFS=: read -r _ _ NE_GID NE_MEMBERS <<< "$NE_ENTRY"
 NE_GID=${NE_GID:-986}
 # The group member list omits accounts that use this GID as their primary group.
-OTHERS="$(getent passwd | awk -F: -v gid="$NE_GID" '$4 == gid && $1 != "utexo" { printf " %s", $1 }')" || {
+ACCOUNTS="$(getent passwd)" || {
   log "ERROR: cannot read account primary groups"; exit 1
 }
+OTHERS="$(awk -F: -v gid="$NE_GID" '$4 == gid && $1 != "utexo" { printf " %s", $1 }' <<< "$ACCOUNTS")"
 for member in ${NE_MEMBERS//,/ }; do
   case "$member" in ubuntu|utexo) ;; *) OTHERS="$OTHERS $member" ;; esac
 done
@@ -89,6 +90,19 @@ if UTEXO_ENTRY="$(getent passwd utexo)"; then
     /usr/sbin/nologin|/sbin/nologin) ;;
     *) log "ERROR: the utexo account must use the nologin shell"; exit 1 ;;
   esac
+  UTEXO_GID="$(getent group utexo | cut -d: -f3)" || { log "ERROR: cannot read group utexo"; exit 1; }
+  IFS=: read -r _ _ _ primary_gid _ <<< "$UTEXO_ENTRY"
+  [[ "$UTEXO_GID" =~ ^[0-9]+$ && "$primary_gid" = "$UTEXO_GID" ]] || {
+    log "ERROR: utexo must have utexo as its primary group"; exit 1
+  }
+  # The release RPC path is group-readable. Check both primary and supplementary GIDs.
+  while IFS=: read -r account _; do
+    [ "$account" = utexo ] && continue
+    gids="$(id -G -- "$account")" || { log "ERROR: cannot read the groups of $account"; exit 1; }
+    [[ " $gids " != *" $UTEXO_GID "* ]] || {
+      log "ERROR: $account also belongs to group utexo"; exit 1
+    }
+  done <<< "$ACCOUNTS"
 elif [ $? -ne 2 ]; then
   log "ERROR: cannot read the account utexo"; exit 1
 fi

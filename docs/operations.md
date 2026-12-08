@@ -215,8 +215,10 @@ enclave request to the enclave
 - The enclave, parent and metrics units run as `utexo`, a system user with no
   login shell. The Nitro device and `/run/nitro_enclaves`, where the sockets
   of the running enclaves are, belong to the `ne` group of nitro-cli.
-  Host preparation requires the `nologin` shell for an existing `utexo`
-  account. It checks the member list of `ne` and each account's primary GID.
+  An existing `utexo` account must use the `nologin` shell and have `utexo`
+  as its primary group. Host preparation refuses any other local account with
+  that GID as a primary or supplementary group because the group can read the
+  private RPC path. It also checks the member list of `ne` and each account's primary GID.
   It removes `ubuntu` as a supplementary member and refuses the host if any
   account besides `utexo` would retain access. Before
   `utexo` joins `ne`, the script stops the metrics reporter of
