@@ -152,6 +152,19 @@ jobs:
           } > /tmp/deploy-run.sh
           # The SSM size limit of a command includes its parameters: send the script compressed.
           B64="$(gzip -9 -n -c /tmp/deploy-run.sh | base64 -w0)"
+          # Root runs the script from a new file that only root can write: another
+          # user can create a fixed /tmp path first. A failed step stops the command.
+          PARAMETERS="$(B64="$B64" python3 - <<'PY'
+          import json, os
+          print(json.dumps({'commands': [
+              'set -e',
+              'f=$(mktemp /tmp/deploy-host.XXXXXX)',
+              "trap 'rm -f \"$f\"' EXIT",
+              'echo ' + os.environ['B64'] + ' | base64 -d | gunzip > "$f"',
+              'bash "$f"',
+          ]}))
+          PY
+          )"
 
           rc=0
           for INSTANCE in $INSTANCES; do
@@ -160,7 +173,7 @@ jobs:
               --instance-ids "$INSTANCE" \
               --document-name AWS-RunShellScript \
               --timeout-seconds 900 \
-              --parameters "commands=[\"echo $B64 | base64 -d | gunzip > /tmp/_dh.sh\",\"bash /tmp/_dh.sh\"]" \
+              --parameters "$PARAMETERS" \
               --query Command.CommandId --output text)"
             echo "CommandId=$CMD_ID"
             STATUS=Pending
