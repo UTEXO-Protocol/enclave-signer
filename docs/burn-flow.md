@@ -200,11 +200,15 @@ checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
   host. The release binds the witness tx of the burn's own bundle, which need
   not be the last bundle of the file.
 - **B2.8a** The burn signer reads each transition, with its `burnedAsset`,
-  `burnReason` and OpId, from rgb-lib's `inspect_consignment`, over the bundles
-  that hold a terminal operation: one that nothing in the consignment builds
-  on. A burn has no assignments, so nothing can spend its state and it is
-  always terminal, which is what makes this selection sound here - the settling
-  burn is always read, wherever its bundle sits. An ancestor is not terminal,
+  `burnReason` and OpId, from the inspection that rgb-lib's
+  `validate_consignment_with_resolver` reports with the validation
+  (`ValidationOptions::inspect`). rgb-lib decodes the file once and inspects
+  only a consignment it found valid, so the inspection is of the validated
+  consignment. It covers the bundles that hold a terminal operation: one that
+  nothing in the consignment builds on. A burn has no assignments, so nothing
+  can spend its state and it is always terminal, which is what makes this
+  selection sound here - the settling burn is always read, wherever its bundle
+  sits. An ancestor is not terminal,
   since the operation spending its state is in the same file, so its bundle is
   skipped: validation, not this inspection, is what checks it. An export can
   end in more than one terminal operation, such as a burn and a later transfer

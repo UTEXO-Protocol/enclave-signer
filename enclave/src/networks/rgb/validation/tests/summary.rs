@@ -9,6 +9,7 @@
 
 use amplify::Wrapper;
 use rgb_consignment::{ConsignmentInfo, SealInfo};
+use rgb_lib::no_wallet::BundleFilter;
 use rgbstd::containers::Transfer;
 use rgbstd::contract::TransitionBuilder;
 use rgbstd::txout::TxoSeal;
@@ -384,14 +385,15 @@ fn reference_of(bytes: &[u8]) -> Summary {
 /// terminal bundles alone, by [`super::super::consignment`].
 pub(super) fn inspected(bytes: &[u8]) -> Result<Summary> {
     with_scratch_file("consignment", bytes, |path| {
-        summary_of_every_bundle(path.to_str().unwrap())
+        summary_of_file(path.to_str().unwrap(), BundleFilter::All)
     })
 }
 
-/// The summary production reads: the terminal bundles of the file.
+/// The summary of the bundles production has the validation inspect, read
+/// from the file without validation.
 pub(super) fn terminal_bundles(bytes: &[u8]) -> Result<Summary> {
     with_scratch_file("consignment", bytes, |path| {
-        extract_transition_summary(path.to_str().unwrap())
+        summary_of_file(path.to_str().unwrap(), INSPECTED_BUNDLES)
     })
 }
 

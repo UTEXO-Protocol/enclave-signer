@@ -1698,6 +1698,7 @@ fn rgb_lib_report(bytes: &[u8]) -> rgb_lib::no_wallet::ConsignmentValidation {
         safe_height: None,
         witnesses: vec![],
         warnings: vec![],
+        inspection: None,
     }
 }
 
@@ -1799,6 +1800,18 @@ fn refuses_a_contract_consignment() {
     assert!(err.contains("not a transfer"), "{err}");
 }
 
+/// The summary validation returns is the summary of the file's terminal
+/// bundles: rgb-lib reports, with the validation, the inspection it makes of
+/// the same file on its own.
+#[test]
+fn the_validated_summary_is_the_one_of_the_terminal_bundles() {
+    let bytes = burn_bytes();
+    let validated = validate(&bytes).unwrap();
+    let inspected = summary::terminal_bundles(&bytes).unwrap();
+    assert!(!inspected.is_empty());
+    assert_eq!(validated.transitions_by_witness, inspected);
+}
+
 /// The split-burn shape has one terminal bundle, and its burn settles.
 #[test]
 fn the_settling_transition_is_the_burn_of_the_terminal_bundle() {
@@ -1841,6 +1854,12 @@ fn each_rgb_lib_refusal_names_what_failed() {
                 details: "bad".into(),
             },
             "RGB consignment validation failed",
+        ),
+        (
+            E::RgbInspection {
+                details: "bad".into(),
+            },
+            "could not inspect the consignment it validated",
         ),
     ];
     for (e, expected) in cases {

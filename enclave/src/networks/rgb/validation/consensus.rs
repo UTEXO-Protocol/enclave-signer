@@ -11,8 +11,9 @@
 //! - [`AnchorBinder`] binds each mint claim to its lock, without RPC.
 //! - The enclave's reader supplies the asset's reject list.
 //!
-//! Every validation warning rejects the consignment. The burn summary is read
-//! from the same file only after validation succeeds.
+//! Every validation warning rejects the consignment. In the same call rgb-lib
+//! inspects the terminal bundles of the consignment it found valid, and the
+//! burn summary is read from that inspection.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -27,7 +28,7 @@ use rgb_lib::{BitcoinNetwork, ChainNet, ResolveClaim};
 #[cfg(test)]
 use super::super::scratch::with_scratch_file;
 use super::bfa::{self, AnchorBinder, BindingResolver};
-use super::consignment::extract_transition_summary;
+use super::consignment::{transition_summary_of, INSPECTED_BUNDLES};
 use super::reject_list::{ListAccess, ListResolver, RejectListContract};
 use super::types::WitnessBlock;
 use super::types::{TransitionSummary, ValidatedConsignment};
@@ -106,7 +107,8 @@ impl RgbValidator {
         })
     }
 
-    /// Validates the file before inspecting it. rgb-lib refuses another asset
+    /// Validates the file and reads the inspection rgb-lib reports with the
+    /// validation, in one rgb-lib call. rgb-lib refuses another asset
     /// than `asset_id` before it asks any resolver. A witness above
     /// `safe_height` is a warning, and every warning refuses.
     fn run_rgb_lib(
@@ -122,6 +124,7 @@ impl RgbValidator {
             })?,
             offchain_txid: None,
             expected_asset_id: Some(asset_id.to_string()),
+            inspect: Some(INSPECTED_BUNDLES),
         };
         let validation = validate_consignment_with_resolver(
             path,
@@ -135,8 +138,16 @@ impl RgbValidator {
         let validation =
             resolver_failure_first(validation, resolvers.take_failure(), list.as_ref())?;
         check_validation(&validation)?;
-        // Only what validation passed.
-        Ok((validation, extract_transition_summary(path)?))
+        // rgb-lib inspects only the consignment it found valid.
+        let inspection = validation.inspection.as_ref().ok_or_else(|| {
+            EnclaveError::CrossCheck(
+                "rgb-lib reported no inspection of the consignment it validated - refusing to \
+                 sign"
+                    .into(),
+            )
+        })?;
+        let summary = transition_summary_of(inspection)?;
+        Ok((validation, summary))
     }
 }
 
@@ -376,6 +387,10 @@ pub(super) fn validation_error(
         E::MintLockNotFound { opid } => format!(
             "RGB consignment validation failed: mint {opid} has no bound lock that confirms it - \
              refusing to validate"
+        ),
+        // The consignment is valid, and rgb-lib cannot report what it carries.
+        E::RgbInspection { details } => format!(
+            "rgb-lib could not inspect the consignment it validated: {details} - refusing to sign"
         ),
         E::Network { details } => format!(
             "RGB consignment validation failed: a witness is not proven on chain: {details}"
