@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::Path;
 
+use bitcoin::hashes::Hash as _;
 use rgb_lib::no_wallet::{
     validate_consignment_with_resolver, ConsignmentValidation, ResolveRejectList,
     ValidationOptions, WitnessValidationStatus,
@@ -67,7 +68,7 @@ impl RgbValidator {
         })?;
         let (validation, summary) =
             self.run_rgb_lib(path, &resolvers, lists.asset_id, headers.safe_height())?;
-        let witness_blocks = witness_blocks(&validation, &resolvers.witnesses)?;
+        let witness_blocks = witness_blocks(&validation)?;
         let mint_locks = match resolvers.anchors {
             Some(anchors) => anchors.into_locks()?,
             None => Vec::new(),
@@ -272,30 +273,54 @@ fn summarize(
 }
 
 /// The block of every witness, sorted by display-order txid. A witness rgb-lib
-/// did not see mined, or mined where no header was served, refuses.
-fn witness_blocks(
-    validation: &ConsignmentValidation,
-    resolver: &HeadersOnlyResolver<'_>,
-) -> Result<Vec<WitnessBlock>> {
+/// did not see mined, or mined without the hash of its block, refuses.
+///
+/// rgb-lib reports the hash of the block a witness is mined in only when the
+/// SPV proof of the consignment holds against one header that
+/// [`HeadersOnlyResolver`] served for that height. It reports none when the
+/// proof holds against two served headers that it cannot tell apart.
+pub(super) fn witness_blocks(validation: &ConsignmentValidation) -> Result<Vec<WitnessBlock>> {
     let mut blocks = BTreeMap::new();
     for witness in &validation.witnesses {
-        let WitnessValidationStatus::Mined { height, .. } = witness.status else {
+        let WitnessValidationStatus::Mined {
+            height, block_hash, ..
+        } = &witness.status
+        else {
             return Err(EnclaveError::CrossCheck(format!(
                 "rgb-lib validated witness tx {} as {:?}, not mined - refusing to sign",
                 witness.txid, witness.status
             )));
         };
         let txid = display_txid(&witness.txid)?;
-        let hash = resolver.served_hash(height).ok_or_else(|| {
+        let block_hash = block_hash.as_deref().ok_or_else(|| {
             EnclaveError::CrossCheck(format!(
-                "rgb-lib placed witness tx {} at height {height}, where the enclave served no \
-                 header - refusing to sign",
+                "rgb-lib placed witness tx {} at height {height} without the hash of the \
+                 block its SPV proof holds in - refusing to sign",
                 witness.txid
             ))
         })?;
-        blocks.insert(txid, WitnessBlock { txid, height, hash });
+        let block = WitnessBlock {
+            txid,
+            height: *height,
+            hash: internal_block_hash(block_hash)?,
+        };
+        blocks.insert(txid, block);
     }
     Ok(blocks.into_values().collect())
+}
+
+/// A block hash of rgb-lib's report, in internal byte order. rgb-lib writes
+/// it as `bitcoin::BlockHash` displays it, which reads it back here.
+fn internal_block_hash(block_hash: &str) -> Result<[u8; 32]> {
+    block_hash
+        .parse::<bitcoin::BlockHash>()
+        .map(|hash| hash.to_byte_array())
+        .map_err(|e| {
+            EnclaveError::CrossCheck(format!(
+                "rgb-lib reported a block hash of {} characters that is not a block hash: {e}",
+                block_hash.chars().count()
+            ))
+        })
 }
 
 /// A witness txid of rgb-lib's report: display-order hex, as 32 bytes.

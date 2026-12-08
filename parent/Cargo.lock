@@ -4845,7 +4845,7 @@ dependencies = [
 [[package]]
 name = "rgb-lib"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/RGB-Tools/rgb-lib?rev=26720b73cbcd8c9a92e46625c714c0c1c7443321#26720b73cbcd8c9a92e46625c714c0c1c7443321"
+source = "git+https://github.com/RGB-Tools/rgb-lib?rev=a870811d1c9b5c77445f2a2d3aa39036594cd7be#a870811d1c9b5c77445f2a2d3aa39036594cd7be"
 dependencies = [
  "amplify",
  "bitcoin",

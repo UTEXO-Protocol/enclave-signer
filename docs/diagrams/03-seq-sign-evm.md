@@ -46,6 +46,7 @@ sequenceDiagram
     Rgb->>Spv: buried_header(height) under a short chain lock,<br/>not above the safe height, only at depth ≥ SPV_MIN_CONFIRMATIONS,<br/>else REFUSE
     Rgb-->>Child: the 80-byte header
     Child->>Child: no transaction lookup: a witness is Mined(height) only when<br/>the SPV proof in the consignment holds against that header
+    Child->>Child: the block of each witness: the hash of that header,<br/>as rgb-lib reports it with the witness (none => REFUSE)
     opt genesis names a reject list
         Child->>Child: reject-list resolver: the list rgb-lib names must be an EVM contract
         Child->>Rgb: RejectList(chain id, address), once

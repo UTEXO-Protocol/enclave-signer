@@ -250,7 +250,9 @@ gives the header rules and the limits of each network.
   height predicted from the checkpoint time by at most
   `SPV_MAX_TIP_HEIGHT_LAG_BLOCKS` (2,500).
 - **B3.2** Validation must place every witness transaction of the
-  consignment in a block. None missing.
+  consignment in a block. None missing. The block of a witness is the one
+  rgb-lib reports for it: the header its SPV proof holds against. The enclave
+  refuses a witness that rgb-lib reports without the hash of its block.
 - **B3.3** Each SPV proof must verify against the header that the enclave
   stores at its height. rgb-lib makes this check: the path has at most 32
   levels and must use up the transaction position, one bit per level, and no

@@ -308,6 +308,93 @@ fn accepts_a_burn_whose_witnesses_share_a_block() {
     );
 }
 
+/// A header source whose block at `height` is `later` after its first read,
+/// as a chain is when a reorg replaces a block between two reads.
+struct Changing<'a> {
+    chain: &'a MinedBlocks,
+    height: u32,
+    later: bitcoin::block::Header,
+    reads: std::cell::Cell<u32>,
+}
+
+impl BuriedHeaders for Changing<'_> {
+    fn buried_header(&self, height: u32) -> Result<bitcoin::block::Header> {
+        if height == self.height {
+            let reads = self.reads.get();
+            self.reads.set(reads + 1);
+            if reads > 0 {
+                return Ok(self.later);
+            }
+        }
+        self.chain.buried_header(height)
+    }
+
+    fn safe_height(&self) -> Option<std::num::NonZeroU32> {
+        self.chain.safe_height()
+    }
+}
+
+/// The enclave keeps no record of the headers it serves: the block of a
+/// witness is the one rgb-lib reports for it. When the header of a block
+/// changes between the proofs of its two witnesses, rgb-lib must report for
+/// each witness the header its own proof was checked against, and none when
+/// it cannot tell the two headers apart. This fails if rgb-lib reports one
+/// header of a height for a proof checked against another.
+#[test]
+fn a_header_that_changes_between_two_proofs_names_each_witness_its_own_block() {
+    let (bytes, chain, _, blocks) = burn_in_a_shared_block();
+    let height = (1u32..)
+        .zip(&blocks)
+        .find_map(|(height, txids)| (txids.len() == 2).then_some(height))
+        .expect("a block with two witnesses");
+    let first = chain.headers[&height];
+    let validate = |later| {
+        let source = Changing {
+            chain: &chain,
+            height,
+            later,
+            reads: std::cell::Cell::new(0),
+        };
+        let validated = validator().validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &source,
+            &open_lists(&asset_of(&bytes)),
+        );
+        assert_eq!(source.reads.get(), 2, "one read for each proof");
+        validated
+    };
+
+    // The same merkle root at another time: each proof holds against both
+    // headers, and the time rgb-lib placed the witness at tells them apart.
+    let later = bitcoin::block::Header {
+        time: first.time + 1,
+        ..first
+    };
+    let validated = validate(later).expect("each witness is placed in one block");
+    let mut placed: Vec<[u8; 32]> = validated
+        .witness_blocks
+        .iter()
+        .filter(|block| block.height == height)
+        .map(|block| block.hash)
+        .collect();
+    placed.sort_unstable();
+    let mut served = [first, later].map(|header| header.block_hash().to_byte_array());
+    served.sort_unstable();
+    // A chain holds one block at a height, so `confirm_witness_block` then
+    // refuses the witness whose block the chain no longer holds.
+    assert_eq!(placed, served);
+
+    // The same merkle root and time under another nonce: nothing tells the
+    // two headers apart, and rgb-lib reports no block.
+    let twin = bitcoin::block::Header {
+        nonce: first.nonce + 1,
+        ..first
+    };
+    let err = error_of(validate(twin));
+    assert!(err.contains("without the hash of the block"), "{err}");
+}
+
 /// rgb-lib gives each inspected witness one operation, the bundle of the
 /// asset. Any other count is refused rather than read in part.
 #[test]

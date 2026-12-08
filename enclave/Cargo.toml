@@ -40,9 +40,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # RGB-Tools rgb-lib after 0.3.0-beta.7, without the wallet. It validates a consignment
-# and inspects it in the same call (`ValidationOptions::inspect`), and it
-# inspects the fascia of a mint or refill transaction (`inspect_fascia`).
-rgb-lib = { git = "https://github.com/RGB-Tools/rgb-lib", rev = "26720b73cbcd8c9a92e46625c714c0c1c7443321", default-features = false, optional = true }
+# and inspects it in the same call (`ValidationOptions::inspect`), reports the
+# block each witness is proven in, and inspects the fascia of a mint or refill
+# transaction (`inspect_fascia`).
+rgb-lib = { git = "https://github.com/RGB-Tools/rgb-lib", rev = "a870811d1c9b5c77445f2a2d3aa39036594cd7be", default-features = false, optional = true }
 attestation-verify = { path = "../attestation-verify" }
 serde = { version = "1", features = ["derive"] }
 

@@ -53,7 +53,8 @@ pub struct WitnessBlock {
     /// Display-order bytes, as in `witness_txids`.
     pub txid: [u8; 32],
     pub height: u32,
-    /// Hash of the header the SPV proof was checked against, in internal byte order.
+    /// Hash of the header the SPV proof holds against, as rgb-lib reports it
+    /// for the witness, in internal byte order.
     pub hash: [u8; 32],
 }
 

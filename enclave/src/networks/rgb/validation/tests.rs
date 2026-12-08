@@ -1727,6 +1727,61 @@ fn an_rgb_lib_report_of_a_contract_or_with_a_warning_is_refused() {
     }
 }
 
+/// The block of a witness is the one rgb-lib reports for it. A witness that is
+/// not mined, or mined without the hash of its block, refuses.
+#[test]
+fn a_witness_rgb_lib_reports_without_its_block_is_refused() {
+    use super::consensus::witness_blocks;
+    use rgb_lib::no_wallet::{ValidatedWitness, WitnessValidationStatus};
+    let bytes = burn_bytes();
+    let block_hash = mined(&witness_ids(&bytes)).headers[&1].block_hash();
+    let report = |status| rgb_lib::no_wallet::ConsignmentValidation {
+        witnesses: vec![ValidatedWitness {
+            txid: hex::encode(WITNESS),
+            status,
+            from_consignment: false,
+        }],
+        ..rgb_lib_report(&bytes)
+    };
+    let refusal = |status| witness_blocks(&report(status)).unwrap_err().to_string();
+    let mined_in = |block_hash: Option<String>| WitnessValidationStatus::Mined {
+        height: 1,
+        timestamp: 0,
+        block_hash,
+    };
+
+    // rgb-lib writes the hash as an explorer shows it.
+    let placed = witness_blocks(&report(mined_in(Some(block_hash.to_string())))).unwrap();
+    assert_eq!(
+        placed,
+        vec![WitnessBlock {
+            txid: WITNESS,
+            height: 1,
+            hash: block_hash.to_byte_array(),
+        }]
+    );
+
+    let err = refusal(mined_in(None));
+    assert!(err.contains("without the hash of the block"), "{err}");
+    for bad in [
+        String::new(),
+        "abcd".to_string(),
+        "zz".repeat(32),
+        "ab".repeat(33),
+    ] {
+        let err = refusal(mined_in(Some(bad)));
+        assert!(err.contains("not a block hash"), "{err}");
+    }
+    for status in [
+        WitnessValidationStatus::Tentative,
+        WitnessValidationStatus::Ignored,
+        WitnessValidationStatus::Archived,
+    ] {
+        let err = refusal(status);
+        assert!(err.contains("not mined"), "{err}");
+    }
+}
+
 /// rgb-lib must refuse a burn that carries `burnedAsset` or `burnReason`
 /// twice. The pinned BFA schema allows a burn at most one of each, and the
 /// enclave reads the two globals without counting them, so this fails if
