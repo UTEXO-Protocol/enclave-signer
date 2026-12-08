@@ -4,8 +4,10 @@
 # Exits 1 for a unit with no known port, or when the process does not listen on
 # that port in time.
 set -u
-# The endpoint proxy units use these fixed host ports.
+# The endpoint proxy units use these fixed host ports. tee-deploy-guide
+# (03-host-bootstrap/tls-endpoints.py) gives its vsock-proxy-electrs this wait too.
 case "$1" in
+  vsock-proxy-electrs) port=8001 ;;
   vsock-proxy-evmrpc) port=8002 ;;
   vsock-proxy-kms) port=8003 ;;
   *) echo "vsock-listen-wait: $1 has no known vsock port" >&2; exit 1 ;;
