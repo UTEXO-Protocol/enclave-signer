@@ -6,16 +6,16 @@
 //! rgb-lib's wallet-less `inspect_fascia` is the only reader of the fascia. It
 //! proves the commitments: the fascia is of the PSBT's tx, that tx commits
 //! exactly the bundles the fascia discloses under the entropy the fascia
-//! carries, and each bundle commits the transitions it holds. It reports each
-//! transition typed: an unknown transition, assignment, global or metadata
-//! type, and a global or metadata value of the wrong length, are refused
-//! there. A fascia does not carry the schema of its assets, and the enclave
-//! gives rgb-lib none (see `inspect`), so rgb-lib compares no type with a
-//! schema, and it validates no operation. So the shape rules are the enclave's
-//! own, as are the rules around the inspection: the one transition of the
-//! pinned asset that the signer reads, every other transition of that asset a
-//! move of state to this enclave's own outputs, and the opret close method.
-//! The rule ids (F3-F6, M9) are those of `docs/mint-flow.md`
+//! carries, and each bundle commits the transitions it holds and no other. It
+//! reports each transition typed: an unknown transition, assignment, global or
+//! metadata type, and a global or metadata value of the wrong length, are
+//! refused there. A fascia does not carry the schema of its assets, and the
+//! enclave gives rgb-lib none (see `inspect`), so rgb-lib compares no type
+//! with a schema, and it validates no operation. So the shape rules are the
+//! enclave's own, as are the rules around the inspection: the one transition
+//! of the pinned asset that the signer reads, every other transition of that
+//! asset a move of state to this enclave's own outputs, and the opret close
+//! method. The rule ids (F3-F6, M9) are those of `docs/mint-flow.md`
 //! section 5.
 
 use bitcoin::psbt::Psbt;
@@ -108,8 +108,8 @@ fn rgb_lib_network(cfg: &BridgeConfig) -> BitcoinNetwork {
 }
 
 /// F3-F6: the fascia `bytes` encode is of the PSBT's tx, whose first OP_RETURN
-/// commits exactly its bundles, and the bundle of the pinned contract discloses
-/// every transition it commits, one of which the signer reads.
+/// commits exactly its bundles. Each bundle discloses every transition it
+/// commits, and the signer reads one of the pinned contract.
 ///
 /// The size bound, `MAX_FASCIA_BYTES`, runs before the bytes reach a scratch
 /// file or rgb-lib. It bounds the bytes, and with them the bundles a fascia
@@ -194,12 +194,13 @@ fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspec
 /// proof holds only when the first OP_RETURN or P2TR output of the tx is of
 /// the proof's kind, which is the output consensus reads the commitment from.
 /// So requiring the opret method here makes that output an OP_RETURN, and a
-/// tx with no such output fails the inspection. F5 and F6: rgb-lib refuses a
-/// bundle that closes a seal for a transition the fascia does not carry, and
-/// the counts here bind the whole input map a second time.
+/// tx with no such output fails the inspection.
 ///
-/// A fascia is the RGB data of the transaction being built, so it discloses
-/// every transition its bundle commits and F6 requires that disclosure. A
+/// F5 and F6: no rule here compares the transitions of a bundle with its input
+/// map. rgb-lib's `inspect_fascia` refuses a fascia whose bundle closes a seal
+/// for a transition the fascia does not carry, so the transitions the
+/// inspection reports are all the transitions the tx commits. A fascia is the
+/// RGB data of the transaction being built, so it carries them all. A
 /// consignment is the opposite: its export conceals the history a later
 /// holder does not need, so [`super::validation`] requires no such disclosure
 /// of one of those.
@@ -221,7 +222,6 @@ fn pinned_transition(
     let pinned = pin.contract.to_string();
     let mut signing = None;
     for operation in &inspection.operations {
-        assert_fully_disclosed(operation, field)?;
         if operation.asset_id != pinned {
             continue;
         }
@@ -244,34 +244,6 @@ fn pinned_transition(
         ));
     };
     Ok(signing.clone())
-}
-
-/// F5 and F6: the bundle discloses every transition it commits, and its input
-/// map closes exactly their inputs.
-fn assert_fully_disclosed(
-    operation: &rgb_lib::no_wallet::RgbOperationInfo,
-    field: &str,
-) -> Result<()> {
-    let refuse = |what: String| Err(EnclaveError::CrossCheck(format!("the {field} {what}")));
-    let asset = &operation.asset_id;
-    if operation.has_concealed_transitions() {
-        return refuse(format!(
-            "commits {} transitions of asset {asset} and discloses {} - refusing to sign a \
-             bundle that closes seals for a transition the enclave cannot see",
-            operation.committed_transition_count,
-            operation.transitions.len()
-        ));
-    }
-    let inputs: usize = operation.transitions.iter().map(|t| t.inputs.len()).sum();
-    if operation.committed_input_count as usize != inputs {
-        return refuse(format!(
-            "has an input map for asset {asset} that closes {} seal(s), but the transitions it \
-             discloses spend {inputs} - refusing to sign a bundle that closes seals the enclave \
-             cannot see",
-            operation.committed_input_count
-        ));
-    }
-    Ok(())
 }
 
 /// F6 and M9: a side transition, as rgb-lib moves any other allocation of the

@@ -261,14 +261,16 @@ rules around it are the enclave's.
   that carries none. So the fascia shows exactly the bundles that the
   transaction commits: a hidden, extra or swapped bundle changes the
   commitment.
-- **F6** Each bundle discloses every transition it commits
-  (`RgbOperationInfo::has_concealed_transitions`), each stored under its own
-  id, which rgb-lib recomputes, and of a contract that rgb-lib refuses to
-  inspect under any other id. Each input map must close exactly the inputs of
-  the transitions its bundle discloses, so it names none the inspection
-  hides. A fascia is the RGB data of the transaction being built, so it
-  carries everything its bundles commit; a consignment is the opposite, and
-  [burn-flow.md](burn-flow.md) says so at B2.9a.
+- **F6** Each bundle discloses every transition it commits, each stored
+  under its own id, which rgb-lib recomputes, and of a contract that rgb-lib
+  refuses to inspect under any other id. Each input map must close exactly
+  the inputs of the transitions its bundle discloses, so it names none the
+  inspection hides. rgb-lib's `inspect_fascia` makes both checks: it refuses
+  an input map entry whose seal no disclosed transition closes under the id
+  the entry names, and a disclosed transition whose inputs the map does not
+  give to its id. A fascia is the RGB data of the transaction being built, so
+  it carries everything its bundles commit; a consignment is the opposite,
+  and [burn-flow.md](burn-flow.md) says so at B2.9a.
   The transaction may commit more than one transition. rgb-lib moves any
   other allocation of a spent UTXO by a transition of its own: in the same
   bundle for the same asset, in another contract's bundle for another asset.
@@ -621,7 +623,8 @@ transition is a commitment:
 4. rgb-lib rebuilds the MPC tree from every bundle that the fascia discloses
    and checks it against that `OP_RETURN` (F5).
 5. Each bundle id commits its input map. Each entry must name a disclosed
-   transition, whose id rgb-lib recomputes (F6).
+   transition that closes the seal of the entry, and rgb-lib recomputes the
+   id of that transition (F6).
 
 **The amount is checked three times**, from the fascia and the deposit:
 
