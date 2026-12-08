@@ -11,8 +11,8 @@
 # !!! IMPORTANT — this RESTARTS the enclaves, which WIPES in-memory identity. A redeployed
 # burn enclave comes up EMPTY ("key not initialized"); re-run init/clone afterwards. A mint
 # enclave recovers its seed from KMS only with the KMS values and the expected address pin at
-# launch. For mint, deployment_config selects the approved per-CID host JSON (KMS + S3);
-# mint_mode defaults to recovery. Provision prerequisites in docs/mint-release.md first.
+# launch. deployment_config selects the per-CID host JSON with the RPC CA path.
+# For Mint it also supplies KMS and S3 settings. See docs/mint-release.md.
 # Do NOT point this at a cluster holding live
 # keys without planning the re-bootstrap. That's why it is manual (workflow_dispatch) + environment-gated,
 # never auto-triggered on every build.
@@ -50,10 +50,9 @@ on:
         default: "16"
         required: true
       deployment_config:
-        description: "Absolute root-owned per-CID JSON path on each host (required for mint)"
+        description: "Absolute path of the root-owned per-CID JSON with the RPC CA path on each host"
         type: string
-        required: false
-        default: ""
+        required: true
       mint_mode:
         description: "Mint only: recovery requires an approved address; bootstrap requires an absent seed object"
         type: choice
@@ -126,10 +125,7 @@ jobs:
           : "${BUCKET:?set repo var EIF_S3_BUCKET}"
           : "${REGION:?set repo var AWS_REGION}"
           : "${CLUSTER_DIR:?set repo var CLUSTER_DIR}"
-          if [ "$SIGNER_ROLE" = mint ] && [ -z "$DEPLOY_CONFIG_FILE" ]; then
-            echo "::error::mint requires deployment_config; see docs/mint-release.md"
-            exit 1
-          fi
+          : "${DEPLOY_CONFIG_FILE:?set deployment_config to the per-CID JSON with the RPC CA path}"
           if [ "$DEPLOY_ENVIRONMENT" = release-test ] && [ -z "$INSTANCES_INPUT" ]; then
             echo "::error::release-test requires explicit isolated instance IDs; no Stage fallback"
             exit 1

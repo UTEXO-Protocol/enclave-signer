@@ -78,15 +78,16 @@ the artifacts of that commit from S3.
   and Nitro confirms that the selected enclave is absent. A failed check
   keeps the staged release out of service.
 - After startup, the deploy checks the selected enclave's identity, state
-  and PCR0. Debug mode skips the PCR0 comparison. It checks that the gRPC and
-  health ports of the parent listen. After both checks pass, it removes the
-  older releases of this CID.
+  and PCR0. Debug mode skips the PCR0 comparison. It checks that the main
+  process of the active Parent unit for this CID owns both the gRPC and health
+  listeners. After both checks pass, it removes the older releases of this CID.
 - It checks its inputs before it changes a service: the `utexo` user, the
   vsock guard and the access to the Nitro device
   ([Vsock access](#vsock-access)), the proxies that the enclave uses, the TLS
   files of the parent and the limits file as the units see them, the working directory of
-  the parent, the RPC files, and the memory pool. It checks the proxies again
-  just before it stops the running enclave.
+  the parent, the RPC files, and the memory pool. Just before stopping the
+  running enclave, it opens `/dev/nitro_enclaves` read-write as `utexo`
+  and checks the proxies again.
 - One deploy runs at a time on a host. Another deploy, also one of another
   CID, stops before it changes anything.
 - It does a cold deployment. It does not initialize keys, and it is not a
@@ -95,6 +96,9 @@ the artifacts of that commit from S3.
   The default is `16`. The supported CIDs `16`, `18`, `20` and `24` use parent
   gRPC ports `50051`, `50052`, `50053` and `50055`, respectively. `SIGNER_ROLE`
   selects the Burn or Mint image independently of the CID.
+- `ENCLAVE_CPU_COUNT` defaults to 2 vCPUs. Request whole cores from the
+  Nitro CPU pool. A replacement can reuse its CID's vCPUs. Other running
+  enclaves keep theirs.
 
 Each CID has its own files, and a deploy changes only those:
 
@@ -211,8 +215,10 @@ enclave request to the enclave
 - The enclave, parent and metrics units run as `utexo`, a system user with no
   login shell. The Nitro device and `/run/nitro_enclaves`, where the sockets
   of the running enclaves are, belong to the `ne` group of nitro-cli.
-  `utexo` is in `ne`, and the script removes `ubuntu` from that group. It
-  refuses a host where another account is a member of `ne`. Before
+  Host preparation requires the `nologin` shell for an existing `utexo`
+  account. It checks the member list of `ne` and each account's primary GID.
+  It removes `ubuntu` as a supplementary member and refuses the host if any
+  account besides `utexo` would retain access. Before
   `utexo` joins `ne`, the script stops the metrics reporter of
   `deploy/host-prep-metrics.sh` and makes it run as `utexo` in `utexo.slice`.
 - These units run in `utexo.slice`. A BPF LSM program, the vsock guard,
@@ -234,6 +240,12 @@ enclave request to the enclave
   vsock port that the enclave uses for it. An enclave unit starts after the
   proxy units, and only while the proxies that it uses run. A process outside
   the slice cannot take a proxy port, because it cannot open a vsock socket.
+  If a required proxy fails during boot, its retry does not start the failed
+  CID. Once the EVM RPC proxy (and the KMS proxy for Mint) is active and
+  listening, run `sudo systemctl start utexo-parent@16.service` for CID 16,
+  substituting the affected CID. The Parent unit starts its enclave dependency.
+  Follow [Restart and upgrade](#restart-and-upgrade) to recover and verify the
+  signing identity before returning the CID to service.
 - Users other than root can log in only after the guard check passes: a
   drop-in runs it before `systemd-user-sessions.service`. When the guard does
   not load at boot, `/run/nologin` stays and no vsock unit starts, so no
@@ -245,8 +257,6 @@ Limits:
 
 - Root can run any process in `utexo.slice`, remove the guard, or boot the
   host without it. A user that can use `sudo`, such as `ubuntu`, is root here.
-- The script reads the member list of `ne`. An account whose primary group
-  is `ne` can also use the Nitro device. Only root can create one.
 - A process in `utexo.slice` can open any vsock connection. Every signing
   check still runs inside the enclave.
 - The guard covers vsock sockets only. The TCP ports of the parent have their

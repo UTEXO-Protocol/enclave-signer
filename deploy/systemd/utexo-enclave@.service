@@ -28,6 +28,7 @@ ExecStart=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh start %i
 ExecStopPost=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh stop %i
 # /run/utexo holds the start lock of all enclave units until reboot.
 RuntimeDirectory=utexo
+RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 # nitro-cli writes its sockets and its log.
 ReadWritePaths=/run/nitro_enclaves -/var/log/nitro_enclaves

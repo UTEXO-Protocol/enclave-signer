@@ -71,8 +71,12 @@ if NE_ENTRY="$(getent group ne)"; then :
 elif [ $? -eq 2 ]; then NE_ENTRY=
 else log "ERROR: cannot read group ne"; exit 1
 fi
-IFS=: read -r _ _ _ NE_MEMBERS <<< "$NE_ENTRY"
-OTHERS=
+IFS=: read -r _ _ NE_GID NE_MEMBERS <<< "$NE_ENTRY"
+NE_GID=${NE_GID:-986}
+# The group member list omits accounts that use this GID as their primary group.
+OTHERS="$(getent passwd | awk -F: -v gid="$NE_GID" '$4 == gid && $1 != "utexo" { printf " %s", $1 }')" || {
+  log "ERROR: cannot read account primary groups"; exit 1
+}
 for member in ${NE_MEMBERS//,/ }; do
   case "$member" in ubuntu|utexo) ;; *) OTHERS="$OTHERS $member" ;; esac
 done
@@ -80,16 +84,21 @@ done
   log "ERROR: only utexo may be in group ne, which can write the log directory of nitro-cli, but it also has$OTHERS. Take ne from them, then run this script again"
   exit 1
 }
-[ -n "$NE_ENTRY" ] || groupadd -g 986 ne
-if getent passwd utexo >/dev/null; then :
-elif [ $? -eq 2 ]; then
+if UTEXO_ENTRY="$(getent passwd utexo)"; then
+  case "${UTEXO_ENTRY##*:}" in
+    /usr/sbin/nologin|/sbin/nologin) ;;
+    *) log "ERROR: the utexo account must use the nologin shell"; exit 1 ;;
+  esac
+elif [ $? -ne 2 ]; then
+  log "ERROR: cannot read the account utexo"; exit 1
+fi
+[ -n "$NE_ENTRY" ] || groupadd -g "$NE_GID" ne
+if [ -z "$UTEXO_ENTRY" ]; then
   useradd --system --user-group --home-dir /var/lib/utexo --no-create-home \
     --shell /usr/sbin/nologin utexo
-else log "ERROR: cannot read the account utexo"; exit 1
 fi
 # The deploy steps run as utexo with this home.
 [ -d /var/lib/utexo ] || install -d -m 0750 -o utexo -g utexo /var/lib/utexo
-NE_GID="$(getent group ne | cut -d: -f3)" || { log "ERROR: cannot read group ne"; exit 1; }
 UBUNTU_ENTRY=
 if UBUNTU_ENTRY="$(getent passwd ubuntu)"; then :
 elif [ $? -ne 2 ]; then

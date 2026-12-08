@@ -95,7 +95,8 @@ elif args[args.index('--query') + 1] == 'Status': print('Success')
         self.assertEqual((self.base / 'ran').read_text().split(), scripts)
 
     def test_missing_config_or_test_target_fails_before_ssm(self):
-        for extra in ({'DEPLOY_CONFIG_FILE': ''}, {'INSTANCES_INPUT': ''}, {'TEST_BUCKET': ''}, {'TEST_REGION': ''}):
+        for extra in ({'DEPLOY_CONFIG_FILE': ''}, {'SIGNER_ROLE': 'burn', 'DEPLOY_CONFIG_FILE': ''},
+                      {'INSTANCES_INPUT': ''}, {'TEST_BUCKET': ''}, {'TEST_REGION': ''}):
             with self.subTest(extra=extra):
                 result = self.run_step(**extra)
                 self.assertNotEqual(result.returncode, 0)

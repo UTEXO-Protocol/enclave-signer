@@ -238,6 +238,7 @@ class ProgramTests(unittest.TestCase):
         return run_program(guard.program(7), ctx, path or [1, self.OTHER_ID, 900], {self.SLICE_ID})
 
     def test_only_a_vsock_socket_of_a_process_outside_the_slice_is_refused(self):
+        self.assertEqual(guard.AF_VSOCK, 40)
         for path, expected in (([1, self.SLICE_ID], 0), ([1, self.SLICE_ID, 77, 78], 0),
                                ([1, self.OTHER_ID, 77], -guard.EPERM), ([1], -guard.EPERM)):
             with self.subTest(path=path):
@@ -582,6 +583,7 @@ class UnitTests(unittest.TestCase):
     def test_the_enclave_units_share_a_start_lock_that_outlives_each_unit(self):
         unit = self.unit('utexo-enclave@.service')
         self.assertIn('RuntimeDirectory=utexo', unit)
+        self.assertIn('RuntimeDirectoryMode=0700', unit)
         self.assertIn('RuntimeDirectoryPreserve=yes', unit)
         for ctl in ((SYSTEMD / 'utexo-enclave-ctl.sh').read_text(), HOST.read_text()):
             self.assertIn('LOCK="${UTEXO_ENCLAVE_LOCK:-/run/utexo/enclave-start.lock}"', ctl)
@@ -780,13 +782,8 @@ base = pathlib.Path(os.environ['TEST_BASE'])
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 with (base / 'calls.jsonl').open('a') as out:
     out.write(json.dumps([name, args]) + '\\n')
-# FAIL names a call that fails after FAIL_SKIP calls of it pass.
 if ' '.join([name] + args) == os.environ.get('FAIL'):
-    seen = base / 'fail-seen'
-    count = int(seen.read_text()) if seen.exists() else 0
-    seen.write_text(str(count + 1))
-    if count >= int(os.environ.get('FAIL_SKIP', '0')):
-        sys.exit(3)
+    sys.exit(3)
 users_file = base / 'users.json'
 users = json.loads(users_file.read_text())
 def gid_of(group):
@@ -803,16 +800,18 @@ elif name == 'id':
         primary = entry[2] if isinstance(entry, list) and len(entry) > 2 else 999
         print(' '.join([str(primary)] + [str(gid_of(g)) for g, m in users['groups'].items() if args[1] in m]))
 elif name == 'getent':
-    kind, key = args
+    kind = args[0]
+    key = args[1] if len(args) == 2 else None
     if kind == 'group' and key in users['groups']:
         print(f"{key}:x:{gid_of(key)}:{','.join(users['groups'][key])}")
-    elif kind == 'passwd' and key in users['passwd']:
+    elif kind == 'passwd' and (key is None or key in users['passwd']):
         # A shell, or [shell, uid, gid] or [shell, uid, gid, home]. The default home is
         # in the fake root, like the paths of the script.
-        entry = users['passwd'][key]
-        entry = [entry] if isinstance(entry, str) else entry
-        shell, uid, gid, home = list(entry) + [999, 999, f'{base}/root/var/lib/{key}'][len(entry) - 1:]
-        print(f"{key}:x:{uid}:{gid}::{home}:{shell}")
+        for user in users['passwd'] if key is None else [key]:
+            entry = users['passwd'][user]
+            entry = [entry] if isinstance(entry, str) else entry
+            shell, uid, gid, home = list(entry) + [999, 999, f'{base}/root/var/lib/{user}'][len(entry) - 1:]
+            print(f"{user}:x:{uid}:{gid}::{home}:{shell}")
     else:
         sys.exit(2)
 elif name == 'groupadd':
@@ -1092,19 +1091,19 @@ users_file.write_text(json.dumps(users))
                                   if tool not in ('id', 'uname', 'systemd-run')] if self.calls.exists() else [], [])
 
     def test_a_failed_account_or_group_lookup_stops_the_script(self):
-        for call, skip, message in (
-                ('getent group ne', '1', 'cannot read group ne'),
-                ('getent passwd ubuntu', '0', 'cannot read the account ubuntu'),
+        for call, message in (
+                ('getent passwd', 'cannot read account primary groups'),
+                ('getent passwd ubuntu', 'cannot read the account ubuntu'),
                 # A lookup that fails is not a name that does not exist.
-                ('getent group ne', '0', 'cannot read group ne'),
-                ('getent passwd utexo', '0', 'cannot read the account utexo')):
-            with self.subTest(call=call, skip=skip):
+                ('getent group ne', 'cannot read group ne'),
+                ('getent passwd utexo', 'cannot read the account utexo')):
+            with self.subTest(call=call):
                 self.setUp()
-                result = self.run_prep(FAIL=call, FAIL_SKIP=skip)
+                result = self.run_prep(FAIL=call)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout)
                 self.assertEqual(self.calls_of('usermod') + self.calls_of('gpasswd'), [])
-                if call in ('getent group ne', 'getent passwd utexo') and skip == '0':
+                if call != 'getent passwd ubuntu':
                     self.assertEqual(self.calls_of('groupadd') + self.calls_of('useradd'), [])
 
     def test_utexo_joins_ne_only_after_ubuntu_has_left_it(self):
@@ -1129,6 +1128,22 @@ users_file.write_text(json.dumps(users))
                       'nitro-cli, but it also has alice.', result.stdout)
         self.assertEqual(self.calls_of('groupadd') + self.calls_of('useradd') + self.calls_of('install')
                          + self.calls_of('usermod') + self.calls_of('gpasswd'), [])
+
+    def test_a_primary_ne_member_or_a_utexo_login_shell_is_refused_before_any_change(self):
+        for user, gid, shell, message in (
+                ('alice', 765, '/bin/bash', 'also has alice'),
+                ('ubuntu', 765, '/bin/bash', 'also has ubuntu'),
+                ('utexo', 999, '/bin/bash', 'must use the nologin shell')):
+            with self.subTest(user=user):
+                self.setUp()
+                users = json.loads(self.users.read_text())
+                users['gids']['ne'] = 765
+                users['passwd'][user] = [shell, 1001, gid]
+                self.users.write_text(json.dumps(users))
+                result = self.run_prep()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stdout)
+                self.assertEqual(self.ordered_calls('groupadd', 'useradd', 'install', 'gpasswd', 'usermod'), [])
 
     def root_metrics_unit(self):
         """A reporter unit that runs the reporter as root."""

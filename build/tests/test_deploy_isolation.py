@@ -40,12 +40,18 @@ class DeployIsolationTests(unittest.TestCase):
         (self.base / 'run').mkdir()
         self.pool = self.base / 'allocator.yaml'
         self.pool.write_text('---\nmemory_mib: 12288\ncpu_count: 6\n')
+        self.cpu_pool = self.base / 'ne_cpus'
+        self.cpu_pool.write_text('1-3,5-7\n')
+        self.siblings = self.base / 'thread_siblings_list'
+        self.siblings.write_text('0,4\n')
         self.pages = self.base / 'pages/hugepages-1048576kB'
         self.pages.mkdir(parents=True)
         (self.pages / 'nr_hugepages').write_text('12\n')
         self.state = self.base / 'state.json'
         self.state.write_text(json.dumps({'enclaves': [], 'parents': []}))
         self.calls = self.base / 'calls.jsonl'
+        self.nitro_device = self.base / 'nitro_enclaves'
+        self.nitro_device.symlink_to('/dev/null')
         self.source = self.base / 'source'
         self.source.mkdir()
         self.script = self.base / 'deploy-host.sh'
@@ -55,6 +61,9 @@ class DeployIsolationTests(unittest.TestCase):
         self.script.write_text(HOST.read_text()
                                .replace('/usr/local/lib/utexo/vsock-guard', f'{self.bin}/vsock-guard')
                                .replace('/run/utexo-deploy.lock', f'{self.base}/run/utexo-deploy.lock')
+                               .replace('/dev/nitro_enclaves', str(self.nitro_device))
+                               .replace('/sys/module/nitro_enclaves/parameters/ne_cpus', str(self.cpu_pool))
+                               .replace('/sys/devices/system/cpu/cpu0/topology/thread_siblings_list', str(self.siblings))
                                .replace('/etc/', f'{self.etc}/')
                                .replace('/usr/local/', f'{self.local}/')
                                .replace('st.st_uid != 0', f'st.st_uid != {os.getuid()}'))
@@ -173,6 +182,8 @@ elif name == 'nitro-cli':
         print(json.dumps(state['enclaves'] + state.get('stuck', []) + bad))
 elif name == 'systemctl':
     if args[0] == 'is-active':
+        if args[-1].startswith('utexo-parent@'):
+            sys.exit(0 if int(args[-1].split('@')[1]) in state['parents'] else 3)
         # The first PROXY_UP_CALLS checks find the proxies running.
         count = root / 'is-active.count'
         seen = int(count.read_text()) if count.exists() else 0
@@ -185,7 +196,10 @@ elif name == 'systemctl':
         cid = int(unit.split('@')[1].removesuffix('.service'))
         up = (cid in state['parents'] if unit.startswith('utexo-parent@')
               else any(e['EnclaveCID'] == cid for e in state['enclaves']))
-        print('active' if up else 'inactive')
+        if args[2] == 'MainPID':
+            print(1000 + cid if up else 0)
+        else:
+            print('active' if up else 'inactive')
         sys.exit(0)
     for unit in args[1:]:
         if '@' not in unit: continue
@@ -214,6 +228,7 @@ elif name == 'systemctl':
                 cfg = config(cid)
                 pcr = json.loads(pathlib.Path(cfg['PCR_FILE']).read_text())['PCR0']
                 entry = {'EnclaveName': f'enclave-{cid}', 'EnclaveID': f'i-fixture-enc{cid}', 'EnclaveCID': cid,
+                         'NumberOfCPUs': int(cfg['ENCLAVE_CPU_COUNT']),
                          'State': os.environ.get('TARGET_STATE', 'RUNNING'),
                          'Measurements': {'PCR0': os.environ.get('TARGET_PCR', pcr)}}
                 count = int(os.environ.get('TARGET_COUNT', '1'))
@@ -227,7 +242,10 @@ elif name == 'pkill':
 elif name == 'ss':
     for cid in state['parents']:
         for base in (50051, 50061):
-            print(f'LISTEN 0 128 127.0.0.1:{base + (cid - 16) // 2} 0.0.0.0:*')
+            port = base + (cid - 16) // 2
+            pid = 1000 + cid if str(port) != os.environ.get('FOREIGN_PORT') else 9999
+            owner = f' users:(("parent",pid={pid},fd=7))' if any('p' in flag for flag in args) else ''
+            print(f'LISTEN 0 128 127.0.0.1:{port} 0.0.0.0:*{owner}')
 ''')
         stub.chmod(0o755)
         for name in ('runuser', 'aws', 'install', 'nitro-cli', 'systemctl', 'systemd-run', 'flock',
@@ -304,7 +322,7 @@ elif name == 'ss':
             p.write_text('legacy peer configuration\n')
         self.state.write_text(json.dumps({
             'enclaves': [{'EnclaveName': 'enclave-20', 'EnclaveID': 'i-fixture-enc20', 'EnclaveCID': 20,
-                          'State': 'RUNNING',
+                          'State': 'RUNNING', 'NumberOfCPUs': 2,
                           'Measurements': {'PCR0': 'legacy-peer-pcr'}}],
             'parents': [20]}))
         self.assert_success(self.deploy(16, 'mint'))
@@ -427,9 +445,9 @@ elif name == 'ss':
         self.assertIn('GRPC_REQUEST_TIMEOUT_SECS=120\n', parent)
         self.assertIn('GRPC_MAX_CONCURRENT_SIGN=4\n', parent)
 
-    def test_invalid_parent_timeout_fails_before_host_changes(self):
+    def test_invalid_resource_counts_fail_before_host_changes(self):
         before = self.snapshots()
-        for name in ('GRPC_REQUEST_TIMEOUT_SECS', 'GRPC_MAX_CONCURRENT_SIGN'):
+        for name in ('ENCLAVE_CPU_COUNT', 'GRPC_REQUEST_TIMEOUT_SECS', 'GRPC_MAX_CONCURRENT_SIGN'):
             for value in ('', '0', '0335', '-1', '1.5', '335s', '10000000',
                           '335\nGRPC_HOST=0.0.0.0'):
                 with self.subTest(name=name, value=value):
@@ -438,6 +456,21 @@ elif name == 'ss':
                     self.assertIn(f'{name} must be', result.stderr)
                     self.assertEqual(self.snapshots(), before)
                     self.assertFalse(self.calls.exists())
+
+    def test_redeployment_can_reuse_its_cores_but_keeps_the_cores_of_its_peers(self):
+        self.assert_success(self.deploy(16))
+        self.assert_success(self.deploy(18, ENCLAVE_CPU_COUNT='4'))
+        self.assert_success(self.deploy(18, ENCLAVE_CPU_COUNT='4'))
+        state = self.state.read_bytes()
+        for count in ('3', '6'):
+            self.calls.write_text('')
+            result = self.deploy(18, ENCLAVE_CPU_COUNT=count)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('whole cores (2 vCPUs per core) and fit the 4 vCPUs', result.stderr)
+            self.assertFalse(any(name == 'systemctl' and args[0] == 'stop' for name, args in self.calls_made()))
+            self.assertEqual(self.state.read_bytes(), state)
+        self.siblings.write_text('0\n')
+        self.assert_success(self.deploy(18, ENCLAVE_CPU_COUNT='3'))
 
     def test_invalid_target_never_starts_its_parent_or_stops_a_peer(self):
         self.assert_success(self.deploy(16, 'mint'))
@@ -674,11 +707,16 @@ elif name == 'ss':
         unreadable.chmod(0)
         empty = self.base / 'empty-path'
         empty.write_text('')
+        bad_path = self.base / 'bad-path'
+        bad_path.write_text('provider-secret')
         cases = [({'EVM_RPC_TLS_CA_DER_FILE': str(self.base / 'absent.der')}, 'utexo cannot read EVM_RPC_TLS_CA_DER_FILE'),
-                 ({'EVM_RPC_PATH_FILE': str(empty)}, 'must name a file that is not empty and that utexo can read'),
-                 ({'EVM_RPC_PATH_FILE': str(unreadable)}, 'must name a file that is not empty and that utexo can read')]
+                 ({'EVM_RPC_TLS_CA_DER_FILE': ''}, 'EVM_RPC_TLS_CA_DER_FILE is required'),
+                 ({'EVM_RPC_TLS_CA_DER_FILE': str(empty)}, 'EVM_RPC_TLS_CA_DER_FILE is empty'),
+                 ({'EVM_RPC_PATH_FILE': str(bad_path)}, 'valid absolute ASCII RPC path'),
+                 ({'EVM_RPC_PATH_FILE': str(empty)}, 'valid absolute ASCII RPC path'),
+                 ({'EVM_RPC_PATH_FILE': str(unreadable)}, 'utexo cannot read EVM_RPC_PATH_FILE')]
         for settings, message in cases:
-            if os.geteuid() == 0 and settings.get('EVM_RPC_PATH_FILE'):
+            if os.geteuid() == 0 and settings.get('EVM_RPC_PATH_FILE') == str(unreadable):
                 continue
             with self.subTest(settings=settings):
                 env = self.etc_files()
@@ -686,6 +724,7 @@ elif name == 'ss':
                 result = self.deploy(18, 'burn', sha='b' * 40, **settings)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(message, result.stdout + result.stderr)
+                self.assertNotIn('provider-secret', result.stdout + result.stderr)
                 self.assertFalse([args for name, args in self.calls_made()
                                   if name == 'systemctl' and args[0] in ('stop', 'restart')])
                 self.assertFalse([name for name, _ in self.calls_made() if name in ('udevadm', 'systemd-tmpfiles')])
@@ -693,6 +732,24 @@ elif name == 'ss':
                 self.assertEqual(self.etc_files(), env)
                 self.assertEqual(sorted(control.glob('release-*')), release)
                 self.assertEqual([p for p in self.base.rglob('.*.??????')], [])
+
+    def test_missing_or_invalid_proxy_config_preserves_the_running_enclave(self):
+        self.assert_success(self.deploy(18))
+        state = self.state.read_bytes()
+        config = self.etc / 'nitro_enclaves/vsock-proxy-evmrpc.env'
+        for value, expected in ((None, 'EVM_RPC_HOST'), ('EVM_RPC_HOST=\nEVM_RPC_TLS_PORT=443\n', 'EVM_RPC_HOST'),
+                                ('EVM_RPC_HOST=rpc.test\n', 'EVM_RPC_TLS_PORT'),
+                                ('EVM_RPC_HOST=rpc.test\nEVM_RPC_TLS_PORT=65536\n', 'EVM_RPC_TLS_PORT')):
+            if value is None:
+                config.unlink()
+            else:
+                config.write_text(value)
+            self.calls.write_text('')
+            result = self.deploy(18)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(expected, result.stdout + result.stderr)
+            self.assertFalse(any(name == 'systemctl' and args[0] == 'stop' for name, args in self.calls_made()))
+            self.assertEqual(self.state.read_bytes(), state)
 
     def test_the_proxies_are_checked_before_any_change_and_before_the_enclave_stops(self):
         (self.etc / 'nitro_enclaves/vsock-proxy-evmrpc.env').write_text(
@@ -774,12 +831,29 @@ elif name == 'ss':
                 self.assertEqual(list((self.local / 'lib/utexo/18').glob('release-*')), [])
                 self.assertNotIn(['daemon-reload'], [args for name, args in self.calls_made() if name == 'systemctl'])
 
-    def test_a_parent_that_does_not_listen_fails_the_deploy_and_keeps_the_old_release(self):
+    def test_parent_must_own_both_listeners_before_the_old_release_is_removed(self):
         self.assert_success(self.deploy(18, 'burn'))
         old = Path(self.config(18)['RELEASE_DIR'])
-        result = self.deploy(18, 'burn', sha='b' * 40, PARENT_DOWN='1')
+        for settings in ({'PARENT_DOWN': '1'}, {'FOREIGN_PORT': '50052'}, {'FOREIGN_PORT': '50062'}):
+            with self.subTest(settings=settings):
+                result = self.deploy(18, 'burn', sha='b' * 40, **settings)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('utexo-parent@18 must be active and listen on TCP ports 50052 and 50062',
+                              result.stdout + result.stderr)
+                self.assertTrue(old.is_dir())
+
+    def test_unusable_nitro_device_preserves_the_running_release(self):
+        self.assert_success(self.deploy(18))
+        old = Path(self.config(18)['RELEASE_DIR'])
+        state = self.state.read_bytes()
+        self.calls.write_text('')
+        self.nitro_device.unlink()
+        self.nitro_device.mkdir()  # Exists and is readable but cannot be opened read-write.
+        result = self.deploy(18, sha='b' * 40)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('parents NOT listening on: 50052 50062', result.stdout + result.stderr)
+        self.assertIn('utexo cannot open', result.stdout + result.stderr)
+        self.assertFalse(any(name == 'systemctl' and args[0] == 'stop' for name, args in self.calls_made()))
+        self.assertEqual(self.state.read_bytes(), state)
         self.assertTrue(old.is_dir())
 
     def test_the_switch_waits_for_the_nitro_inventory(self):

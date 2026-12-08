@@ -5,12 +5,12 @@
 # Start one enclave on CID 16 and Parent port 50051 by default.
 # Set ENCLAVE_CID=18, 20 or 24 to deploy one of the other supported CIDs.
 #
-# Optional chain endpoints, set on each enclave at start:
+# Chain endpoints, set on each enclave at start:
 #   EVM_RPC_TLS_CA_DER_FILE=<CA in DER>
-#   EVM_RPC_PATH_FILE=<restricted file with a private RPC path, for example /v2/<key>>
+#   EVM_RPC_PATH_FILE=<optional restricted file with a private RPC path, for example /v2/<key>>
 # The EVM RPC host and port come from host-prep-evmrpc.sh.
 # The release keeps a copy of each file. The private RPC path can hold a provider
-# API key, so only root and the service user can read its copy. A deploy without
+# API key, so its copy has owner root, group utexo and mode 0640. A deploy without
 # EVM_RPC_PATH_FILE keeps the path of the current release. To use the path /,
 # pass a file that holds /.
 # Each parent reads Bitcoin headers from HEADER_ELECTRUM_URL, passed through as
@@ -120,11 +120,11 @@ SIGNER_ROLE="${SIGNER_ROLE:?SIGNER_ROLE required (mint or burn)}"
 case "$SIGNER_ROLE" in mint|burn) ;; *) echo "SIGNER_ROLE must be mint or burn" >&2; exit 1 ;; esac
 # build-eif publishes one S3 subpath per signer role.
 SRC="s3://$BUCKET/eif/$GIT_SHA/rgb-$SIGNER_ROLE"
-ENCLAVE_CPU_COUNT="${ENCLAVE_CPU_COUNT:-2}"
+ENCLAVE_CPU_COUNT="${ENCLAVE_CPU_COUNT-2}"
 ENCLAVE_MEMORY="${ENCLAVE_MEMORY:-4096}"
 GRPC_REQUEST_TIMEOUT_SECS="${GRPC_REQUEST_TIMEOUT_SECS-120}"
 GRPC_MAX_CONCURRENT_SIGN="${GRPC_MAX_CONCURRENT_SIGN-8}"
-for name in GRPC_REQUEST_TIMEOUT_SECS GRPC_MAX_CONCURRENT_SIGN; do
+for name in ENCLAVE_CPU_COUNT GRPC_REQUEST_TIMEOUT_SECS GRPC_MAX_CONCURRENT_SIGN; do
   case "${!name}" in
     ''|0*|*[!0-9]*|????????*) echo "$name must be a positive whole number with at most 7 digits and no leading zero" >&2; exit 1 ;;
   esac
@@ -345,10 +345,6 @@ for CID in "${CIDS[@]}"; do
   done
 done
 
-# The enclave unit reads the EVM RPC host from the env file of host-prep-evmrpc.sh.
-EVM_RPC_HOST=$(sed -n 's/^EVM_RPC_HOST=//p' /etc/nitro_enclaves/vsock-proxy-evmrpc.env 2>/dev/null | tail -n 1) \
-  || EVM_RPC_HOST=
-
 # One deploy at a time on this host, from the check of the Mint broker below to
 # the check of the started parent: a Mint deploy of another CID could otherwise
 # take the broker too. Only root can open the lock file.
@@ -395,8 +391,19 @@ fi
 # checks them. Check them before any change, and again just before the running
 # enclave stops.
 require_proxies(){
-  local proxy
-  for proxy in ${EVM_RPC_HOST:+vsock-proxy-evmrpc.service} ${KMS_REGION:+vsock-proxy-kms.service}; do
+  local proxy host port label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+  local config=/etc/nitro_enclaves/vsock-proxy-evmrpc.env
+  # host-prep-evmrpc.sh writes plain KEY=value lines. Read the same last
+  # assignment as the enclave unit, without executing the file as root.
+  host=$(sed -n 's/^EVM_RPC_HOST=//p' "$config" | tail -n 1) &&
+    [[ ${#host} -le 253 && "$host" =~ ^$label(\.$label)*$ && ! ${host##*.} =~ ^[0-9]+$ ]] || {
+    log "FATAL: provision a valid EVM_RPC_HOST with host-prep-evmrpc.sh"; return 1
+  }
+  port=$(sed -n 's/^EVM_RPC_TLS_PORT=//p' "$config" | tail -n 1) &&
+    [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || {
+    log "FATAL: EVM_RPC_TLS_PORT must be 1-65535 in $config"; return 1
+  }
+  for proxy in vsock-proxy-evmrpc.service ${KMS_REGION:+vsock-proxy-kms.service}; do
     systemctl is-active --quiet "$proxy" || { log "FATAL: CID $ENCLAVE_CID needs $proxy, which does not run"; return 1; }
   done
 }
@@ -465,13 +472,13 @@ install -d /etc/utexo
 # release with its EVM RPC CA and private path. The parent starts only while its
 # env and the enclave env name the same release.
 # utexo reads each RPC input: root reads no path that the service user controls.
-if [ -n "$EVM_RPC_TLS_CA_DER_FILE" ]; then
-  runuser -u utexo -- cat -- "$EVM_RPC_TLS_CA_DER_FILE" > "$REL/evm-rpc-ca.der" 8<&- || {
-    log "FATAL: utexo cannot read EVM_RPC_TLS_CA_DER_FILE"; exit 1
-  }
-  chmod 0644 "$REL/evm-rpc-ca.der"
-  EVM_RPC_TLS_CA_DER_FILE=$REL/evm-rpc-ca.der
-fi
+[ -n "$EVM_RPC_TLS_CA_DER_FILE" ] || { log "FATAL: EVM_RPC_TLS_CA_DER_FILE is required"; exit 1; }
+runuser -u utexo -- cat -- "$EVM_RPC_TLS_CA_DER_FILE" > "$REL/evm-rpc-ca.der" 8<&- || {
+  log "FATAL: utexo cannot read EVM_RPC_TLS_CA_DER_FILE"; exit 1
+}
+[ -s "$REL/evm-rpc-ca.der" ] || { log "FATAL: EVM_RPC_TLS_CA_DER_FILE is empty"; exit 1; }
+chmod 0644 "$REL/evm-rpc-ca.der"
+EVM_RPC_TLS_CA_DER_FILE=$REL/evm-rpc-ca.der
 if [ -z "$EVM_RPC_PATH_FILE" ] && [ -e "/etc/utexo/enclave-$ENCLAVE_CID.env" ]; then
   EVM_RPC_PATH_FILE=$(sed -n 's/^EVM_RPC_PATH_FILE=//p' "/etc/utexo/enclave-$ENCLAVE_CID.env" | tail -n 1)
   if [ -n "$EVM_RPC_PATH_FILE" ]; then
@@ -483,10 +490,22 @@ fi
 # The private path can hold a provider API key: utexo reads its copy through its
 # group and cannot change it.
 if [ -n "$EVM_RPC_PATH_FILE" ]; then
-  (umask 077; runuser -u utexo -- cat -- "$EVM_RPC_PATH_FILE" > "$REL/evm-rpc-path" 8<&-) \
-    && [ -s "$REL/evm-rpc-path" ] || {
-    log "FATAL: EVM_RPC_PATH_FILE must name a file that is not empty and that utexo can read"; exit 1
-  }
+  # Match the release CLI's read_rpc_path. The contents never enter argv or logs.
+  (umask 077
+   runuser -u utexo -- python3 -I - "$EVM_RPC_PATH_FILE" > "$REL/evm-rpc-path" 8<&- <<'PYPATH'
+import re, sys
+try:
+    with open(sys.argv[1], 'rb') as file:
+        raw = file.read(2051)
+except OSError:
+    sys.exit('utexo cannot read EVM_RPC_PATH_FILE')
+path = raw.rstrip(b'\r\n')
+if (len(raw) > 2050 or len(path) > 2048 or not re.fullmatch(rb'/[A-Za-z0-9/._~-]*', path)
+        or path.startswith(b'//') or any(part in (b'.', b'..') for part in path.split(b'/'))):
+    sys.exit('EVM_RPC_PATH_FILE must contain a valid absolute ASCII RPC path (docs/configuration.md)')
+sys.stdout.buffer.write(raw)
+PYPATH
+  )
   chown root:utexo "$REL/evm-rpc-path"
   chmod 0640 "$REL/evm-rpc-path"
   EVM_RPC_PATH_FILE=$REL/evm-rpc-path
@@ -507,7 +526,8 @@ d /run/nitro_enclaves 0770 root ne -
 EOF
 
 # apply udev + tmpfiles now (so this run doesn't depend on a reboot).
-udevadm control --reload && udevadm trigger --subsystem-match=misc 2>/dev/null || true
+udevadm control --reload
+udevadm trigger --settle --subsystem-match=misc --sysname-match=nitro_enclaves
 systemd-tmpfiles --create /etc/tmpfiles.d/10-nitro-enclaves.conf || true
 
 stage 0644 "/etc/utexo/enclave-$ENCLAVE_CID.env" <<EOF
@@ -980,6 +1000,7 @@ ExecStart=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh start %i
 ExecStopPost=/usr/local/lib/utexo/%i/utexo-enclave-ctl.sh stop %i
 # /run/utexo holds the start lock of all enclave units until reboot.
 RuntimeDirectory=utexo
+RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 # nitro-cli writes its sockets and its log.
 ReadWritePaths=/run/nitro_enclaves -/var/log/nitro_enclaves
@@ -1032,10 +1053,31 @@ EOF
 # The installed controller can select by name alone. Check the mapping before
 # asking that unit to stop. Use the staged controller until activate installs it.
 describe_target(){ runuser -u utexo -- "$1" describe "$ENCLAVE_CID" 8<&-; }
+as_unit python3 -c 'import os; os.close(os.open("/dev/nitro_enclaves", os.O_RDWR))' || {
+  log "FATAL: utexo cannot open /dev/nitro_enclaves for reading and writing"
+  exit 1
+}
 describe_target "$STAGED_ENCLAVE_CTL" > /dev/null || {
   log "FATAL: cannot identify the enclave for CID $ENCLAVE_CID before the stop"
   exit 1
 }
+# Stopping this CID releases its CPUs. The other enclaves keep theirs.
+runuser -u utexo -- nitro-cli describe-enclaves 8<&- | python3 -I -c '
+import json, pathlib, sys
+def cpu_count(path):
+    cpus = set()
+    for item in pathlib.Path(path).read_text().replace(",", " ").split():
+        first, _, last = item.partition("-")
+        cpus.update(range(int(first), int(last or first) + 1))
+    return len(cpus)
+requested, cid = map(int, sys.argv[1:])
+pool = cpu_count("/sys/module/nitro_enclaves/parameters/ne_cpus")
+siblings = cpu_count("/sys/devices/system/cpu/cpu0/topology/thread_siblings_list")
+peers = [e["NumberOfCPUs"] for e in json.load(sys.stdin) if e["EnclaveCID"] != cid]
+if not all(type(n) is int and n > 0 for n in peers):
+    sys.exit("Cannot read peer CPU counts from Nitro inventory")
+if not siblings or requested % siblings or requested > pool - sum(peers):
+    sys.exit(f"ENCLAVE_CPU_COUNT must use whole cores ({siblings} vCPUs per core) and fit the {pool - sum(peers)} vCPUs available for this CID")' "$ENCLAVE_CPU_COUNT" "$ENCLAVE_CID"
 # A proxy can stop while the artifacts download. Check the proxies again just
 # before the running enclave stops and loses its keys.
 require_proxies || exit 1
@@ -1101,22 +1143,27 @@ else:
     print(f"OK: CID {cid} RUNNING with matching PCR0")
 PYVERIFY
 
-# --- 7. start parents via systemd ------------------------------------------
-for CID in "${CIDS[@]}"; do
-  systemctl restart "utexo-parent@$CID"
-done
+# --- 7. start the selected parent via systemd -------------------------------
+parent_unit="utexo-parent@$ENCLAVE_CID"
+systemctl restart "$parent_unit"
 sleep 4
-# Require ALL expected ports to be listening
-# (a single surviving parent must not make a partial cluster look healthy).
-# Health ports too: a parent without its health endpoint would leave the next
-# rolling deploy polling a dead port. Liveness only - readiness stays false
-# until init/clone bootstraps identity.
-WANT_PORTS=(); for CID in "${CIDS[@]}"; do WANT_PORTS+=("${PORT[$CID]}" "${HPORT[$CID]}"); done
-# With no listener, grep fails: the check below then names every port.
-LISTEN="$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -oE '[0-9]+$' | sort -u)" || true
-miss=(); for p in "${WANT_PORTS[@]}"; do printf '%s\n' "$LISTEN" | grep -qx "$p" || miss+=("$p"); done
-[ "${#miss[@]}" -eq 0 ] || { log "parents NOT listening on: ${miss[*]} (want ${WANT_PORTS[*]})"; exit 1; }
-log "all parent ports listening: ${WANT_PORTS[*]}"
+# Readiness waits for init/clone. Both TCP listeners must already belong to
+# the Parent process that systemd runs for this CID.
+grpc="${PORT[$ENCLAVE_CID]}"
+health="${HPORT[$ENCLAVE_CID]}"
+listeners=$(ss -H -ltnp)
+pid=$(systemctl show -P MainPID "$parent_unit")
+if ! systemctl is-active --quiet "$parent_unit" || ! [[ "$pid" =~ ^[1-9][0-9]*$ ]] ||
+   ! awk -v owner="\",pid=$pid,fd=" -v grpc="$grpc" -v health="$health" '
+      $1 == "LISTEN" && index($0, owner) {
+        if ($4 ~ (":" grpc "$")) grpc_up = 1
+        if ($4 ~ (":" health "$")) health_up = 1
+      }
+      END { exit !(grpc_up && health_up) }' <<< "$listeners"; then
+  log "FATAL: $parent_unit must be active and listen on TCP ports $grpc and $health"
+  exit 1
+fi
+log "$parent_unit listens on TCP ports $grpc and $health"
 
 # The units run the new release: the older releases of this CID go.
 for old in "$CONTROL_DIR"/release-*; do

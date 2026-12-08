@@ -96,7 +96,9 @@ environment and writes them to `/etc/utexo/enclave-<CID>.env`. `utexo` reads
 the two files, and the deploy writes their copies in the release directory.
 `EVM_RPC_HOST` and `EVM_RPC_TLS_PORT` come from
 `/etc/nitro_enclaves/vsock-proxy-evmrpc.env`, which
-`deploy/host-prep-evmrpc.sh` writes.
+`deploy/host-prep-evmrpc.sh` writes. Before stopping a CID, the deploy
+checks that the host and port are valid, the staged CA file is nonempty
+and the staged RPC path meets the rules below.
 
 | CLI flag / variable | Build | Description |
 |---------------------|-------|-------------|

@@ -912,7 +912,7 @@ class DeployRpcPathTests(unittest.TestCase):
         self.assertEqual((self.release / 'evm-rpc-path').stat().st_mode & 0o777, 0o640)
         calls = self.calls.read_text()
         self.assertIn(f'runuser -u utexo -- cat -- {ca}', calls)
-        self.assertIn(f'runuser -u utexo -- cat -- {path}', calls)
+        self.assertIn(f'runuser -u utexo -- python3 -I - {path}', calls)
         self.assertIn(f'chown root:utexo {self.release}/evm-rpc-path', calls)
 
     def test_a_deploy_without_the_path_keeps_the_path_of_the_release_that_runs(self):
@@ -920,11 +920,10 @@ class DeployRpcPathTests(unittest.TestCase):
         kept.write_text('/v2/key\n')
         ca.write_bytes(b'der fixture')
         self.env_file.write_text(f'EVM_RPC_TLS_CA_DER_FILE={ca}\nEVM_RPC_PATH_FILE={kept}\n')
-        result = self.run_step()
+        result = self.run_step(str(ca))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f'reusing {kept}', result.stderr)
-        # The CA comes only from EVM_RPC_TLS_CA_DER_FILE.
-        self.assertEqual(result.stdout, f'|{self.release}/evm-rpc-path')
+        self.assertEqual(result.stdout, f'{self.release}/evm-rpc-ca.der|{self.release}/evm-rpc-path')
         self.assertEqual((self.release / 'evm-rpc-path').read_text(), '/v2/key\n')
 
     def test_files_that_utexo_cannot_read_are_refused(self):
@@ -932,13 +931,32 @@ class DeployRpcPathTests(unittest.TestCase):
         ca.write_bytes(b'der fixture')
         empty.write_text('')
         for ca_file, path, message in (
+                ('', '', 'EVM_RPC_TLS_CA_DER_FILE is required'),
+                (str(empty), '', 'EVM_RPC_TLS_CA_DER_FILE is empty'),
                 (str(self.base / 'absent.der'), '', 'utexo cannot read EVM_RPC_TLS_CA_DER_FILE'),
-                (str(ca), str(self.base / 'absent'), 'must name a file that is not empty and that utexo can read'),
-                (str(ca), str(empty), 'must name a file that is not empty and that utexo can read')):
+                (str(ca), str(self.base / 'absent'), 'utexo cannot read EVM_RPC_PATH_FILE'),
+                (str(ca), str(empty), 'valid absolute ASCII RPC path')):
             with self.subTest(ca=ca_file, path=path):
                 result = self.run_step(ca_file, path)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(message, result.stdout)
+                self.assertIn(message, result.stdout + result.stderr)
+
+    def test_staged_path_matches_the_cli_byte_and_syntax_limits(self):
+        ca, path = self.base / 'ca.der', self.base / 'rpc-path'
+        ca.write_bytes(b'der fixture')
+        longest = b'/' + b'k' * 2047
+        for value in (b'/\n', b'/a-z_1.0~/token\r\n', longest + b'\r\n'):
+            path.write_bytes(value)
+            result = self.run_step(str(ca), str(path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for value in (b'secret', b'//secret', b'/secret/..', b'/./secret', b'/x?secret',
+                      b'/secret#fragment', b'/s%65cret', b'/secret\0', b'/secret\xff',
+                      longest + b'x', longest + b'\n\n\n'):
+            path.write_bytes(value)
+            result = self.run_step(str(ca), str(path))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('EVM_RPC_PATH_FILE', result.stderr)
+            self.assertNotIn('secret', result.stdout + result.stderr)
 
 
 if __name__ == '__main__':
