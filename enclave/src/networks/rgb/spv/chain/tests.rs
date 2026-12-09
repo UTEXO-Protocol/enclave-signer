@@ -230,6 +230,84 @@ fn reorg_rejected_when_alt_chain_is_equal_length() {
     assert_eq!(chain.tip_height(), original_height);
 }
 
+/// Regtest headers on `prev_hash` with these `bits`, one per entry. Returns
+/// the raw headers.
+fn regtest_headers_with_bits(prev_hash: [u8; 32], prev_time: u32, bits: &[u32]) -> Vec<Vec<u8>> {
+    let mut prev = bitcoin::BlockHash::from_raw_hash(
+        bitcoin::hashes::sha256d::Hash::from_byte_array(prev_hash),
+    );
+    bits.iter()
+        .zip(1..)
+        .map(|(&bits, i)| {
+            let header = Header {
+                version: bitcoin::block::Version::ONE,
+                prev_blockhash: prev,
+                merkle_root: bitcoin::TxMerkleNode::all_zeros(),
+                time: prev_time + i,
+                bits: bitcoin::CompactTarget::from_consensus(bits),
+                nonce: 0xb175,
+            };
+            prev = header.block_hash();
+            serialize(&header)
+        })
+        .collect()
+}
+
+/// A network that checks no proof of work (regtest, both Signets) does not
+/// check `nBits` either, so the parent chooses it. `nBits` of zero is a zero
+/// target, whose work is `U256::MAX`: two such headers in the range a reorg
+/// compares overflow the sum of their work. The overflow panics where debug
+/// assertions are on, and wraps in a release build, where the comparison
+/// then judges the wrong totals. A reorg over such headers, or of such
+/// headers, must be refused or decided without overflow, and leave the
+/// chain as it was when refused.
+#[test]
+fn a_reorg_over_headers_of_maximum_work_does_not_overflow() {
+    const ZERO_TARGET: u32 = 0;
+    const REGTEST_BITS: u32 = 0x207fffff;
+
+    // The displaced range holds the headers of maximum work, then the batch
+    // does.
+    let cases: [(&[u32], &[u32]); 2] = [
+        (&[ZERO_TARGET; 2], &[REGTEST_BITS; 3]),
+        (&[REGTEST_BITS; 2], &[ZERO_TARGET; 2]),
+    ];
+    for (existing, batch) in cases {
+        let (mut chain, _) = synthetic_regtest_setup();
+        let checkpoint = chain.checkpoint().hash;
+        let start = 1_700_000_000;
+        // A fix may refuse the headers of maximum work already here.
+        if chain
+            .submit_headers(
+                101,
+                &regtest_headers_with_bits(checkpoint, start, existing),
+                NOW,
+            )
+            .is_err()
+        {
+            assert_eq!(chain.tip_height(), 100, "a refused batch changed the chain");
+            continue;
+        }
+        let tip = (chain.tip_height(), chain.tip_hash());
+
+        let fork = regtest_headers_with_bits(checkpoint, start + 100, batch);
+        match chain.submit_headers(101, &fork, NOW) {
+            Ok(outcome) => {
+                // Only a batch of more work than the displaced range may win.
+                assert!(
+                    batch.contains(&ZERO_TARGET),
+                    "a batch of less work replaced headers of maximum work: {outcome:?}"
+                );
+            }
+            Err(_) => assert_eq!(
+                (chain.tip_height(), chain.tip_hash()),
+                tip,
+                "a refused reorg changed the chain"
+            ),
+        }
+    }
+}
+
 #[test]
 fn reorg_too_deep_rejected() {
     let (mut chain, _) = synthetic_regtest_setup();
