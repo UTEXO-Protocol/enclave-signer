@@ -96,8 +96,8 @@ flowchart TD
   `sourceBurnTxId` to the burn OpId, amount and recipient to the burn
   globals `burnedAsset` and `burnReason`, `settlementData` to the deposit
   ids derived from the mint ancestry.
-- LayerZero route: the recipient is the LayerZero `recipient`. Only a V1
-  burn can use it: its record binds `dstEid` and `destinationChainId`.
+- LayerZero route: the recipient is the LayerZero `recipient`. The record
+  binds `dstEid` and `destinationChainId`.
 - Step 1 from rgb-lib's load of the file to the verdict runs in the
   validator child of the burn signer. The enclave answers each resolver
   question, keeps its own error when it refuses one, and checks the verdict

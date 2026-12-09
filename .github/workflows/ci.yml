@@ -147,10 +147,8 @@ jobs:
           log = re.sub(r'\x1b\[[0-9;]*m', '', pathlib.Path('parent-tests.log').read_text())
           cases = """
           grpc_direct_burn_returns_a_signature_for_the_forwarded_intent
-          grpc_legacy_direct_burn_signs_without_a_destination_record
           grpc_layerzero_burn_preserves_the_original_recipient_bytes
-          grpc_legacy_burn_rejects_a_destination_record
-          grpc_legacy_burn_rejects_the_layerzero_route
+          grpc_burn_to_a_left_padded_address_is_refused
           grpc_versioned_burn_requires_a_destination_record
           grpc_burn_rejects_an_unknown_destination_record_version
           grpc_burn_rejects_changed_destination_record_bytes

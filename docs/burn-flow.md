@@ -14,8 +14,8 @@ difference. Either can contain an error.
 
 1. The user burns RGB units on Bitcoin.
 2. The burn records how many units it destroys (`burnedAsset`) and which
-   destination gets the tokens (`burnReason`: an EVM address, or the hash of a
-   destination record, see [burn-destination.md](burn-destination.md)).
+   destination gets the tokens (`burnReason`: the hash of a destination
+   record, see [burn-destination.md](burn-destination.md)).
 3. The burn signer checks the burn.
 4. The burn signer signs an EIP-712 release for `MultisigProxy`.
 5. `MultisigProxy` needs M of N such signatures. Then the Bridge contract
@@ -391,8 +391,8 @@ Both routes (`fundsOut` and `lzFundsOut`), in this order:
   must be one of the pairs set at launch. Another pair is refused, and so is
   every pair when no pair is set. The attested policy does not commit the pairs.
 
-Only a V1 burn can leave through LayerZero, because only V1 names a chain.
-The burn does not name `minAmountLD`: it is checked against the request only
+The record's `dstEid` picks the route: zero is a direct release, any other
+value a LayerZero release. The burn does not name `minAmountLD`: it is checked against the request only
 (B4.8, B6.2).
 
 ### Stage 6 - Sign

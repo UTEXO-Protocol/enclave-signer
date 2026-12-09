@@ -85,7 +85,7 @@ pub struct BurnTarget {
 ///
 /// The record is required, its version must be known, and its hash must equal
 /// `reason`.
-/// A zero account is refused in each version: the last 20 bytes of the
+/// A zero account is refused: the last 20 bytes of the
 /// padded recipient, which the Bridge and a LayerZero OFT pay. The Bridge
 /// reverts a release to it. The adapter checks only the whole word, so a TRON
 /// recipient (`0x41` and 20 zero bytes) would reach the zero account.

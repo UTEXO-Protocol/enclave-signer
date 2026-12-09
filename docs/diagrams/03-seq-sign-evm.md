@@ -99,7 +99,7 @@ sequenceDiagram
     Srv->>Cx: validate_funds_out_source_burn_tx_id:<br/>calldata sourceBurnTxId == settling transition OpId (non-zero)
     Srv->>Cx: validate_funds_out_burn_recipient:<br/>burn_destination::resolve(burnReason, record)<br/>hash_v1(record) == burnReason, then<br/>destinationChainId, dstEid, recipient == record<br/>last 20 bytes of the padded recipient non-zero
     Srv->>Cx: validate_funds_out_settlement:<br/>settlementData operationIds ==<br/>BridgeFundsIn records of the verified ancestry locks,<br/>set equality, canonical, non-empty
-    Note right of Cx: LayerZero route: recipient = the LayerZero recipient.<br/>Only a V1 burn can leave via LayerZero.
+    Note right of Cx: LayerZero route: recipient = the LayerZero recipient.<br/>The record binds dstEid and destinationChainId.
     Cx-->>Srv: Ok / CrossCheck err
 
     Note over Srv,Sign: 5 — Sign
