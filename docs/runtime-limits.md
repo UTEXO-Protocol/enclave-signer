@@ -21,7 +21,8 @@ limit because it is not a safety rule (see
 ## Commands
 
 The commands use the parent CLI. Give the address of each enclave. A change
-applies to that enclave only.
+applies to that enclave only. On a host with the vsock guard, run the CLI
+through `utexo-run` ([operations.md](operations.md#vsock-access)).
 
 ```bash
 utexo-bridge-parent-cli --addr vsock://16:5000 limits show
@@ -70,7 +71,7 @@ the timeouts above the enclave first ([The parent](#the-parent)).
 
 `deploy-host.sh` and `utexo-enclave-ctl.sh` send this file at each launch, before
 `set-endpoints`. The file is optional: with no file, the launch sends nothing and
-logs nothing. The enclave unit runs as `ubuntu`, so that user must be able to read
+logs nothing. The enclave unit runs as `utexo`, so that user must be able to read
 the file. If the launch cannot read the file, or the enclave refuses it, the launch
 logs this and continues, and the enclave keeps the image values. For the bounds
 of a gas transaction an image value can be higher than the value the file asks
@@ -80,7 +81,7 @@ a limit reserved in the schema (`max_rgb_lib_ms`, `max_witness_check_cost`,
 note, and the other lines apply.
 
 Before it downloads or stops anything, `deploy-host.sh` checks the file as
-`ubuntu`. When the file, or a link at its path, exists and `ubuntu` cannot read it,
+`utexo`. When the file, or a link at its path, exists and `utexo` cannot read it,
 the deploy stops with an error. The deploy does not check the values: the enclave
 checks them at launch.
 

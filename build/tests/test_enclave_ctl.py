@@ -1,4 +1,5 @@
 """Enclave control and host deploy script regressions with stub tools. No test starts an enclave."""
+import json
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ SHARED_BLOCKS = {
     'start and check': re.compile(r'  start\|check\)\n.*?\n      exit 0\n    fi\n', re.S),
     'free pages': re.compile(r'    # Refuse with one clear message, not five failed attempts.*?\n    fi\n', re.S),
     'send limits': re.compile(r'# Send the limits of the operator\..*?\nsend_limits\(\) \{\n.*?\n\}\n', re.S),
+    'proxies': re.compile(r'# The proxies that this enclave uses must run\..*?\nrequire_proxies\(\) \{\n.*?\n\}\n', re.S),
 }
 
 
@@ -35,7 +37,7 @@ def bash_expands_empty_arrays():
 def embedded_ctl():
     """The copy of the control script that deploy-host.sh installs on the host."""
     match = re.search(
-        r"cat > \"\$CONTROL_DIR/utexo-enclave-ctl\.sh\" <<'EOF'\n(.*?)\nEOF\n", HOST.read_text(), re.S)
+        r"stage 0755 \"\$CONTROL_DIR/utexo-enclave-ctl\.sh\" <<'EOF'\n(.*?)\nEOF\n", HOST.read_text(), re.S)
     assert match, 'embedded control script not found in deploy-host.sh'
     return match.group(1) + '\n'
 
@@ -46,8 +48,15 @@ class EnclaveCtlTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.calls = self.base / 'nitro-cli.calls'
+        # The two copies of the control script, with the releases of the CIDs in
+        # the test directory.
+        self.standalone = self.base / 'utexo-enclave-ctl.sh'
         self.embedded = self.base / 'embedded-ctl.sh'
-        self.embedded.write_text(embedded_ctl())
+        for script, body in ((self.standalone, CTL.read_text()), (self.embedded, embedded_ctl())):
+            script.write_text(body.replace('/usr/local/lib/utexo/', f'{self.base}/lib/utexo/'))
+        self.release = self.base / 'lib/utexo/16/release-0123456789ab-mint.Q1w2E3'
+        self.release.mkdir(parents=True)
+        (self.release / 'utexo-bridge-parent-cli').symlink_to(self.base / 'utexo-bridge-parent-cli')
         self.pool = self.base / 'allocator.yaml'
         self.pages = self.base / 'hugepages'
         self.env_file = self.base / 'enclave.env'
@@ -56,8 +65,9 @@ class EnclaveCtlTests(unittest.TestCase):
         self.write_pages(gib=12)
         self.env = dict(
             PATH=f'{self.base}:{os.environ["PATH"]}',
-            EIF='/dev/null', PCR_FILE='PCR.json', IMAGE_ENV='IMAGE-ENV.json',
-            SIGNER_ROLE='mint', CLI=str(self.base / 'utexo-bridge-parent-cli'),
+            RELEASE_DIR=str(self.release), EIF=str(self.release / 'utexo-bridge-enclave.eif'),
+            PCR_FILE=str(self.release / 'PCR.json'), IMAGE_ENV=str(self.release / 'IMAGE-ENV.json'),
+            SIGNER_ROLE='mint', CLI=str(self.release / 'utexo-bridge-parent-cli'),
             UTEXO_ENCLAVE_LOCK=str(self.base / 'start.lock'), CALLS=str(self.calls),
             NITRO_ALLOCATOR_CONFIG=str(self.pool), NITRO_HUGEPAGES_DIR=str(self.pages),
             # Never read the unit env file of the machine that runs the tests.
@@ -80,6 +90,22 @@ if 'health' in sys.argv:
 ''')
         # flock and GNU timeout are not on every developer machine.
         self.stub('flock', '')
+        # systemctl reports every unit as active, except the units in INACTIVE and
+        # in the file INACTIVE_FILE.
+        self.stub('systemctl', '''
+import os, sys
+inactive = os.environ.get('INACTIVE', '').split()
+if os.path.exists(os.environ.get('INACTIVE_FILE', '')):
+    inactive += open(os.environ['INACTIVE_FILE']).read().split()
+sys.exit(3 if sys.argv[-1] in inactive else 0)
+''')
+        # deploy-host.sh needs the service user in group ne and the vsock guard of
+        # host-prep-vsock.sh.
+        self.stub('getent', "print('ne:x:986:utexo')\n")
+        self.stub('vsock-guard', '')
+        self.host = self.base / 'deploy-host.sh'
+        self.host.write_text(HOST.read_text()
+                             .replace('/usr/local/lib/utexo/vsock-guard', str(self.base / 'vsock-guard')))
         self.stub('timeout', '''
 import os, sys
 args = sys.argv[1:]
@@ -136,7 +162,7 @@ os.execvp(args[0], args)
             ENCLAVE_LIMITS_FILE=str(self.base / 'absent' / 'enclave-limits.conf'),
         )
         env.update(extra)
-        return subprocess.run(['bash', str(HOST)], env=env, capture_output=True, text=True,
+        return subprocess.run(['bash', str(self.host)], env=env, capture_output=True, text=True,
                               timeout=300)
 
     def assert_refused(self, result, text):
@@ -145,7 +171,7 @@ os.execvp(args[0], args)
         self.assertFalse(self.calls.exists(), 'nitro-cli ran')
 
     def scripts(self):
-        return (CTL, self.embedded)
+        return (self.standalone, self.embedded)
 
     def test_too_little_memory_is_refused_before_run_enclave(self):
         for script in self.scripts():
@@ -189,6 +215,180 @@ os.execvp(args[0], args)
                     calls = self.calls.read_text()
                     self.assertIn('run-enclave', calls)
                     self.assertIn(f'--memory {expected} --enclave-cid 16', calls)
+
+    def test_start_refuses_while_a_proxy_that_the_enclave_uses_does_not_run(self):
+        if not bash_expands_empty_arrays():
+            self.skipTest('bash 4.4 or later is needed for the start path')
+        for extra, proxy in (({'EVM_RPC_HOST': 'rpc.example.test'}, 'vsock-proxy-evmrpc.service'),
+                             ({'KMS_REGION': 'eu-central-1'}, 'vsock-proxy-kms.service')):
+            for script in self.scripts():
+                with self.subTest(script=script.name, proxy=proxy):
+                    result = self.run_ctl(script, '4096', INACTIVE=proxy, **extra)
+                    self.assert_refused(result, f'CID 16 needs {proxy}, which does not run')
+
+    def test_start_goes_on_while_the_proxies_that_the_enclave_uses_run(self):
+        if not bash_expands_empty_arrays():
+            self.skipTest('bash 4.4 or later is needed for the start path')
+        for script in self.scripts():
+            with self.subTest(script=script.name):
+                if self.calls.exists():
+                    self.calls.unlink()
+                # A proxy that this enclave does not use may be down.
+                result = self.run_ctl(script, '4096', EVM_RPC_HOST='rpc.example.test',
+                                      INACTIVE='vsock-proxy-kms.service')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('run-enclave', self.calls.read_text())
+
+    def test_start_checks_the_proxies_again_after_the_wait_for_the_lock(self):
+        if not bash_expands_empty_arrays():
+            self.skipTest('bash 4.4 or later is needed for the start path')
+        down = self.base / 'inactive'
+        # The proxy stops while start waits for the lock.
+        self.stub('flock', f"open({str(down)!r}, 'w').write('vsock-proxy-evmrpc.service')\n")
+        for script in self.scripts():
+            with self.subTest(script=script.name):
+                down.unlink(missing_ok=True)
+                result = self.run_ctl(script, '4096', EVM_RPC_HOST='rpc.example.test',
+                                      INACTIVE_FILE=str(down))
+                self.assert_refused(result, 'CID 16 needs vsock-proxy-evmrpc.service, which does not run')
+
+    def test_start_checks_the_proxies_before_each_launch_attempt(self):
+        if not bash_expands_empty_arrays():
+            self.skipTest('bash 4.4 or later is needed for the start path')
+        down = self.base / 'inactive'
+        # The first launch fails, and the proxy stops meanwhile.
+        self.stub('nitro-cli', f'''
+import os, sys
+with open(os.environ['CALLS'], 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\\n')
+if 'describe-enclaves' in sys.argv:
+    print('[]')
+if 'run-enclave' in sys.argv:
+    open({str(down)!r}, 'w').write('vsock-proxy-evmrpc.service')
+    sys.exit(1)
+''')
+        self.stub('sleep', '')
+        for script in self.scripts():
+            with self.subTest(script=script.name):
+                down.unlink(missing_ok=True)
+                if self.calls.exists():
+                    self.calls.unlink()
+                result = self.run_ctl(script, '4096', EVM_RPC_HOST='rpc.example.test',
+                                      INACTIVE_FILE=str(down))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('CID 16 needs vsock-proxy-evmrpc.service, which does not run', result.stderr)
+                self.assertEqual(self.calls.read_text().count('run-enclave'), 1)
+
+    def test_start_runs_only_the_files_of_a_release_of_its_cid(self):
+        if not bash_expands_empty_arrays():
+            self.skipTest('bash 4.4 or later is needed for the start path')
+
+        def files(release):
+            return dict(RELEASE_DIR=str(release), EIF=str(release / 'utexo-bridge-enclave.eif'),
+                        CLI=str(release / 'utexo-bridge-parent-cli'), PCR_FILE=str(release / 'PCR.json'),
+                        IMAGE_ENV=str(release / 'IMAGE-ENV.json'))
+        for case, extra in (
+                ('no release', {'RELEASE_DIR': ''}),
+                ('a release of another CID', files(self.base / 'lib/utexo/18/release-0123456789ab-mint.Q1w2E3')),
+                ('a directory in the release', files(self.release / 'release-x')),
+                ('files in the cluster dir', {'EIF': str(self.base / 'cluster/utexo-bridge-enclave.eif'),
+                                              'CLI': str(self.base / 'cluster/utexo-bridge-parent-cli')}),
+                ('a CLI outside the release', {'CLI': str(self.base / 'cluster/utexo-bridge-parent-cli')}),
+                ('manifests outside the release', {'PCR_FILE': str(self.base / 'PCR.json')}),
+                ('an image env outside the release', {'IMAGE_ENV': str(self.base / 'IMAGE-ENV.json')}),
+                ('an RPC CA outside the release', {'EVM_RPC_TLS_CA_DER_FILE': '/etc/utexo/evm-rpc-ca-16.der'}),
+                ('an RPC path outside the release', {'EVM_RPC_PATH_FILE': '/etc/utexo/evm-rpc-path-16'})):
+            for script in self.scripts():
+                with self.subTest(case=case, script=script.name):
+                    result = self.run_ctl(script, '4096', **extra)
+                    self.assert_refused(result, 'CID 16 runs only the files of a release that deploy-host.sh installed')
+
+    def inventory_stub(self):
+        # nitro-cli lists the enclaves of the file INVENTORY, or fails with LIST_FAILS,
+        # and terminate-enclave removes one.
+        self.stub('nitro-cli', '''
+import json, os, sys
+with open(os.environ['CALLS'], 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\\n')
+path = os.environ['INVENTORY']
+if 'describe-enclaves' in sys.argv:
+    if os.environ.get('LIST_FAILS') == '1': sys.exit(1)
+    print(open(path).read())
+elif 'terminate-enclave' in sys.argv:
+    gone = sys.argv[sys.argv.index('--enclave-id') + 1]
+    if os.environ.get('KEEP_RUNNING'):
+        sys.exit(0)
+    entries = json.load(open(path))
+    open(path, 'w').write(json.dumps([e for e in entries if e.get('EnclaveID') != gone]))
+''')
+        return self.base / 'inventory.json'
+
+    def test_stop_terminates_only_the_enclave_of_its_name_and_cid(self):
+        inventory = self.inventory_stub()
+        others = [{'EnclaveName': 'enclave-18', 'EnclaveCID': 18, 'EnclaveID': 'i-peer'},
+                  {'EnclaveName': 'worker', 'EnclaveCID': 20, 'EnclaveID': 'i-worker'}]
+        for script in self.scripts():
+            with self.subTest(script=script.name):
+                inventory.write_text(json.dumps(others + [{'EnclaveName': 'enclave-16', 'EnclaveCID': 16,
+                                                           'EnclaveID': 'i-ours'}]))
+                self.calls.unlink(missing_ok=True)
+                result = self.run_ctl(script, None, 'stop', INVENTORY=str(inventory))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual([line for line in self.calls.read_text().splitlines() if 'terminate' in line],
+                                 ['terminate-enclave --enclave-id i-ours'])
+                self.assertEqual(json.loads(inventory.read_text()), others)
+
+    def test_stop_and_start_fail_without_a_complete_inventory(self):
+        inventory = self.inventory_stub()
+        ours = {'EnclaveName': 'enclave-16', 'EnclaveCID': 16, 'EnclaveID': 'i-ours'}
+        peer = {'EnclaveName': 'enclave-18', 'EnclaveCID': 18, 'EnclaveID': 'i-peer'}
+        for case, entries, extra in (
+                ('a listing that fails', [], {'LIST_FAILS': '1'}),
+                ('invalid JSON', '[', {}),
+                ('non-JSON number', json.dumps([dict(ours, MemoryMiB=float('nan'))]), {}),
+                ('not a list', ours, {}),
+                ('a repeated field', '[{"EnclaveName":"peer","EnclaveName":"enclave-16","EnclaveCID":16,"EnclaveID":"i-ours"}]', {}),
+                ('no CID', [{'EnclaveName': 'enclave-16', 'EnclaveID': 'i-ours'}], {}),
+                ('a string CID', [dict(ours, EnclaveCID='16')], {}),
+                ('a boolean CID', [dict(ours, EnclaveCID=True)], {}),
+                ('a reserved CID', [ours, dict(peer, EnclaveCID=3)], {}),
+                ('name at a different CID', [dict(ours, EnclaveCID=18)], {}),
+                ('different name at the CID', [dict(ours, EnclaveName='worker')], {}),
+                ('no name', [dict(ours, EnclaveName=None)], {}),
+                ('empty ID', [dict(ours, EnclaveID='')], {}),
+                ('invalid ID', [dict(ours, EnclaveID=None)], {}),
+                ('repeated record', [ours, ours], {}),
+                ('shared enclave ID', [ours, dict(peer, EnclaveID=ours['EnclaveID'])], {}),
+                ('shared name', [ours, peer, dict(peer, EnclaveCID=24, EnclaveID='i-another')], {}),
+                ('shared CID', [ours, peer, dict(peer, EnclaveName='another', EnclaveID='i-another')], {})):
+            for script in self.scripts():
+                for action in ('stop', 'start'):
+                    with self.subTest(case=case, script=script.name, action=action):
+                        if action == 'start' and not bash_expands_empty_arrays():
+                            continue
+                        inventory.write_text(entries if isinstance(entries, str) else json.dumps(entries))
+                        self.calls.unlink(missing_ok=True)
+                        result = self.run_ctl(script, '4096' if action == 'start' else None, action,
+                                              INVENTORY=str(inventory), **extra)
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn('cannot list the enclaves for CID 16', result.stderr)
+                        calls = self.calls.read_text()
+                        self.assertNotIn('terminate-enclave', calls)
+                        self.assertNotIn('run-enclave', calls)
+
+    def test_start_waits_for_the_stale_enclave_to_stop(self):
+        if not bash_expands_empty_arrays():
+            self.skipTest('bash 4.4 or later is needed for the start path')
+        inventory = self.inventory_stub()
+        inventory.write_text(json.dumps([{'EnclaveName': 'enclave-16', 'EnclaveCID': 16, 'EnclaveID': 'i-ours'}]))
+        for script in self.scripts():
+            with self.subTest(script=script.name):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_ctl(script, '4096', INVENTORY=str(inventory), KEEP_RUNNING='1')
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('enclave CID 16 still running after terminate', result.stderr)
+                self.assertIn('terminate-enclave --enclave-id i-ours', self.calls.read_text())
+                self.assertNotIn('run-enclave', self.calls.read_text())
 
     def test_start_needs_only_free_pages_for_its_own_enclave(self):
         # At boot a pool that is short for every enclave still starts the ones
@@ -286,7 +486,7 @@ if 'limits' in sys.argv and {refuse!r}:
         # gives `start` the values of that file.
         if not bash_expands_empty_arrays():
             self.skipTest('bash 4.4 or later is needed for the start path')
-        heredoc = re.search(r'cat > "/etc/utexo/enclave-\$ENCLAVE_CID\.env" <<EOF\n(.*?\nEOF\n)',
+        heredoc = re.search(r'stage 0644 "/etc/utexo/enclave-\$ENCLAVE_CID\.env" <<EOF\n(.*?\nEOF\n)',
                             HOST.read_text(), re.S)
         self.assertTrue(heredoc, 'enclave.env heredoc not found in deploy-host.sh')
         limits = self.base / 'operator-limits.conf'
@@ -509,7 +709,7 @@ if 'limits' in sys.argv and {refuse!r}:
     def test_check_reads_the_file_that_deploy_host_writes(self):
         # bash expands the heredoc of deploy-host.sh as on a host. The values
         # are paths, an ARN, an address and numbers. Some are empty.
-        heredoc = re.search(r'cat > "/etc/utexo/enclave-\$ENCLAVE_CID\.env" <<EOF\n(.*?\nEOF\n)',
+        heredoc = re.search(r'stage 0644 "/etc/utexo/enclave-\$ENCLAVE_CID\.env" <<EOF\n(.*?\nEOF\n)',
                             HOST.read_text(), re.S)
         self.assertTrue(heredoc, 'enclave.env heredoc not found in deploy-host.sh')
         self.write_pool(24576)
@@ -524,10 +724,11 @@ if 'limits' in sys.argv and {refuse!r}:
             LZ_ROUTES='137:30109,1:30101')
         for empty in (False, True):
             values = dict(
-                EIF='/home/ubuntu/cluster/utexo-bridge-enclave.eif', ENCLAVE_CPU_COUNT='2',
-                ENCLAVE_MEMORY='8192', NITRO_ALLOCATOR_CONFIG=str(self.pool),
-                NITRO_HUGEPAGES_DIR=str(self.pages), ENCLAVE_DEBUG_MODE='0',
-                DIR='/home/ubuntu/cluster', SIGNER_ROLE='mint',
+                REL='/usr/local/lib/utexo/16/release-0123456789ab-mint.Q1w2E3',
+                EIF='/usr/local/lib/utexo/16/release-0123456789ab-mint.Q1w2E3/utexo-bridge-enclave.eif',
+                ENCLAVE_CPU_COUNT='2', ENCLAVE_MEMORY='8192', NITRO_ALLOCATOR_CONFIG=str(self.pool),
+                NITRO_HUGEPAGES_DIR=str(self.pages), ENCLAVE_DEBUG_MODE='0', SIGNER_ROLE='mint',
+                EVM_RPC_HOST='rpc.example.test', EVM_RPC_TLS_PORT='443',
                 ENCLAVE_LIMITS_FILE='/etc/utexo/enclave-limits.conf',
                 **{key: '' if empty else value for key, value in optional.items()})
             subprocess.run(['bash', '-c', 'set -eu\nCIDS=(16)\ncat > "$OUT" <<EOF\n'
@@ -597,10 +798,10 @@ if 'limits' in sys.argv and {refuse!r}:
         self.write_pages(gib=4)
         result = self.run_host(GRPC_HOST='10.0.0.1', PARENT_TLS_DIR=str(self.base / 'tls'))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('provision readable mTLS file', result.stdout + result.stderr)
+        self.assertIn('provision mTLS file', result.stdout + result.stderr)
         self.assertFalse(self.calls.exists(), 'nitro-cli ran')
 
-    def test_deploy_host_checks_the_limits_file_as_ubuntu_before_any_change(self):
+    def test_deploy_host_checks_the_limits_file_as_utexo_before_any_change(self):
         for path in ('enclave-limits.conf', "/etc/utexo/it's.conf", '/etc/utexo/a b.conf'):
             with self.subTest(path=path):
                 self.assert_refused(self.run_host(ENCLAVE_LIMITS_FILE=path),
@@ -609,15 +810,16 @@ if 'limits' in sys.argv and {refuse!r}:
         # bash 3 does not have.
         if not bash_expands_empty_arrays():
             return
-        # su runs the command as the user that runs the tests, and records the call.
-        su_calls = self.base / 'su.calls'
-        self.stub('su', f'''
+        # systemd-run runs the command as the user that runs the tests, and records
+        # the call.
+        unit_calls = self.base / 'systemd-run.calls'
+        self.stub('systemd-run', f'''
 import os, sys
 args = sys.argv[1:]
-with open({str(su_calls)!r}, 'a') as f:
+with open({str(unit_calls)!r}, 'a') as f:
     f.write(' '.join(args) + '\\n')
-shell = args[args.index('-s') + 1]
-os.execv(shell, [shell, '-c', args[args.index('-c') + 1]])
+command = args[args.index('--') + 1:]
+os.execvp(command[0], command)
 ''')
         host = dict(GRPC_HOST='10.0.0.1', PARENT_TLS_DIR=str(self.base / 'tls'))
         # A link to no file counts as a file. Root reads a file of mode 0.
@@ -631,11 +833,12 @@ os.execv(shell, [shell, '-c', args[args.index('-c') + 1]])
                 result = self.run_host(ENCLAVE_LIMITS_FILE=str(path), **host)
                 output = result.stdout + result.stderr
                 self.assertEqual(result.returncode, 1, output)
-                self.assertIn(f'user ubuntu cannot read {path}', output)
+                self.assertIn(f'user utexo cannot read {path}', output)
                 self.assertNotIn('mTLS', output)
-                self.assertIn(f"-s /bin/sh ubuntu -c test -r '{path}'", su_calls.read_text())
+                self.assertIn('--property=User=utexo --property=PrivateTmp=yes --property=ProtectHome=yes '
+                              f'-- /bin/sh -c test -r "$1" check {path}', unit_calls.read_text())
                 self.assertFalse(self.calls.exists(), 'nitro-cli ran')
-        # With no file, or with a file that ubuntu can read, the script goes on
+        # With no file, or with a file that utexo can read, the script goes on
         # to the mTLS files, the next check.
         readable = self.base / 'readable-limits.conf'
         readable.write_text('evm_rpc_timeout_secs=21\n')
@@ -644,7 +847,7 @@ os.execv(shell, [shell, '-c', args[args.index('-c') + 1]])
                 result = self.run_host(ENCLAVE_LIMITS_FILE=str(path), **host)
                 output = result.stdout + result.stderr
                 self.assertEqual(result.returncode, 1, output)
-                self.assertIn('provision readable mTLS file', output)
+                self.assertIn('provision mTLS file', output)
                 self.assertNotIn('cannot read', output)
                 self.assertFalse(self.calls.exists(), 'nitro-cli ran')
 
@@ -667,53 +870,93 @@ os.execv(shell, [shell, '-c', args[args.index('-c') + 1]])
 
 
 class DeployRpcPathTests(unittest.TestCase):
-    """deploy-host.sh gives the private RPC path file to the service user."""
+    """deploy-host.sh copies the EVM RPC CA and private path into the release, as utexo reads them."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='deploy-rpc-path-')
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
-        self.copy = self.base / 'evm-rpc-path'
-        self.calls = self.base / 'install.log'
+        self.release = self.base / 'release'
+        self.release.mkdir()
+        self.calls = self.base / 'calls.log'
         (self.base / 'bin').mkdir()
-        stub = self.base / 'bin' / 'install'
-        # Records the call and copies the file. The real command needs root.
-        stub.write_text('#!/bin/sh\n'
-                        'echo "$@" >> "$INSTALL_LOG"\n'
-                        'for last; do :; done\n'
-                        'eval "source=\\${$(($# - 1))}"\n'
-                        'cp "$source" "$last"\n')
-        stub.chmod(0o755)
+        # Switching the service identity and changing ownership need root.
+        for name, body in (('runuser', 'echo "runuser $*" >> "$CALLS"\nshift 3\nexec "$@"\n'),
+                           ('chown', 'echo "chown $*" >> "$CALLS"\n')):
+            (self.base / 'bin' / name).write_text('#!/bin/sh\n' + body)
+            (self.base / 'bin' / name).chmod(0o755)
+        self.env_file = self.base / 'enclave-16.env'
 
-    def run_step(self, value):
-        step = re.search(r'# The private RPC path can hold a provider API key, so only.*?\n'
-                         r'  EVM_RPC_PATH_FILE=\$RPC_PATH_COPY\nfi\n',
+    def run_step(self, ca='', path=''):
+        step = re.search(r'# utexo reads each RPC input:.*?\n(?=\n# udev: give the `ne` group)',
                          HOST.read_text(), re.S)
-        self.assertTrue(step, 'install step not found in deploy-host.sh')
-        script = step.group(0)
-        result = subprocess.run(
-            ['bash', '-c', f'set -euo pipefail\n{script}printf %s "$EVM_RPC_PATH_FILE"'],
-            env=dict(EVM_RPC_PATH_FILE=value, RPC_PATH_COPY=str(self.copy), ENCLAVE_CID='16', INSTALL_LOG=str(self.calls),
-                     PATH=f"{self.base / 'bin'}:{os.environ['PATH']}"),
-            capture_output=True, text=True, check=True)
-        return result.stdout
+        self.assertTrue(step, 'RPC step not found in deploy-host.sh')
+        script = step.group(0).replace('/etc/utexo/', f'{self.base}/')
+        return subprocess.run(
+            ['bash', '-c', 'set -euo pipefail\nlog(){ echo "$*"; }\n' + script
+             + 'printf "%s|%s" "$EVM_RPC_TLS_CA_DER_FILE" "$EVM_RPC_PATH_FILE"'],
+            env=dict(EVM_RPC_TLS_CA_DER_FILE=ca, EVM_RPC_PATH_FILE=path, REL=str(self.release),
+                     ENCLAVE_CID='16', CALLS=str(self.calls), PATH=f"{self.base / 'bin'}:{os.environ['PATH']}"),
+            capture_output=True, text=True)
 
-    def test_a_new_file_reaches_only_the_service_user(self):
-        source = self.base / 'source'
-        source.write_text('/v2/key\n')
-        self.assertEqual(self.run_step(str(source)), str(self.copy))
-        self.assertEqual(self.copy.read_text(), '/v2/key\n')
-        self.assertIn('-m 0600 -o ubuntu -g ubuntu', self.calls.read_text())
+    def test_the_files_go_into_the_release_for_the_service_user(self):
+        ca, path = self.base / 'ca.der', self.base / 'path'
+        ca.write_bytes(b'der fixture')
+        path.write_text('/v2/key\n')
+        result = self.run_step(str(ca), str(path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f'{self.release}/evm-rpc-ca.der|{self.release}/evm-rpc-path')
+        self.assertEqual((self.release / 'evm-rpc-ca.der').read_bytes(), b'der fixture')
+        self.assertEqual((self.release / 'evm-rpc-ca.der').stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self.release / 'evm-rpc-path').read_text(), '/v2/key\n')
+        self.assertEqual((self.release / 'evm-rpc-path').stat().st_mode & 0o777, 0o640)
+        calls = self.calls.read_text()
+        self.assertIn(f'runuser -u utexo -- cat -- {ca}', calls)
+        self.assertIn(f'runuser -u utexo -- python3 -I - {path}', calls)
+        self.assertIn(f'chown root:utexo {self.release}/evm-rpc-path', calls)
 
-    def test_a_deploy_without_the_variable_keeps_the_copy(self):
-        self.copy.write_text('/v2/key\n')
-        self.assertEqual(self.run_step(''), str(self.copy))
-        self.assertFalse(self.calls.exists())
+    def test_a_deploy_without_the_path_keeps_the_path_of_the_release_that_runs(self):
+        kept, ca = self.base / 'old-release-path', self.base / 'old-release-ca.der'
+        kept.write_text('/v2/key\n')
+        ca.write_bytes(b'der fixture')
+        self.env_file.write_text(f'EVM_RPC_TLS_CA_DER_FILE={ca}\nEVM_RPC_PATH_FILE={kept}\n')
+        result = self.run_step(str(ca))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'reusing {kept}', result.stderr)
+        self.assertEqual(result.stdout, f'{self.release}/evm-rpc-ca.der|{self.release}/evm-rpc-path')
+        self.assertEqual((self.release / 'evm-rpc-path').read_text(), '/v2/key\n')
 
-    def test_the_copy_is_not_installed_over_itself(self):
-        self.copy.write_text('/v2/key\n')
-        self.assertEqual(self.run_step(str(self.copy)), str(self.copy))
-        self.assertFalse(self.calls.exists())
+    def test_files_that_utexo_cannot_read_are_refused(self):
+        ca, empty = self.base / 'ca.der', self.base / 'empty'
+        ca.write_bytes(b'der fixture')
+        empty.write_text('')
+        for ca_file, path, message in (
+                ('', '', 'EVM_RPC_TLS_CA_DER_FILE is required'),
+                (str(empty), '', 'EVM_RPC_TLS_CA_DER_FILE is empty'),
+                (str(self.base / 'absent.der'), '', 'utexo cannot read EVM_RPC_TLS_CA_DER_FILE'),
+                (str(ca), str(self.base / 'absent'), 'utexo cannot read EVM_RPC_PATH_FILE'),
+                (str(ca), str(empty), 'valid absolute ASCII RPC path')):
+            with self.subTest(ca=ca_file, path=path):
+                result = self.run_step(ca_file, path)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stdout + result.stderr)
+
+    def test_staged_path_matches_the_cli_byte_and_syntax_limits(self):
+        ca, path = self.base / 'ca.der', self.base / 'rpc-path'
+        ca.write_bytes(b'der fixture')
+        longest = b'/' + b'k' * 2047
+        for value in (b'/\n', b'/a-z_1.0~/token\r\n', longest + b'\r\n'):
+            path.write_bytes(value)
+            result = self.run_step(str(ca), str(path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for value in (b'secret', b'//secret', b'/secret/..', b'/./secret', b'/x?secret',
+                      b'/secret#fragment', b'/s%65cret', b'/secret\0', b'/secret\xff',
+                      longest + b'x', longest + b'\n\n\n'):
+            path.write_bytes(value)
+            result = self.run_step(str(ca), str(path))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('EVM_RPC_PATH_FILE', result.stderr)
+            self.assertNotIn('secret', result.stdout + result.stderr)
 
 
 if __name__ == '__main__':

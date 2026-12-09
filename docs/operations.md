@@ -48,6 +48,8 @@ GRPC_HOST=0.0.0.0 GRPC_PORT=50051 USE_VSOCK=true ENCLAVE_VSOCK_CID=16 \
   ([kms-persistence.md](kms-persistence.md)).
 - The CLI of a Nitro host is built with the parent feature `vsock`
   ([building.md](building.md#workspaces)).
+- On a host with the vsock guard, run each of these commands through
+  `sudo utexo-run` ([Vsock access](#vsock-access)).
 
 Before an enclave takes traffic, check that a genuine request of its flow
 succeeds and that a request of the other flow is refused. Complete
@@ -64,32 +66,56 @@ the artifacts of that commit from S3.
 - It starts no host proxy. Run `deploy/host-prep-evmrpc.sh` first: it starts
   the EVM RPC proxy and writes the `EVM_RPC_HOST` and `EVM_RPC_TLS_PORT`
   that the launch sends.
-- Before the start it checks the EIF checksum and the PCR0 of the EIF file
-  against the published files. After the start it checks that the enclave of
-  the selected CID runs with that PCR0. `ENCLAVE_DEBUG_MODE=1` skips the PCR0
-  part. The check reads only the selected CID: another enclave of the host
-  can have another role or PCR0.
-- It checks its inputs before it changes a service: the TLS files of the
-  parent, the limits file, and the memory pool.
+- Root downloads the artifacts and their checksums into a new release
+  directory that only root can write. It checks the checksums of the EIF and
+  of the host binaries, and the PCR0 of the EIF file, against the published
+  files. `utexo` hashes the files that `HOST-SHA256SUMS` names.
+- Deployment and the enclave controller check the entire host's Nitro inventory.
+  A malformed identity or a duplicate name, CID or enclave ID blocks enclave
+  start, stop and deployment for every CID on that host. With a valid inventory,
+  the deploy stops the two units for the selected CID. It publishes the staged
+  environment files, controllers and units only after the units have stopped
+  and Nitro confirms that the selected enclave is absent. A failed check
+  keeps the staged release out of service.
+- After startup, the deploy checks the selected enclave's identity, state
+  and PCR0. Debug mode skips the PCR0 comparison. It matches the TCP listener
+  inodes on the gRPC and health ports to the file descriptors of this CID's
+  active Parent. A missing or foreign listener keeps the older releases.
+- It checks its inputs before it changes a service: the `utexo` user, the
+  vsock guard and the access to the Nitro device
+  ([Vsock access](#vsock-access)), the proxies that the enclave uses, the TLS
+  files of the parent and the limits file as the units see them, the working directory of
+  the parent, the RPC files, and the memory pool. Just before stopping the
+  running enclave, it opens `/dev/nitro_enclaves` read-write as `utexo`
+  and checks the proxies again.
+- One deploy runs at a time on a host. Another deploy, also one of another
+  CID, stops before it changes anything.
 - It does a cold deployment. It does not initialize keys, and it is not a
   rolling restart.
-- One run deploys one enclave. The default CID is 16; `ENCLAVE_CID=18`,
-  `20` or `24` selects another supported CID. Parent ports are 50051, 50052,
-  50053 and 50055 respectively.
+- `ENCLAVE_CID` sets the enclave's VSOCK context ID, its address on this host.
+  The default is `16`. The supported CIDs `16`, `18`, `20` and `24` use parent
+  gRPC ports `50051`, `50052`, `50053` and `50055`, respectively. `SIGNER_ROLE`
+  selects the Burn or Mint image independently of the CID.
+- `ENCLAVE_CPU_COUNT` defaults to 2 vCPUs. Request whole cores from the
+  Nitro CPU pool. A replacement can reuse its CID's vCPUs. Other running
+  enclaves keep theirs.
 
 Each CID has its own files, and a deploy changes only those:
 
 | What | Where |
 |------|-------|
-| Artifacts: the EIF, its manifests, the parent and the CLI | `<CLUSTER_DIR>/enclave-<CID>/<git_sha>/rgb-<role>/` |
+| Working directory of the parent, and the attestation bundles of `deploy/verify-identity.sh` | `<CLUSTER_DIR>/enclave-<CID>/<git_sha>/rgb-<role>/` |
 | Launch file of the enclave | `/etc/utexo/enclave-<CID>.env` |
 | Settings of the parent | `/etc/utexo/parent-<CID>.env` |
-| Copies of the EVM RPC CA and the private RPC path | `/etc/utexo/evm-rpc-ca-<CID>.der`, `/etc/utexo/evm-rpc-path-<CID>` |
 | Control scripts | `/usr/local/lib/utexo/<CID>/` |
+| Release that the units run: the EIF, its manifests, the parent, the CLI, and the copies of the EVM RPC CA and the private RPC path | `/usr/local/lib/utexo/<CID>/release-<short git_sha>-<role>.<random>/`, named by `RELEASE_DIR` in the two env files |
 | Units | `utexo-enclave@<CID>.service`, `utexo-parent@<CID>.service` |
 
-- `CLUSTER_DIR` is the artifact root. The `ubuntu` user must be able to write
-  it.
+- `CLUSTER_DIR` is the root of the working directories. The `utexo` user must
+  be able to write it. It must not be under `/home`, `/root`, `/run/user`,
+  `/tmp` or `/var/tmp`: the units do not see these directories.
+- The parent starts only while its env file and the enclave env file name
+  the same release. Run `deploy-host.sh` again when they do not.
 - The deploy stops and starts only the two units of its CID. These instance
   units take precedence over a shared template unit.
 - The deploy does not kill a process by its name. An unmanaged parent that
@@ -98,11 +124,13 @@ Each CID has its own files, and a deploy changes only those:
 A host with the shared `/etc/utexo/enclave.env` and shared template units
 moves to this layout one CID at a time. Deploy each CID with its approved
 launch inputs, and supply its CA and private RPC path again, also when they
-are in the shared files: the script copies them into the per-CID paths. The
-script leaves the shared files, templates and wrappers in place for the CIDs
-that use them. Do not remove them until every CID is deployed this way.
-Verify the identity and the readiness of each CID before it takes traffic,
-and keep the quorum that the other signers need.
+are in the shared files: the script copies them into the release directory for
+that CID. On the first deploy of each CID after `host-prep-vsock.sh`, supply
+them in files that `utexo` can read. The script leaves the shared files,
+templates and wrappers in place for the CIDs that use them. Do not remove them
+until every CID is deployed this way. Verify the identity and the readiness of
+each CID before it takes traffic, and keep the quorum that the other signers
+need.
 
 ### Memory
 
@@ -171,6 +199,171 @@ value with `ENCLAVE_DEBUG_MODE=1`. `nitro-cli describe-enclaves` must show
 the value in `MemoryMiB`, and the "memory check passed" line on the console
 must report a `total_mib` of at least the usable minimum.
 
+## Vsock access
+
+The signer host uses the Ubuntu Server 26.04.1 LTS amd64 EC2 AMI. On its
+`7.0.0-1018-aws` kernel with systemd 259, the guard loaded at boot and refused
+a vsock socket outside `utexo.slice`. Before changing
+the host, `deploy/host-prep-vsock.sh` checks that `systemd-run` accepts
+`--expand-environment=no` so `utexo-run` can pass command arguments literally.
+
+A process that can open a vsock socket on the parent instance can send every
+enclave request to the enclave
+([parent-mtls.md](parent-mtls.md#access-matrix)). On a host that
+`deploy/host-prep-vsock.sh` prepared, only the UTEXO services can open one:
+
+- The enclave, parent and metrics units run as `utexo`, a system user with no
+  login shell. The Nitro device and `/run/nitro_enclaves`, where the sockets
+  of the running enclaves are, belong to the `ne` group of nitro-cli.
+  An existing `utexo` account must use the `nologin` shell and have `utexo`
+  as its primary group. Host preparation refuses any other local account with
+  that GID as a primary or supplementary group because the group can read the
+  private RPC path. It also checks the member list of `ne` and each account's primary GID.
+  It removes `ubuntu` as a supplementary member and refuses the host if any
+  account besides `utexo` would retain access. Before
+  `utexo` joins `ne`, the script stops the metrics reporter of
+  `deploy/host-prep-metrics.sh` and makes it run as `utexo` in `utexo.slice`.
+- These units run in `utexo.slice`. A BPF LSM program, the vsock guard,
+  refuses a vsock socket with `EPERM` to every process outside that slice.
+  `utexo-vsock-guard.service` loads it at boot. The kernel must run the BPF
+  LSM: `bpf` in its `lsm=` parameter at every boot. A process keeps a vsock
+  socket that it opened before the guard, so the guard attaches only at boot.
+  When `utexo.slice` starts again, the guard unit starts before the units and
+  the `utexo-run` commands in the slice, and changes the allowed cgroup to the
+  new slice cgroup.
+- Each vsock proxy, `vsock-proxy-evmrpc.service` and
+  `vsock-proxy-kms.service`, runs in `utexo.slice` as a dynamic user of its
+  own. Another service that needs vsock must also run in `utexo.slice`, and
+  must run the guard check before it starts. The script masks and stops
+  `sshd-vsock.socket`, the SSH server on vsock that `systemd-ssh-generator`
+  can add: the guard refuses its socket.
+- The enclave, parent and proxy units refuse to start while the guard does
+  not run. A proxy unit counts as started once its process listens on the
+  vsock port that the enclave uses for it. An enclave unit starts after the
+  proxy units, and only while the proxies that it uses run. A process outside
+  the slice cannot take a proxy port, because it cannot open a vsock socket.
+  If a required proxy fails during boot, its retry does not start the failed
+  CID. Once the EVM RPC proxy (and the KMS proxy for Mint) is active and
+  listening, run `sudo systemctl start utexo-parent@16.service` for CID 16,
+  substituting the affected CID. The Parent unit starts its enclave dependency.
+  Follow [Restart and upgrade](#restart-and-upgrade) to recover and verify the
+  signing identity before returning the CID to service.
+- Users other than root can log in only after the guard check passes: a
+  drop-in runs it before `systemd-user-sessions.service`. When the guard does
+  not load at boot, `/run/nologin` stays and no vsock unit starts, so no
+  enclave or proxy runs. A background process can still create a vsock socket
+  in that boot, but finds no enclave or proxy to reach. Use SSM Run Command or
+  the serial console as root, and read `journalctl -u utexo-vsock-guard.service`.
+
+Limits:
+
+- Root can run any process in `utexo.slice`, remove the guard, or boot the
+  host without it. A user that can use `sudo`, such as `ubuntu`, is root here.
+- A process in `utexo.slice` can open any vsock connection. Every signing
+  check still runs inside the enclave.
+- The guard covers vsock sockets only. The TCP ports of the parent have their
+  own access rules ([parent-mtls.md](parent-mtls.md#access-matrix)).
+
+Prepare a host once. Each reboot stops every enclave of the host. Before the
+first reboot, make sure that each signer of the host can get its seed again: a
+mint signer through KMS, and a burn signer from a live donor on another host
+with the same PCRs and attested policy ([Restart and upgrade](#restart-and-upgrade)).
+
+Before that reboot, check that the Parent can read its mTLS files for every CID
+you plan to deploy on this host. If the `utexo` service account does not yet
+exist, create it with the same settings as host preparation:
+
+```bash
+sudo useradd --system --user-group --home-dir /var/lib/utexo --no-create-home \
+  --shell /usr/sbin/nologin utexo
+```
+
+Set the CID list and TLS directory to the values for this host. The check opens
+each file as `utexo` with the Parent's filesystem restrictions and reports the
+path of any missing, empty or unreadable file.
+
+```bash
+cids=(16 24)  # Replace with every CID planned on this host.
+sudo systemd-run --quiet --wait --pipe --collect --expand-environment=no \
+  -p User=utexo -p ProtectHome=yes -p PrivateTmp=yes -- \
+  /bin/sh -c '
+    dir=$1
+    shift
+    [ "$#" -gt 0 ] || exit 1
+    status=0
+    for cid do
+      for name in server.pem server.key client-ca.pem clients.acl; do
+        file=$dir/$cid/$name
+        if ! (test -f "$file" && test -s "$file" && : < "$file"); then
+          printf "Missing, empty or unreadable: %s\n" "$file" >&2
+          status=1
+        fi
+      done
+    done
+    exit "$status"
+  ' check "${PARENT_TLS_DIR:-/etc/utexo/tls}" "${cids[@]}"
+```
+
+If the check fails, provision the named files and grant `utexo` access through
+their parent directories. Keep the server key private. Repeat the check and
+proceed with the reboot only when it succeeds.
+
+1. When `/sys/kernel/security/lsm` has no `bpf`, add `bpf` at the end of the
+   `lsm=` kernel parameter and reboot. On this AMI, a GRUB drop-in under
+   `/etc/default/grub.d/` can append
+   `lsm=<list>,bpf` to `GRUB_CMDLINE_LINUX_DEFAULT`, then run `update-grub`.
+   For `<list>`, take the `lsm=` that the GRUB settings give, or else the
+   content of `/sys/kernel/security/lsm`.
+2. Run `bash deploy/host-prep-vsock.sh` as root. It checks the service account,
+   installs the guard, `utexo.slice`, `utexo-run` and the proxy settings, and
+   enables the guard.
+3. Reboot. The guard loads at boot, before the services start. Until the
+   reboot, a proxy that restarts does not start, and a unit that wants the
+   guard makes `utexo-vsock-guard.service` fail: the loader attaches a first
+   guard only at boot. A run of the script before the reboot accepts that
+   failure and asks for the reboot again.
+4. Run `bash deploy/host-prep-vsock.sh` again. It checks the guard and
+   restarts the running proxies.
+5. On every Stage and release-test target host, create a working directory
+   that `utexo` can enter and write. Choose an absolute path outside `/home`,
+   `/root`, `/run/user`, `/tmp` and `/var/tmp`. This example uses
+   `/var/lib/utexo/tee`.
+
+   ```bash
+   sudo -u utexo -- mkdir -p -m 0700 /var/lib/utexo/tee
+   sudo -u utexo -- sh -c 'cd /var/lib/utexo/tee && test -w .'
+   ```
+
+6. Before the first rollout, the repository owner or an administrator sets both
+   GitHub Actions variables to the base directory prepared on the hosts. The
+   deploy appends the CID, commit and signer role.
+
+   | Deployment | Variable scope | Variable | Value |
+   | --- | --- | --- | --- |
+   | Stage | Repository | `CLUSTER_DIR` | `/var/lib/utexo/tee` |
+   | Release test | `release-test` environment | `RELEASE_TEST_CLUSTER_DIR` | `/var/lib/utexo/tee` |
+
+7. For one CID at a time, run `deploy-host.sh`, initialize or clone the keys
+   ([Launch](#launch), step 7), and run `deploy/verify-identity.sh`. Go to the
+   next CID only when this one passes. On a host that reports metrics, run
+   `deploy/host-prep-metrics.sh` again after the deploys. Until then, the
+   reporter can report `EnclaveResponsive` as 0 for every CID.
+
+Run the parent CLI, `nitro-cli run-enclave` and `nitro-cli console` as root
+through `utexo-run`. It
+runs the guard check, then one command as `utexo` in `utexo.slice`, with the
+working directory, terminal and environment of the caller. The command can read
+only the files that `utexo` can read. Use the active release's `CLI` from
+`/etc/utexo/enclave-<CID>.env`, as in the [readiness check](#readiness).
+
+Run `nitro-cli describe-enclaves` and `nitro-cli terminate-enclave` as
+`utexo` too, with `sudo runuser -u utexo -- nitro-cli`: they open no vsock
+socket. Do not run nitro-cli as root: the
+`ne` group can write the log directory of nitro-cli, and nitro-cli as root
+follows a link there and makes its target writable by all users.
+`deploy/verify-identity.sh` runs as root, and runs nitro-cli and the CLI as
+`utexo` itself.
+
 ## Launch check
 
 `utexo-enclave-ctl.sh start` runs `set-endpoints` and then
@@ -231,7 +424,8 @@ other hosts. The deploy script gives the three parents the health ports
 `header_sync`:
 
 ```bash
-utexo-bridge-parent-cli --addr vsock://16:5000 health
+CLI=$(sed -n 's/^CLI=//p' /etc/utexo/enclave-16.env)
+sudo utexo-run "$CLI" --addr vsock://16:5000 health
 ```
 
 ## Lost `SetEndpoints` reply
@@ -281,7 +475,7 @@ Do not stop the last compatible burn donor during an upgrade.
 attestation against pinned PCRs fails. Use it only to read logs:
 
 ```bash
-nitro-cli console --enclave-id $(nitro-cli describe-enclaves | jq -r '.[0].EnclaveID')
-nitro-cli describe-enclaves
-nitro-cli terminate-enclave --enclave-id <id>
+sudo utexo-run nitro-cli console --enclave-id $(sudo runuser -u utexo -- nitro-cli describe-enclaves | jq -r '.[0].EnclaveID')
+sudo runuser -u utexo -- nitro-cli describe-enclaves
+sudo runuser -u utexo -- nitro-cli terminate-enclave --enclave-id <id>
 ```

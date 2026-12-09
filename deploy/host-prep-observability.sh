@@ -16,6 +16,7 @@
 #   utexo-enclave@*               -> {instance_id}/enclave   (host-side run/terminate lifecycle)
 #   nitro-enclaves-allocator      -> {instance_id}/nitro     (CPU/mem pool)
 #   vsock-proxy-*                 -> {instance_id}/nitro     (evm-rpc egress)
+#   utexo-vsock-guard             -> {instance_id}/nitro     (vsock access guard)
 #
 # ⚠️ SCOPE / TEE NOTE: this collects the HOST-SIDE `utexo-enclave@` unit (the
 # systemd wrapper that runs/terminates the enclave) + the allocator + vsock
@@ -111,7 +112,7 @@ cat > "$CWA_CONF" <<EOF
           {
             "log_group_name": "${LOG_GROUP}",
             "log_stream_name": "{instance_id}/nitro",
-            "units": ["nitro-enclaves-allocator", "vsock-proxy-*"],
+            "units": ["nitro-enclaves-allocator", "vsock-proxy-*", "utexo-vsock-guard"],
             "retention_in_days": ${RETENTION_DAYS}
           }
         ]
@@ -137,7 +138,8 @@ log "agent status:"
 # Confirm the target units actually exist on this host (so we know the selector
 # matches something). Non-fatal: a requester with fewer CIDs is still valid.
 FOUND=$(systemctl list-units --type=service --all --no-legend \
-          'utexo-parent@*' 'utexo-enclave@*' 'nitro-enclaves-allocator.service' 'vsock-proxy-*' 2>/dev/null \
+          'utexo-parent@*' 'utexo-enclave@*' 'nitro-enclaves-allocator.service' 'vsock-proxy-*' \
+          'utexo-vsock-guard.service' 2>/dev/null \
           | awk '{print $1}' | paste -sd' ' -)
 log "matched units on this host: ${FOUND:-<none — check unit names>}"
 

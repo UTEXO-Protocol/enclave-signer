@@ -323,8 +323,11 @@ signature depends on.
 - It keeps the reply of each EVM -> RGB sign and answers a retry of the same
   request from it ([mint-flow.md](mint-flow.md), section 6).
 
-Any process on the parent instance can also reach the enclave directly over
-vsock. So every signing check runs inside the enclave.
+A process on the parent instance can also reach the enclave directly over
+vsock. The vsock guard of a prepared host allows this only to the processes in
+`utexo.slice`, and root can start any process there
+([operations.md](operations.md#vsock-access)). So every signing check runs
+inside the enclave.
 
 ### Launch values
 

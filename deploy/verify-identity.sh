@@ -25,7 +25,7 @@
 # Self-contained; no infra identifiers baked in — pass them via env.
 #
 # Usage (run as root):
-#   CLUSTER_DIR=<dir-with-utexo-bridge-parent-cli> \
+#   CLUSTER_DIR=<directory of the CID that deploy-host.sh prints, for the bundles> \
 #   EXPECTED_EVM="16=0x.. 18=0x.. 20=0x.." \
 #   CIDS=<cid> ENCLAVE_ENV=/etc/utexo/enclave-<cid>.env bash verify-identity.sh
 #
@@ -36,7 +36,7 @@
 # EXPECTED_EVM_RPC_CA_SHA256 (64 hex characters) independently approve the
 # launch endpoint. Obtain every pin from the approved deployment record,
 # never from the live keys or policy of the enclave under check.
-# For diagnostics only: bash verify-identity.sh --liveness (no map required).
+# For diagnostics only: the same CIDS and ENCLAVE_ENV with --liveness (no map required).
 # Liveness success NEVER approves a signer for routing and exports no bundles.
 #
 # Exit: 0 = identity approved, or liveness only when explicitly requested.
@@ -61,12 +61,12 @@ case "$#:$*" in
   *) fatal "usage: verify-identity.sh [--liveness]" ;;
 esac
 
-if [ "$mode" = identity ] && ! [ -r "${ENCLAVE_ENV:-}" ]; then
+if ! [ -r "${ENCLAVE_ENV:-}" ]; then
   fatal "ENCLAVE_ENV must name a readable launch env (/etc/utexo/enclave-<CID>.env)"
 fi
-# A launch env is shell code. When root sources it, every path component must
-# be controlled by root; a protected final file under a writable parent is not
-# sufficient. Service-user artifacts and test configs are read without root.
+# Root sources each launch env, which is shell code, and runs the CLI. Every path
+# component of these files must be controlled by root; a protected final file
+# under a writable parent is not sufficient.
 check_root_env() {
   [ "$(id -u)" = 0 ] || return 0
   python3 -I - "$1" <<'PY_ROOT_ENV'
@@ -175,22 +175,32 @@ if [ "$mode" = identity ]; then
   fi
 fi
 
-[ -n "${CLUSTER_DIR:-}" ] || fatal "CLUSTER_DIR required (dir containing utexo-bridge-parent-cli)"
-CLI="$CLUSTER_DIR/utexo-bridge-parent-cli"
+[ -n "${CLUSTER_DIR:-}" ] || fatal "CLUSTER_DIR required (the directory of the CID that deploy-host.sh prints, for the bundles)"
+# ENCLAVE_ENV names the root-owned CLI of the release that the units run, so a
+# process with the UID of utexo cannot change the CLI that root runs.
+[ -n "${CLI:-}" ] || fatal "ENCLAVE_ENV names no CLI: run deploy-host.sh for this CID"
 [ -x "$CLI" ] || fatal "CLI not found/executable at $CLI"
-# The CLI and its output directory are service-user controlled. Root runs no
-# artifact code and performs no bundle-file operations with its own privileges.
+if [ "$(id -u)" = 0 ]; then
+  check_root_env "$CLI" || fatal "the CLI must be root-owned, not writable by others, and reached without symlinks: use the CLI of ENCLAVE_ENV"
+fi
+# The output directory is service-user controlled: root performs no bundle-file
+# operations with its own privileges. Only utexo.slice can open a vsock socket,
+# so root runs the CLI there. root runs nitro-cli as utexo: as root, nitro-cli
+# follows a link that the ne group can put in its log directory.
 RUN_AS=()
-[ "$(id -u)" = 0 ] && RUN_AS=(runuser -u ubuntu --)
-RUN_CLI=("${RUN_AS[@]}" "$CLI")
+RUN_CLI=("$CLI")
+if [ "$(id -u)" = 0 ]; then
+  RUN_AS=(runuser -u utexo --)
+  RUN_CLI=(/usr/local/sbin/utexo-run "$CLI")
+fi
 if [ "$mode" = identity ]; then
-  actual_ca="$("${RUN_AS[@]}" python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$EVM_RPC_TLS_CA_DER_FILE" 2>/dev/null)" || fatal "cannot read EVM_RPC_TLS_CA_DER_FILE as the service user"
+  actual_ca="$("${RUN_AS[@]}" python3 -I -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$EVM_RPC_TLS_CA_DER_FILE" 2>/dev/null)" || fatal "cannot read EVM_RPC_TLS_CA_DER_FILE as the service user"
   [ "$actual_ca" = "${approved_rpc_ca,,}" ] || fatal "EVM RPC CA differs from the approved endpoint"
 fi
 fail=0
 
 # --- 1. every configured enclave must be RUNNING ----------------------------
-if ! running="$(nitro-cli describe-enclaves 2>/dev/null | python3 -c '
+if ! running="$("${RUN_AS[@]}" nitro-cli describe-enclaves 2>/dev/null | python3 -I -c '
 import json, sys
 try:
     d = json.load(sys.stdin)

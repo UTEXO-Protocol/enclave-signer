@@ -29,7 +29,9 @@ class VerifyIdentityTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.calls = self.base / 'calls.jsonl'
         self.launch = self.base / 'enclave.env'
-        self.launch.write_text('')
+        # deploy-host.sh names the CLI of the release in the launch env.
+        self.cli_line = f'CLI={self.base}/utexo-bridge-parent-cli\n'
+        self.launch.write_text(self.cli_line)
         self.ca = self.base / 'rpc-ca.der'
         self.ca.write_bytes(CA)
         self.env = dict(
@@ -58,6 +60,9 @@ with open(os.environ['CALLS'], 'a') as f:
     f.write(json.dumps(args) + '\\n')
 cid = args[args.index('--addr') + 1].split('://')[1].split(':')[0]
 address = json.loads(os.environ['ADDRESSES'])[cid]
+if 'SEEN_HOST' in os.environ:
+    with open(os.environ['SEEN_HOST'], 'a') as f:
+        f.write(os.environ.get('EVM_RPC_HOST', '<unset>') + '\\n')
 if 'export-attestation' in args and os.environ.get('NO_BUNDLE') != '1':
     pathlib.Path(args[args.index('--out') + 1]).write_text('{}')
 print(os.environ.get('CLI_OUTPUT', '  EVM address:         ' + address))
@@ -141,7 +146,7 @@ os.execvp(sys.argv[2], sys.argv[2:])
             with self.subTest(extra=extra):
                 self.assert_denied(self.run_gate(**extra), 2)
                 self.assertFalse(self.calls.exists())
-        self.launch.write_text('EXPECTED_EVM_RPC_HOST=rpc.example.test\n'
+        self.launch.write_text(self.cli_line + 'EXPECTED_EVM_RPC_HOST=rpc.example.test\n'
                                'EXPECTED_EVM_RPC_CA_SHA256=' + hashlib.sha256(CA).hexdigest() + '\n')
         self.assert_denied(self.run_gate(EXPECTED_EVM_RPC_HOST='other.example.test'), 2)
         self.assert_denied(self.run_gate(EXPECTED_EVM_RPC_CA_SHA256='ab' * 32), 2)
@@ -150,6 +155,7 @@ os.execvp(sys.argv[2], sys.argv[2:])
 
     def test_launch_files_cannot_supply_or_override_caller_approvals(self):
         self.launch.write_text(
+            self.cli_line +
             f"EXPECTED_EVM='{APPROVED}'\n"
             f"EXPECTED_XPUB_VANILLA='{pin_map(VANILLA)}'\n"
             f"EXPECTED_XPUB_COLORED='{pin_map(COLORED)}'\n"
@@ -179,6 +185,21 @@ os.execvp(sys.argv[2], sys.argv[2:])
         self.assert_denied(self.run_gate(ENCLAVE_ENV=str(self.launch), SIGNER_ROLE='combined'), 2)
         self.assertFalse(self.calls.exists())
 
+    def test_both_modes_take_the_cli_from_the_launch_env(self):
+        for args in ((), ('--liveness',)):
+            with self.subTest(args=args):
+                env = {k: v for k, v in self.env.items() if k != 'ENCLAVE_ENV'}
+                result = subprocess.run(['bash', str(ROOT / 'deploy/verify-identity.sh'), *args],
+                                        env=env, capture_output=True, text=True, timeout=15)
+                self.assert_denied(result, 2)
+                self.assertIn('ENCLAVE_ENV must name a readable launch env', result.stdout)
+                self.launch.write_text('')
+                result = self.run_gate(*args)
+                self.assert_denied(result, 2)
+                self.assertIn('ENCLAVE_ENV names no CLI', result.stdout)
+                self.launch.write_text(self.cli_line)
+        self.assertFalse(self.calls.exists())
+
     def test_root_refuses_a_service_user_controlled_env_before_sourcing(self):
         self.stub('id', 'print(0)\n')
         marker = self.base / 'sourced'
@@ -188,6 +209,64 @@ os.execvp(sys.argv[2], sys.argv[2:])
         self.assertIn('root-owned', result.stdout)
         self.assertFalse(marker.exists())
         self.assertFalse(self.calls.exists())
+
+    def test_root_refuses_a_cli_that_root_does_not_control(self):
+        # The launch env passes the root check here, so the check of the CLI decides.
+        self.stub('id', 'print(0)\n')
+        text = (ROOT / 'deploy/verify-identity.sh').read_text()
+        env_check = 'check_root_env "$f" || fatal'
+        self.assertIn(env_check, text)
+        script = self.base / 'verify-identity-env-passes.sh'
+        script.write_text(text.replace(env_check, 'true || fatal'))
+        result = subprocess.run(['bash', str(script)], env=self.env, capture_output=True, text=True, timeout=15)
+        self.assert_denied(result, 2)
+        self.assertIn('the CLI must be root-owned', result.stdout)
+        self.assertFalse(self.calls.exists())
+
+    def test_root_runs_the_cli_through_utexo_run_with_the_launch_values(self):
+        # export-attestation reads the launch values from its environment.
+        text = (ROOT / 'deploy/verify-identity.sh').read_text()
+        root_branch = 'if [ "$(id -u)" = 0 ]; then\n  RUN_AS=(runuser -u utexo --)'
+        self.assertIn(root_branch, text)
+        # utexo-run runs the guard check first; the stub passes it.
+        self.stub('vsock-guard', '')
+        run = self.base / 'utexo-run'
+        run.write_text((ROOT / 'deploy/systemd/utexo-run.sh').read_text()
+                       .replace('/usr/local/lib/utexo/vsock-guard', str(self.base / 'vsock-guard')))
+        run.chmod(0o700)
+        script = self.base / 'verify-identity-as-root.sh'
+        script.write_text(text.replace(root_branch, 'if true; then\n  RUN_AS=(runuser -u utexo --)')
+                          .replace('/usr/local/sbin/utexo-run', str(run)))
+        wrapped = self.base / 'wrapped.jsonl'
+        for name in ('systemd-run', 'runuser'):
+            self.stub(name, f'''
+import json, os, sys
+with open({str(wrapped)!r}, 'a') as f:
+    f.write(json.dumps([{name!r}] + sys.argv[1:]) + '\\n')
+command = sys.argv[sys.argv.index('--') + 1:]
+os.execvp(command[0], command)
+''')
+        seen = self.base / 'seen-host'
+        result = subprocess.run(['bash', str(script)], capture_output=True, text=True, timeout=15,
+                                env=dict(self.env, SEEN_HOST=str(seen)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(seen.read_text().splitlines(), ['rpc.example.test'] * 3)
+        scopes = [json.loads(line) for line in wrapped.read_text().splitlines()
+                  if line.startswith('["systemd-run"')]
+        self.assertEqual(len(scopes), 3)
+        self.assertTrue(all(call[1:5] == ['--quiet', '--scope', '--slice=utexo.slice', '--expand-environment=no']
+                            and 'export-attestation' in call for call in scopes))
+        # As root, nitro-cli follows a link that the ne group can put in its log directory.
+        self.assertIn(['runuser', '-u', 'utexo', '--', 'nitro-cli', 'describe-enclaves'],
+                      [json.loads(line) for line in wrapped.read_text().splitlines()])
+
+    def test_the_cli_of_the_launch_env_runs_in_place_of_the_cluster_dir_cli(self):
+        copy = self.base / 'root-owned-cli'
+        copy.write_text((self.base / 'utexo-bridge-parent-cli').read_text())
+        copy.chmod(0o755)
+        (self.base / 'utexo-bridge-parent-cli').write_text('#!/bin/sh\nexit 9\n')
+        self.launch.write_text(self.launch.read_text() + f'CLI={copy}\n')
+        self.assertEqual(self.run_gate().returncode, 0)
 
     def test_unset_cids_defaults_but_empty_does_not(self):
         del self.env['CIDS']

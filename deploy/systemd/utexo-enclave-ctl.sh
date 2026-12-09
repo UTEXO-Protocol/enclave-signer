@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# start|check|stop a single Nitro enclave by CID, used by utexo-enclave@.service.
+# Manage one Nitro enclave by CID. deploy-host.sh uses describe to check the
+# selected enclave before and after switching releases.
 # `check` refuses a launch value or a hugepage pool too small for this one
 # enclave, and changes nothing. Run it before a rolling restart:
 # under `systemctl restart` the old enclave stops before `start` runs.
@@ -13,7 +14,7 @@
 # transient pool failures.
 set -uo pipefail
 
-ACTION="${1:?usage: utexo-enclave-ctl.sh start|check|stop <cid>}"
+ACTION="${1:?usage: utexo-enclave-ctl.sh start|check|describe|stop <cid>}"
 CID="${2:?cid required}"
 [[ "$CID" =~ ^[1-9][0-9]{0,9}$ ]] && (( CID >= 4 && CID < 4294967295 )) || {
   echo "invalid enclave CID: $CID" >&2; exit 2;
@@ -87,12 +88,49 @@ fi
 NAME="enclave-${CID}"
 CPU="${ENCLAVE_CPU_COUNT:-2}"
 MEM="${ENCLAVE_MEMORY:-4096}"
-LOCK="${UTEXO_ENCLAVE_LOCK:-/tmp/utexo-enclave-start.lock}"
+LOCK="${UTEXO_ENCLAVE_LOCK:-/run/utexo/enclave-start.lock}"
 
-# Resolve the running enclave-id for our name (empty if not running).
-enc_id() {
-  nitro-cli describe-enclaves 2>/dev/null \
-    | python3 -c "import json,sys; print(next((e['EnclaveID'] for e in json.load(sys.stdin) if e.get('EnclaveName')=='$NAME'), ''))"
+# Nitro terminates by ID. Require a unique mapping between names, CIDs and IDs
+# before returning this enclave or reporting it absent.
+select_enclave() {
+  nitro-cli describe-enclaves 9>&- | python3 -c 'import json, re, sys
+name, cid, output = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+def unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        sys.exit("duplicate field in Nitro inventory")
+    return obj
+def invalid_constant(value):
+    sys.exit("invalid number in Nitro inventory")
+try:
+    entries = json.load(sys.stdin, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+except ValueError:
+    sys.exit("invalid JSON in Nitro inventory")
+if not isinstance(entries, list):
+    sys.exit("expected a list in Nitro inventory")
+names, cids, ids = set(), set(), set()
+selected = None
+for entry in entries:
+    if not isinstance(entry, dict):
+        sys.exit("expected an enclave record in Nitro inventory")
+    entry_name, entry_cid, entry_id = (entry.get(key) for key in ("EnclaveName", "EnclaveCID", "EnclaveID"))
+    if (not isinstance(entry_name, str) or not entry_name.strip() or not entry_name.isprintable()
+            or type(entry_cid) is not int or not 4 <= entry_cid < 4294967295
+            or not isinstance(entry_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", entry_id)):
+        sys.exit("invalid enclave identity in Nitro inventory")
+    if entry_name in names or entry_cid in cids or entry_id in ids:
+        sys.exit("duplicate enclave name, CID or ID in Nitro inventory")
+    names.add(entry_name)
+    cids.add(entry_cid)
+    ids.add(entry_id)
+    if (entry_name == name) != (entry_cid == cid):
+        sys.exit("the enclave name and CID identify different enclaves")
+    if entry_cid == cid:
+        selected = entry
+if output == "json":
+    print(json.dumps(selected))
+elif selected is not None:
+    print(selected["EnclaveID"])' "$NAME" "$CID" "$1"
 }
 
 # Send the limits of the operator. They do not survive a restart, so each launch
@@ -133,10 +171,15 @@ set_endpoints() {
   return 1
 }
 
-# Terminate this enclave if it runs. Fail if it still runs after.
+# Terminate this enclave if it runs. Fail if it still runs after, or if nitro-cli
+# cannot list the enclaves.
 terminate() {
-  id="$(enc_id)"; [ -n "$id" ] && nitro-cli terminate-enclave --enclave-id "$id"
-  [ -z "$(enc_id)" ] && return 0
+  local id
+  id="$(select_enclave id)" || { echo "FATAL: cannot list the enclaves for CID $CID" >&2; return 1; }
+  [ -n "$id" ] || return 0
+  nitro-cli terminate-enclave --enclave-id "$id" 9>&- || return 1
+  id="$(select_enclave id)" || { echo "FATAL: cannot list the enclaves for CID $CID" >&2; return 1; }
+  [ -z "$id" ] && return 0
   echo "FATAL: enclave CID $CID still running after terminate" >&2
   return 1
 }
@@ -186,6 +229,16 @@ pages_mib() {
   echo "$total"
 }
 
+# The proxies that this enclave uses must run. A proxy unit counts as started only
+# once it listens on its vsock port (vsock-proxy-sandbox.conf).
+require_proxies() {
+  local proxy
+  for proxy in ${EVM_RPC_HOST:+vsock-proxy-evmrpc.service} ${KMS_REGION:+vsock-proxy-kms.service}; do
+    systemctl is-active --quiet "$proxy" \
+      || { echo "CID $CID needs $proxy, which does not run" >&2; return 1; }
+  done
+}
+
 case "$ACTION" in
   start|check)
     # The enclave refuses to start below 3072 MiB of usable memory
@@ -227,19 +280,32 @@ case "$ACTION" in
     fi
     : "${EIF:?EIF env required (set in the per-CID enclave env file)}"
     : "${PCR_FILE:?PCR_FILE env required}" "${IMAGE_ENV:?IMAGE_ENV env required}" "${SIGNER_ROLE:?SIGNER_ROLE env required}"
+    # The unit runs only the files of a release that deploy-host.sh checked, in a
+    # directory of this CID that only root can write.
+    [[ "${RELEASE_DIR:-}" =~ ^/usr/local/lib/utexo/$CID/release-[A-Za-z0-9.-]+$ ]] \
+      && [ "$EIF" = "$RELEASE_DIR/utexo-bridge-enclave.eif" ] && [ "${CLI:-}" = "$RELEASE_DIR/utexo-bridge-parent-cli" ] \
+      && [ "$PCR_FILE" = "$RELEASE_DIR/PCR.json" ] && [ "$IMAGE_ENV" = "$RELEASE_DIR/IMAGE-ENV.json" ] \
+      && [[ -z "${EVM_RPC_TLS_CA_DER_FILE:-}" || "$EVM_RPC_TLS_CA_DER_FILE" == "$RELEASE_DIR/evm-rpc-ca.der" ]] \
+      && [[ -z "${EVM_RPC_PATH_FILE:-}" || "$EVM_RPC_PATH_FILE" == "$RELEASE_DIR/evm-rpc-path" ]] || {
+      echo "CID $CID runs only the files of a release that deploy-host.sh installed: run deploy-host.sh again" >&2
+      exit 1
+    }
     # Hold a host-wide lock so only one run-enclave runs at a time (anti-race).
     # `nitro-cli` children are spawned with fd 9 closed (9>&-) so an occasionally
     # orphaned/lingering run-enclave can never keep holding the lock and deadlock
     # the next CID; the lock is released the moment this shell exits.
     exec 9>"$LOCK"
     flock -w 180 9 || { echo "could not acquire enclave start lock for CID $CID" >&2; exit 1; }
+    # A proxy can stop during the wait. Check the proxies before a stale enclave
+    # stops, and again before each launch attempt.
+    require_proxies || exit 1
     # DEBUG-MODE: ENCLAVE_DEBUG_MODE=1 (unit env) -> run with --debug-mode so
     # `nitro-cli console` can attach. This zeroes PCR0/1/2, so attestation is
     # insecure. Never enable it on a production host.
     DEBUG_ARG=()
     [ "${ENCLAVE_DEBUG_MODE:-0}" = "1" ] && DEBUG_ARG=(--debug-mode)
     # Clear a stale instance of THIS enclave so the CPU pool is free (anti-E39).
-    old="$(enc_id)"; [ -n "$old" ] && nitro-cli terminate-enclave --enclave-id "$old" 9>&- || true
+    terminate || exit 1
     # Refuse with one clear message, not five failed attempts, when the free
     # hugepages cannot hold this enclave. A stopped enclave frees its pages.
     free=0
@@ -253,6 +319,7 @@ case "$ACTION" in
       exit 1
     fi
     for attempt in 1 2 3 4 5; do
+      require_proxies || exit 1
       if nitro-cli run-enclave \
         --eif-path "$EIF" --cpu-count "$CPU" --memory "$MEM" \
         --enclave-cid "$CID" --enclave-name "$NAME" "${DEBUG_ARG[@]}" 9>&-; then
@@ -263,17 +330,20 @@ case "$ACTION" in
         exit 1
       fi
       echo "run-enclave CID $CID attempt $attempt failed; cleaning up and retrying" >&2
-      bad="$(enc_id)"; [ -n "$bad" ] && nitro-cli terminate-enclave --enclave-id "$bad" 9>&- || true
+      terminate || exit 1
       sleep 3
     done
     echo "run-enclave CID $CID failed after retries" >&2
     exit 1
     ;;
+  describe)
+    select_enclave json
+    ;;
   stop)
     terminate
     ;;
   *)
-    echo "usage: utexo-enclave-ctl.sh start|check|stop <cid>" >&2
+    echo "usage: utexo-enclave-ctl.sh start|check|describe|stop <cid>" >&2
     exit 2
     ;;
 esac

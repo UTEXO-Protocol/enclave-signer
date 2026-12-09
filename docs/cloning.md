@@ -75,8 +75,9 @@ utexo-bridge-parent-cli --addr vsock://<CID>:5000 clone \
   --donor-evm 0x<donor EVM address>
 ```
 
-The command runs on the requester's host. It needs a client certificate with
-the `clone-operator` role for the donor's parent
+The command runs on the requester's host, through `utexo-run` on a host with
+the vsock guard ([operations.md](operations.md#vsock-access)). It needs a
+client certificate with the `clone-operator` role for the donor's parent
 ([parent-mtls.md](parent-mtls.md)). Use a fresh requester: initialization and
 cloning are two ways into `Active`, and an enclave takes only one.
 

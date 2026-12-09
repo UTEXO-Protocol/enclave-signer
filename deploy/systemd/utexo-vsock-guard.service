@@ -1,0 +1,20 @@
+# Load the vsock guard at boot. From then on, only utexo.slice can open a vsock
+# socket. The guard stays attached when this unit stops. The units in the slice
+# and utexo-run want this one, so after the slice stops, the next of them starts
+# it again and the guard allows the new slice cgroup.
+[Unit]
+Description=Let only utexo.slice open vsock sockets
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The guard allows the cgroup of the slice, so the loader runs in the slice.
+Slice=utexo.slice
+ExecStart=/usr/local/lib/utexo/vsock-guard load
+
+[Install]
+WantedBy=sysinit.target

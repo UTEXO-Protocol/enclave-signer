@@ -144,8 +144,11 @@ between the SHA and role directory. Each profile selects its documented inputs
 and records the measured asset in `metadata.json`.
 
 `release-eif.yml` selects the deployment environment, then
-runs `deploy/deploy-host.sh` for one role and CID (16, 18, 20 or 24). Launch
-configuration, KMS prerequisites and readiness checks are described in
+runs `deploy/deploy-host.sh` for one role and CID (16, 18, 20 or 24).
+For either role, set `deployment_config` to the absolute path of a root-owned
+JSON file on each target host. Set its `signer_role` and `enclave_cid` to the
+deployment target and its `settings.EVM_RPC_TLS_CA_DER_FILE` to the RPC CA file.
+Launch configuration, KMS prerequisites and readiness checks are described in
 [operations](operations.md) and [Mint release](mint-release.md). Production
 build and publication settings are in [production EIFs](production-eif.md).
 The `cd-*.yml` workflows publish parent and development enclave container images;

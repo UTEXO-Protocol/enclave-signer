@@ -11,8 +11,8 @@
 # !!! IMPORTANT — this RESTARTS the enclaves, which WIPES in-memory identity. A redeployed
 # burn enclave comes up EMPTY ("key not initialized"); re-run init/clone afterwards. A mint
 # enclave recovers its seed from KMS only with the KMS values and the expected address pin at
-# launch. For mint, deployment_config selects the approved per-CID host JSON (KMS + S3);
-# mint_mode defaults to recovery. Provision prerequisites in docs/mint-release.md first.
+# launch. deployment_config selects the per-CID host JSON with the RPC CA path.
+# For Mint it also supplies KMS and S3 settings. See docs/mint-release.md.
 # Do NOT point this at a cluster holding live
 # keys without planning the re-bootstrap. That's why it is manual (workflow_dispatch) + environment-gated,
 # never auto-triggered on every build.
@@ -50,10 +50,9 @@ on:
         default: "16"
         required: true
       deployment_config:
-        description: "Absolute root-owned per-CID JSON path on each host (required for mint)"
+        description: "Absolute path of the root-owned per-CID JSON with the RPC CA path on each host"
         type: string
-        required: false
-        default: ""
+        required: true
       mint_mode:
         description: "Mint only: recovery requires an approved address; bootstrap requires an absent seed object"
         type: choice
@@ -126,10 +125,7 @@ jobs:
           : "${BUCKET:?set repo var EIF_S3_BUCKET}"
           : "${REGION:?set repo var AWS_REGION}"
           : "${CLUSTER_DIR:?set repo var CLUSTER_DIR}"
-          if [ "$SIGNER_ROLE" = mint ] && [ -z "$DEPLOY_CONFIG_FILE" ]; then
-            echo "::error::mint requires deployment_config; see docs/mint-release.md"
-            exit 1
-          fi
+          : "${DEPLOY_CONFIG_FILE:?set deployment_config to the per-CID JSON with the RPC CA path}"
           if [ "$DEPLOY_ENVIRONMENT" = release-test ] && [ -z "$INSTANCES_INPUT" ]; then
             echo "::error::release-test requires explicit isolated instance IDs; no Stage fallback"
             exit 1
@@ -150,7 +146,21 @@ jobs:
             printf 'export CLUSTER_DIR=%q\n' "$CLUSTER_DIR"
             cat deploy/deploy-host.sh
           } > /tmp/deploy-run.sh
-          B64="$(base64 -w0 /tmp/deploy-run.sh)"
+          # The SSM size limit of a command includes its parameters: send the script compressed.
+          B64="$(gzip -9 -n -c /tmp/deploy-run.sh | base64 -w0)"
+          # Root runs the script from a new file that only root can write: another
+          # user can create a fixed /tmp path first. A failed step stops the command.
+          PARAMETERS="$(B64="$B64" python3 - <<'PY'
+          import json, os
+          print(json.dumps({'commands': [
+              'set -e',
+              'f=$(mktemp /tmp/deploy-host.XXXXXX)',
+              "trap 'rm -f \"$f\"' EXIT",
+              'echo ' + os.environ['B64'] + ' | base64 -d | gunzip > "$f"',
+              'bash "$f"',
+          ]}))
+          PY
+          )"
 
           rc=0
           for INSTANCE in $INSTANCES; do
@@ -159,7 +169,7 @@ jobs:
               --instance-ids "$INSTANCE" \
               --document-name AWS-RunShellScript \
               --timeout-seconds 900 \
-              --parameters "commands=[\"echo $B64 | base64 -d > /tmp/_dh.sh\",\"bash /tmp/_dh.sh\"]" \
+              --parameters "$PARAMETERS" \
               --query Command.CommandId --output text)"
             echo "CommandId=$CMD_ID"
             STATUS=Pending

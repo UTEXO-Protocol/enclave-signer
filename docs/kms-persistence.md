@@ -240,7 +240,8 @@ is deleted.
    context. Launch the mint signer without an address pin.
 2. **Bootstrap.** Run the enclave without debug mode. Send
    `utexo-bridge-parent-cli --addr vsock://18:5000 init`, with no seed and no
-   cloning secret. Verify the public identity and the attestation. Back up
+   cloning secret. On a host with the vsock guard, run the CLI through
+   `sudo utexo-run` ([operations.md](operations.md#vsock-access)). Verify the public identity and the attestation. Back up
    the saved S3 ciphertext independently.
 3. **Pin.** Set `KMS_EXPECTED_EVM_ADDRESS` to the verified address at the
    next launch, and initialize the restarted enclave. Check that its keys
@@ -352,7 +353,8 @@ the same key. An endpoint-only change uses the same EIF.
    path) to avoid forwarding a saved API key.
    Launch in [Mint recovery mode](mint-release.md#recovery-or-update) with the
    original `KMS_EXPECTED_EVM_ADDRESS`, then run
-   `utexo-bridge-parent-cli --addr "vsock://${CID}:5000" init` for that CID.
+   `utexo-bridge-parent-cli --addr "vsock://${CID}:5000" init` for that CID,
+   through `sudo utexo-run` on a host with the vsock guard.
    Before restoring traffic, verify fresh attestation against the approved PCRs,
    Mint policy, new host and CA, original EVM address, both account xpubs and
    master fingerprint. Check backend readiness separately. See

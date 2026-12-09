@@ -25,9 +25,11 @@ Deploying an enclave clears its in-memory keys.
    signer role.
    No deploy script changes these policies.
 3. Configure IMDSv2, HTTPS egress to KMS/S3, Nitro capacity, RPC proxies/CA,
-   per-CID mTLS certificates and ACLs. The Parent service user is `ubuntu`; its
-   AWS credentials must come from the intended instance role. Do not put static
-   AWS credentials in the release JSON or the service user's AWS files.
+   per-CID mTLS certificates and ACLs, and prepare vsock access
+   ([operations.md](operations.md#vsock-access)). The Parent service user is
+   `utexo`; its AWS credentials must come from the intended instance role. Do
+   not put static AWS credentials in the release JSON or the service user's
+   AWS files.
 4. On each host, provision the KMS relay once as root:
 
    ```bash
@@ -77,7 +79,8 @@ complete KMS configuration; missing fields cannot inherit stale caller values.
 Unknown/duplicate keys, a mismatched role/CID, symlinks, writable or non-root-owned
 files and shell syntax are rejected. Values are plain strings, not shell
 expressions. No tokens, private keys or seed material belong in this file; RPC
-credentials remain in a restricted file referenced by path.
+credentials remain in a restricted file referenced by path. The deploy reads the
+CA and that file as `utexo` ([configuration.md](configuration.md#launch-values)).
 
 Supported CIDs are 16, 18, 20, 24. CID 24 uses Parent 50055 and loopback health
 50065. This does not increase the Nitro enclave or CPU/memory limits of a host.
@@ -91,7 +94,7 @@ to update the reporter. In `Utexo/EnclaveHost`, filter by the instance ID and
    `enclave_cid=24`, `deployment_config=/etc/utexo/release-config/mint-24.json`,
    and **`mint_mode=bootstrap`** in `Release EIF (deploy)`.
 2. Before modifying services, deploy validates the custody configuration, checks
-   the matching proxy is active and lists the exact S3 prefix as `ubuntu`.
+   the matching proxy is active and lists the exact S3 prefix as `utexo`.
    An existing object or denied/failed lookup stops deployment. It neither
    creates nor decrypts an object. KMS attestation authorization and conditional
    S3 writes are finally exercised by `init`, not proved by this preflight.
@@ -137,6 +140,8 @@ instances and its OIDC trust to `environment:release-test`; it must have no
 access to working Stage instances or seed storage. Set required reviewers for
 this environment. These AWS/GitHub prerequisites are administrator work, not
 created by the workflow. Stage continues using its existing environment.
+Before dispatching the workflow, prepare the directory on each target host
+and set the matching Actions variable as described in [Vsock access](operations.md#vsock-access).
 
 Create a separate disposable namespace/VPC and fresh
 Nitro host(s), role, KMS key and seed bucket. Do not select working Stage instance
