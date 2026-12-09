@@ -227,12 +227,10 @@ pub(super) struct Settling {
     /// A [`transition_code`].
     #[prost(uint32, tag = "3")]
     pub transition_type: u32,
-    #[prost(uint64, tag = "4")]
-    pub asset_output_amount: u64,
-    #[prost(uint64, optional, tag = "5")]
+    #[prost(uint64, optional, tag = "4")]
     pub burned_asset_amount: Option<u64>,
     /// Empty for none, else 32 bytes.
-    #[prost(bytes = "bytes", tag = "6")]
+    #[prost(bytes = "bytes", tag = "5")]
     pub burn_reason: Bytes,
 }
 
@@ -557,29 +555,26 @@ pub(super) fn held() -> verdict::Outcome {
     })
 }
 
-/// What a child sends of the consignment it validated. The transitions by
-/// witness and the outputs of the settling transition stay behind. A settling
-/// transition comes with its witness txid and OpId, or none of them does.
+/// What a child sends of the consignment it validated. A settling transition
+/// comes with its witness txid, or neither does.
 pub(super) fn validated(consignment: &ValidatedConsignment) -> Result<Validated, EnclaveError> {
     let settling = match (
         &consignment.settling_transition,
         consignment.settling_witness_txid,
-        consignment.settling_op_id,
     ) {
-        (Some(transition), Some(txid), Some(op_id)) => Some(Settling {
+        (Some(transition), Some(txid)) => Some(Settling {
             witness_txid: Bytes::copy_from_slice(&txid.to_byte_array()),
-            op_id: Bytes::copy_from_slice(&op_id),
+            op_id: Bytes::copy_from_slice(&transition.op_id),
             transition_type: transition_code(transition.transition_type),
-            asset_output_amount: transition.asset_output_amount,
             burned_asset_amount: transition.burned_asset_amount,
             burn_reason: transition
                 .burn_reason
                 .map_or_else(Bytes::new, |reason| Bytes::copy_from_slice(&reason)),
         }),
-        (None, None, None) => None,
+        (None, None) => None,
         _ => {
             return Err(EnclaveError::Internal(
-                "a settling transition without its witness txid or OpId".into(),
+                "a settling transition without its witness txid".into(),
             ))
         }
     };

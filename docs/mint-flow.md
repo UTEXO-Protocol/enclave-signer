@@ -132,7 +132,7 @@ one of them and no fascia fails F4.
 |------|-------|---------|
 | `TS_MINT` | 8013 | Mint transition. A mint commits exactly one, and beside it only side transitions (F6). |
 | `TS_PROPAGATE` | 8014 | Moves one mint right to new rights. The only transition a refill may commit (RR6). |
-| `TS_TRANSFER`, `TS_TRANSFER_INFLATION`, `TS_TRANSFER_LINK` | 10000, 8015, 8016 | With `TS_PROPAGATE`, the types a side transition may have: they move state on (F6). |
+| `TS_TRANSFER`, `TS_TRANSFER_LINK` | 10000, 8016 | With `TS_PROPAGATE`, the types a side transition may have: they move state on (F6). |
 | `OS_ASSET` | 4000 | Output that holds RGB units (u64). |
 | `OS_MINT` | 4013 | The mint right (`mintRight`). It holds no units. |
 | `GS_ISSUED_SUPPLY` | 2010 | Mint global: the units it issues. |
@@ -215,8 +215,9 @@ host. TLS ends inside the enclave. Each call has the timeout
 The core. It reads the RGB data from the request's `fascia`, never from the
 PSBT: RGB keys left in a PSBT are ignored. rgb-lib's wallet-less fascia
 inspection (`inspect_fascia`) is the only reader of the fascia: it decodes it,
-proves the commitments of F5 and F6, and reports each transition typed. The
-rules around it are the enclave's.
+proves the commitments of F5 and F6, checks each transition of the pinned
+contract against the BFA schema that the enclave gives it (F6), and reports
+each transition typed. The rules around it are the enclave's.
 
 - **M0** The mint transaction has at most `mint_max_inputs` inputs and
   `mint_max_outputs` outputs. The enclave checks this before it inspects a
@@ -261,23 +262,25 @@ rules around it are the enclave's.
   that carries none. So the fascia shows exactly the bundles that the
   transaction commits: a hidden, extra or swapped bundle changes the
   commitment.
-- **F6** Each bundle discloses every transition it commits
-  (`RgbOperationInfo::has_concealed_transitions`), each stored under its own
-  id, which rgb-lib recomputes, and of a contract that rgb-lib refuses to
-  inspect under any other id. Each input map must close exactly the inputs of
-  the transitions its bundle discloses, so it names none the inspection
-  hides. A fascia is the RGB data of the transaction being built, so it
-  carries everything its bundles commit; a consignment is the opposite, and
-  [burn-flow.md](burn-flow.md) says so at B2.9a.
+- **F6** Each bundle discloses every transition it commits, each stored
+  under its own id, which rgb-lib recomputes, and of a contract that rgb-lib
+  refuses to inspect under any other id. Each input map must close exactly
+  the inputs of the transitions its bundle discloses, so it names none the
+  inspection hides. rgb-lib's `inspect_fascia` makes both checks: it refuses
+  an input map entry whose seal no disclosed transition closes under the id
+  the entry names, and a disclosed transition whose inputs the map does not
+  give to its id. A fascia is the RGB data of the transaction being built, so
+  it carries everything its bundles commit; a consignment is the opposite,
+  and [burn-flow.md](burn-flow.md) says so at B2.9a.
   The transaction may commit more than one transition. rgb-lib moves any
   other allocation of a spent UTXO by a transition of its own: in the same
   bundle for the same asset, in another contract's bundle for another asset.
   In the pinned contract such a **side transition** is let be when it only
   moves state to the enclave's own outputs:
-  - Its type is one that rgb-lib moves state on with: `TS_TRANSFER`,
-    `TS_PROPAGATE`, `TS_TRANSFER_INFLATION` or `TS_TRANSFER_LINK`. So in the
-    pinned contract a second mint, a burn, an inflation or a link is never a
-    side transition.
+  - Its type is one that rgb-lib moves state on with, of those that the BFA
+    schema defines: `TS_TRANSFER`, `TS_PROPAGATE` or `TS_TRANSFER_LINK`. So
+    in the pinned contract a second mint, a burn or a link is never a side
+    transition.
   - It assigns exactly one seal for each input that it closes, as rgb-lib
     moves each allocation on as one. So a side propagate cannot turn one
     right into many: only a refill does that.
@@ -302,15 +305,29 @@ rules around it are the enclave's.
   lock. The bridge must refuse such a mint before the deposit.
   The enclave does not see what state a side transition spends, so it does
   not check that the state it assigns is all of it.
-  The inspection also decodes every transition type, assignment type, global
-  and metadata entry against the types rgb-lib itself knows, so an unknown
-  one, or a global or metadata value of the wrong length, is refused there,
-  before M1 to M4 read it. It compares no type with the BFA schema, which a
-  fascia does not carry, and it validates no operation: the shapes that M1 to
-  M4 and RR6 to RR8 require are the enclave's own rules. A `mintRight` that
-  carries state is still refused by the inspection, which pairs each
-  assignment type with the kind of state it holds and gives an `OS_MINT` none
-  (RR7).
+  A fascia does not carry the schema of its assets, and nothing in it binds
+  an asset to a schema. The image signs for one BFA asset, so the enclave
+  gives `inspect_fascia` the BFA schema for the contract that `RGB_ASSET_ID`
+  names, and for no other contract: it knows no other schema. rgb-lib checks
+  a bundle only against the schema given for its contract, so it reads the
+  bundles of other contracts without one. It reports the schema that it
+  checked each bundle against, and the enclave refuses a bundle of the pinned
+  contract that was not checked against the BFA schema. rgb-lib checks the
+  structure of every transition of the pinned contract: the transition
+  type, and the types, the counts and the encoding of its inputs,
+  assignments, globals and metadata. So a type that the schema does not
+  define, a type that the schema does not give to that transition, a wrong
+  count, and a global or metadata value of the wrong length are refused
+  there, before M1 to M5 read the transition. M2, M3, the shape of M4 and RR7
+  are this check: the enclave has no rule of its own for them. rgb-lib runs
+  no validation script of the schema, which needs the state that the
+  transition spends, and it validates no operation. The rules that the BFA
+  schema leaves open or enforces only in a script are the enclave's own: the
+  type of the one transition that the signer reads (M1, RR6), the value of
+  `issuedSupply` (M4), the units and the one leg of a mint (M5, M7) and the
+  rights of a refill (RR8). A `mintRight` that carries state is refused by
+  the inspection, which pairs each assignment type with the kind of state it
+  holds and gives an `OS_MINT` none (RR7).
 - **F7** The PSBT spends 1 or 2 inputs: the UTXO of the right and at most
   one fee input (`MAX_MINT_FEE_INPUTS`). Every input is a Colored key-path
   input of the enclave. rgb-lib adds the fee input when the UTXO of the
@@ -336,13 +353,18 @@ needs a new image.
 
 ### Stage 4 - Is it a mint of exactly the deposit?
 
+M2, M3 and the shape of M4 are what the BFA schema gives a `TS_MINT`. rgb-lib
+checks them in F6, and refuses the fascia of a mint that breaks one. The
+enclave checks M1, the value of `issuedSupply`, M5 and M7.
+
 - **M1** The transition type must be `TS_MINT`.
 - **M2** It must close exactly one input, an `OS_MINT`.
 - **M3** It assigns `OS_ASSET` only. It passes no `mintRight` on (a mint uses
   up its right) and makes no link.
 - **M4** Its globals are exactly `issuedSupply`: one value of 8 bytes, a
   little-endian u64 above 0. Its metadata is exactly `beforeBlock`: 8 bytes,
-  a little-endian u64.
+  a little-endian u64. The schema does not set the value above 0: the enclave
+  refuses an `issuedSupply` of 0.
 - **M5** The `OS_ASSET` units must equal `issuedSupply`, and **exactly**
   `amount - commission`. A larger sum is an over-mint.
 - **M7** There is exactly one `OS_ASSET` leg: on a blinded seal (the
@@ -530,9 +552,11 @@ The cheap checks run first.
   takes side transitions as a mint does, under M9.
 - **RR6** The one transition the signer reads is a `TS_PROPAGATE`.
 - **RR7** It closes exactly one input, an `OS_MINT`. It assigns `OS_MINT`
-  only, each right with no state, and has no globals and no metadata. A right
-  that carries state is not an `OS_MINT` assignment rgb-lib can represent, so
-  F6 refuses that fascia before this rule reads it.
+  only, each right with no state, and has no globals and no metadata. This is
+  what the BFA schema gives a `TS_PROPAGATE`, so rgb-lib checks it in F6 and
+  refuses the fascia of a propagate that breaks it. A right that carries
+  state is not an `OS_MINT` assignment rgb-lib can represent, so F6 refuses
+  that fascia too.
 - **RR8** It makes 2 to 255 rights. Each is on a witness seal (an output of
   this transaction), never on a blinded seal or an output of another
   transaction, and no two share an output. rgb-lib reports a revealed seal of
@@ -617,7 +641,8 @@ transition is a commitment:
 4. rgb-lib rebuilds the MPC tree from every bundle that the fascia discloses
    and checks it against that `OP_RETURN` (F5).
 5. Each bundle id commits its input map. Each entry must name a disclosed
-   transition, whose id rgb-lib recomputes (F6).
+   transition that closes the seal of the entry, and rgb-lib recomputes the
+   id of that transition (F6).
 
 **The amount is checked three times**, from the fascia and the deposit:
 
@@ -634,10 +659,11 @@ history makes the mint invalid for everyone. It moves no other state of the
 pinned contract out of the wallet and inflates nothing. So the enclave checks no history, and each
 missing check is a liveness limit only:
 
-- No consensus over the history, and no genesis or schema check. The pinned
-  contract id commits the genesis. A genesis `bridgeLocation` that differs
-  from the funds-in pin is an operator error: receivers look for the lock on
-  the genesis bridge and refuse the mint.
+- No consensus over the history, and no check of the genesis. The schema
+  check of F6 reads the transitions that the transaction commits, not the
+  history. The pinned contract id commits the genesis. A genesis
+  `bridgeLocation` that differs from the funds-in pin is an operator error:
+  receivers look for the lock on the genesis bridge and refuse the mint.
 - No ancestor mint check. The burn signer derives each deposit.
 - No witness depth. The mint signer checks no witness transaction of the
   history.
@@ -653,13 +679,14 @@ accepts, after the user locked. It cannot mint units that no deposit backs,
 and it cannot move other state of the pinned contract out of the wallet:
 besides the mint, a bundle of that contract may commit only side
 transitions, which move state to funded Colored outputs that the enclave
-derives (F2 - F6, M9). Such a transition is no more validated than the mint,
-so a malformed one makes its whole bundle invalid: again a mint that no
+derives (F2 - F6, M9). rgb-lib checks the structure of such a transition
+against the BFA schema and runs no script on it, as for the mint. So one that
+consensus refuses makes its whole bundle invalid: again a mint that no
 receiver accepts, and no unbacked units. It can move state of another
-contract anywhere, and it can destroy other state. The mint signer does not see which RGB state the spent
-UTXO holds, so a mint or a refill can spend a Colored UTXO that holds other
-state without moving it, or move less than it holds, and that state is lost
-(section 8).
+contract anywhere, and it can destroy other state. The mint signer does not
+see which RGB state the spent UTXO holds, so a mint or a refill can spend a
+Colored UTXO that holds other state without moving it, or move less than it
+holds, and that state is lost (section 8).
 
 **A witness mint's output script is bound by the lockId.** A witness seal
 names an output number of the mint transaction, and the OpId commits that

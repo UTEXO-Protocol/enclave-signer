@@ -11,13 +11,15 @@
 //! - [`AnchorBinder`] binds each mint claim to its lock, without RPC.
 //! - The enclave's reader supplies the asset's reject list.
 //!
-//! Every validation warning rejects the consignment. The burn summary is read
-//! from the same file only after validation succeeds.
+//! Every validation warning rejects the consignment. In the same call rgb-lib
+//! inspects the terminal bundles of the consignment it found valid, and the
+//! burn summary is read from that inspection.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::Path;
 
+use bitcoin::hashes::Hash as _;
 use rgb_lib::no_wallet::{
     validate_consignment_with_resolver, ConsignmentValidation, ResolveRejectList,
     ValidationOptions, WitnessValidationStatus,
@@ -27,7 +29,7 @@ use rgb_lib::{BitcoinNetwork, ChainNet, ResolveClaim};
 #[cfg(test)]
 use super::super::scratch::with_scratch_file;
 use super::bfa::{self, AnchorBinder, BindingResolver};
-use super::consignment::extract_transition_summary;
+use super::consignment::{transition_summary_of, INSPECTED_BUNDLES};
 use super::reject_list::{ListAccess, ListResolver, RejectListContract};
 use super::types::WitnessBlock;
 use super::types::{TransitionSummary, ValidatedConsignment};
@@ -64,9 +66,9 @@ impl RgbValidator {
         let path = path.to_str().ok_or_else(|| {
             EnclaveError::Internal(format!("scratch path {} is not UTF-8", path.display()))
         })?;
-        let (validation, transitions_by_witness) =
+        let (validation, summary) =
             self.run_rgb_lib(path, &resolvers, lists.asset_id, headers.safe_height())?;
-        let witness_blocks = witness_blocks(&validation, &resolvers.witnesses)?;
+        let witness_blocks = witness_blocks(&validation)?;
         let mint_locks = match resolvers.anchors {
             Some(anchors) => anchors.into_locks()?,
             None => Vec::new(),
@@ -76,7 +78,7 @@ impl RgbValidator {
         let validated = summarize(
             &validation,
             self.chain_net,
-            transitions_by_witness,
+            &summary,
             mint_locks,
             witness_blocks,
         )?;
@@ -106,7 +108,8 @@ impl RgbValidator {
         })
     }
 
-    /// Validates the file before inspecting it. rgb-lib refuses another asset
+    /// Validates the file and reads the inspection rgb-lib reports with the
+    /// validation, in one rgb-lib call. rgb-lib refuses another asset
     /// than `asset_id` before it asks any resolver. A witness above
     /// `safe_height` is a warning, and every warning refuses.
     fn run_rgb_lib(
@@ -122,6 +125,7 @@ impl RgbValidator {
             })?,
             offchain_txid: None,
             expected_asset_id: Some(asset_id.to_string()),
+            inspect: Some(INSPECTED_BUNDLES),
         };
         let validation = validate_consignment_with_resolver(
             path,
@@ -134,9 +138,17 @@ impl RgbValidator {
         let list = resolvers.list.as_ref().and_then(ListResolver::asked);
         let validation =
             resolver_failure_first(validation, resolvers.take_failure(), list.as_ref())?;
-        check_validation(&validation, asset_id)?;
-        // Only what validation passed.
-        Ok((validation, extract_transition_summary(path)?))
+        check_validation(&validation)?;
+        // rgb-lib inspects only the consignment it found valid.
+        let inspection = validation.inspection.as_ref().ok_or_else(|| {
+            EnclaveError::CrossCheck(
+                "rgb-lib reported no inspection of the consignment it validated - refusing to \
+                 sign"
+                    .into(),
+            )
+        })?;
+        let summary = transition_summary_of(inspection)?;
+        Ok((validation, summary))
     }
 }
 
@@ -191,15 +203,15 @@ impl Resolvers<'_> {
 /// Every transition, grouped by the witness tx that commits it.
 type Summary = Vec<(bitcoin::Txid, Vec<TransitionSummary>)>;
 
-/// rgb-lib validated a transfer of `asset_id`, and warned about nothing.
-/// rgb-lib validates a contract consignment too, and it refuses another asset
-/// itself; the enclave checks both in its report.
-pub(super) fn check_validation(validation: &ConsignmentValidation, asset_id: &str) -> Result<()> {
-    if !validation.is_transfer || validation.asset_id != asset_id {
+/// rgb-lib validated a transfer, and warned about nothing. rgb-lib validates
+/// a contract consignment too, so the enclave refuses one here. rgb-lib
+/// refuses another asset than the expected one itself.
+pub(super) fn check_validation(validation: &ConsignmentValidation) -> Result<()> {
+    if !validation.is_transfer {
         return Err(EnclaveError::CrossCheck(format!(
-            "rgb-lib validated a consignment of asset {} (transfer: {}), not a transfer of \
-             {asset_id} - refusing to sign",
-            validation.asset_id, validation.is_transfer
+            "rgb-lib validated a contract consignment of asset {}, not a transfer - refusing \
+             to sign",
+            validation.asset_id
         )));
     }
     // Every warning refuses.
@@ -219,7 +231,7 @@ pub(super) fn check_validation(validation: &ConsignmentValidation, asset_id: &st
 fn summarize(
     validation: &ConsignmentValidation,
     chain_net: ChainNet,
-    transitions_by_witness: Summary,
+    summary: &Summary,
     mint_locks: Vec<bfa::VerifiedLock>,
     witness_blocks: Vec<WitnessBlock>,
 ) -> Result<ValidatedConsignment> {
@@ -242,12 +254,7 @@ fn summarize(
         )));
     }
 
-    let settling = settling_summary(&transitions_by_witness)?;
-    let settling_op_id = settling
-        .as_ref()
-        .map(|(_, t)| bfa::decode_opid(&t.op_id))
-        .transpose()?;
-    let (settling_witness_txid, settling_transition) = match settling {
+    let (settling_witness_txid, settling_transition) = match settling_summary(summary)? {
         Some((txid, transition)) => (Some(txid), Some(transition)),
         None => (None, None),
     };
@@ -260,38 +267,60 @@ fn summarize(
         witness_txids,
         settling_witness_txid,
         settling_transition,
-        settling_op_id,
         witness_blocks,
-        transitions_by_witness,
         mint_locks,
     })
 }
 
 /// The block of every witness, sorted by display-order txid. A witness rgb-lib
-/// did not see mined, or mined where no header was served, refuses.
-fn witness_blocks(
-    validation: &ConsignmentValidation,
-    resolver: &HeadersOnlyResolver<'_>,
-) -> Result<Vec<WitnessBlock>> {
+/// did not see mined, or mined without the hash of its block, refuses.
+///
+/// rgb-lib reports the hash of the block a witness is mined in only when the
+/// SPV proof of the consignment holds against one header that
+/// [`HeadersOnlyResolver`] served for that height. It reports none when the
+/// proof holds against two served headers that it cannot tell apart.
+pub(super) fn witness_blocks(validation: &ConsignmentValidation) -> Result<Vec<WitnessBlock>> {
     let mut blocks = BTreeMap::new();
     for witness in &validation.witnesses {
-        let WitnessValidationStatus::Mined { height, .. } = witness.status else {
+        let WitnessValidationStatus::Mined {
+            height, block_hash, ..
+        } = &witness.status
+        else {
             return Err(EnclaveError::CrossCheck(format!(
                 "rgb-lib validated witness tx {} as {:?}, not mined - refusing to sign",
                 witness.txid, witness.status
             )));
         };
         let txid = display_txid(&witness.txid)?;
-        let hash = resolver.served_hash(height).ok_or_else(|| {
+        let block_hash = block_hash.as_deref().ok_or_else(|| {
             EnclaveError::CrossCheck(format!(
-                "rgb-lib placed witness tx {} at height {height}, where the enclave served no \
-                 header - refusing to sign",
+                "rgb-lib placed witness tx {} at height {height} without the hash of the \
+                 block its SPV proof holds in - refusing to sign",
                 witness.txid
             ))
         })?;
-        blocks.insert(txid, WitnessBlock { txid, height, hash });
+        let block = WitnessBlock {
+            txid,
+            height: *height,
+            hash: internal_block_hash(block_hash)?,
+        };
+        blocks.insert(txid, block);
     }
     Ok(blocks.into_values().collect())
+}
+
+/// A block hash of rgb-lib's report, in internal byte order. rgb-lib writes
+/// it as `bitcoin::BlockHash` displays it, which reads it back here.
+fn internal_block_hash(block_hash: &str) -> Result<[u8; 32]> {
+    block_hash
+        .parse::<bitcoin::BlockHash>()
+        .map(|hash| hash.to_byte_array())
+        .map_err(|e| {
+            EnclaveError::CrossCheck(format!(
+                "rgb-lib reported a block hash of {} characters that is not a block hash: {e}",
+                block_hash.chars().count()
+            ))
+        })
 }
 
 /// A witness txid of rgb-lib's report: display-order hex, as 32 bytes.
@@ -330,7 +359,7 @@ pub(super) fn settling_summary(
         Some(burn) if count > 1 => Err(EnclaveError::CrossCheck(format!(
             "the terminal operations carry {count} burns - a release settles exactly one, and \
              {} is one of them",
-            burn.1.op_id
+            hex::encode(burn.1.op_id)
         ))),
         Some((txid, burn)) => Ok(Some((txid, burn.clone()))),
         None => Ok(read().last().map(|(txid, t)| (txid, t.clone()))),
@@ -376,6 +405,10 @@ pub(super) fn validation_error(
         E::MintLockNotFound { opid } => format!(
             "RGB consignment validation failed: mint {opid} has no bound lock that confirms it - \
              refusing to validate"
+        ),
+        // The consignment is valid, and rgb-lib cannot report what it carries.
+        E::RgbInspection { details } => format!(
+            "rgb-lib could not inspect the consignment it validated: {details} - refusing to sign"
         ),
         E::Network { details } => format!(
             "RGB consignment validation failed: a witness is not proven on chain: {details}"

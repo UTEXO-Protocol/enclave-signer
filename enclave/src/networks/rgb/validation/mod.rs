@@ -54,8 +54,6 @@ pub use runner::{probe as probe_validator_child, ChildProgram, ChildReport};
 pub use source::assert_consignment_size;
 #[cfg(rgb_to_evm)]
 pub use source::validate_source;
-pub use types::{
-    OutputSeal, TransitionOutput, TransitionSummary, ValidatedConsignment, WitnessBlock,
-};
+pub use types::{TransitionSummary, ValidatedConsignment, WitnessBlock};
 pub use validator::RgbValidator;
 pub use witness::BuriedHeaders;

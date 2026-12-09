@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use amplify::ByteArray;
 use bitcoin::hashes::Hash as _;
 use bitcoin::OutPoint;
-use rgb_lib::no_wallet::{RgbOutputInfo, RgbTransitionInfo};
+use rgb_lib::no_wallet::RgbTransitionInfo;
 use rgb_lib::{Assignment, TypeOfTransition};
 use rgbstd::containers::FileContent;
 use rgbstd::contract::AllocatedState;
@@ -200,7 +200,6 @@ pub(super) fn assert_same(got: &ValidatedConsignment, want: &ValidatedConsignmen
     assert_eq!(got.witness_txids, want.witness_txids);
     assert_eq!(got.witness_blocks, want.witness_blocks);
     assert_eq!(got.settling_witness_txid, want.settling_witness_txid);
-    assert_eq!(got.settling_op_id, want.settling_op_id);
     assert_eq!(got.settling_transition, want.settling_transition);
     assert_eq!(got.mint_locks, want.mint_locks);
 }
@@ -874,41 +873,50 @@ fn validates_rgb_libs_split_burn_shape() {
     assert_eq!(validated.contract_id, history.contract_id.to_string());
     assert_eq!(validated.chain_net, "bcrt");
     assert_eq!(validated.witness_txids.len(), 2);
-    assert_eq!(validated.settling_op_id, Some(gen::opid_bytes(burn.opid)));
-    assert_eq!(
-        validated.settling_witness_txid,
-        Some(burn.tx.compute_txid())
-    );
+    let witness = burn.tx.compute_txid();
+    assert_eq!(validated.settling_witness_txid, Some(witness));
 
     let last = validated
         .settling_transition
         .as_ref()
         .expect("the settling burn");
     assert_eq!(last.transition_type, TypeOfTransition::Burn);
-    assert_eq!(last.op_id, burn.opid.to_string());
+    assert_eq!(last.op_id, gen::opid_bytes(burn.opid));
     assert_eq!(last.burned_asset_amount, Some(60_000));
     assert_eq!(last.burn_reason, Some(gen::burn_reason_for(PAYEE)));
+
+    // rgb-lib's report of the one terminal bundle: the split, then the burn.
+    let inspection = summary::terminal_inspection(&history.consignment());
+    let [bundle] = inspection.witnesses.as_slice() else {
+        panic!("one terminal bundle");
+    };
+    assert_eq!(bundle.txid, witness.to_string());
+    let [split, burned] = bundle.operations[0].transitions.as_slice() else {
+        panic!("the split and the burn");
+    };
+    assert_eq!(split.r#type, TypeOfTransition::Transfer);
+    assert_eq!(burned.r#type, TypeOfTransition::Burn);
     assert!(
-        last.outputs.is_empty(),
+        burned.outputs.is_empty(),
         "the schema gives a burn no outputs"
     );
-    assert_eq!(last.asset_output_amount, 0);
-
-    let group = validated.transitions_committed_by(burn.tx.compute_txid());
-    let types: Vec<TypeOfTransition> = group.iter().map(|t| t.transition_type).collect();
-    assert_eq!(types, [TypeOfTransition::Transfer, TypeOfTransition::Burn]);
-    let change = TransitionOutput {
-        amount: 40_000,
-        seal: OutputSeal::Revealed {
-            txid: None,
-            vout: 1,
-        },
-    };
     assert!(
-        group[0].outputs.contains(&change),
+        split.outputs.iter().any(|o| {
+            o.assignment == Assignment::Fungible(40_000)
+                && o.txid == Some(witness.to_string())
+                && o.vout == Some(1)
+        }),
         "the burner keeps change"
     );
-    assert_eq!(group[0].asset_output_amount, MINTED);
+    let kept: u64 = split
+        .outputs
+        .iter()
+        .map(|o| match o.assignment {
+            Assignment::Fungible(amount) => amount,
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(kept, MINTED);
 
     // The mint's claim was confirmed against its lock, and only it.
     let mint = history.mints[0];
@@ -965,21 +973,20 @@ fn inspects_the_terminal_bundle_alone() {
         3,
         "the rights send, the mint and the burn"
     );
-    let inspected: Vec<bitcoin::Txid> = validated
-        .transitions_by_witness
+    let inspected: Vec<bitcoin::Txid> = summary::terminal_bundles(&history.consignment())
+        .unwrap()
         .iter()
         .map(|(txid, _)| *txid)
         .collect();
-    assert_eq!(inspected, vec![burn.tx.compute_txid()]);
-    assert!(
-        validated
-            .transitions_committed_by(history.mints[0].witness_id)
-            .is_empty(),
+    assert_eq!(
+        inspected,
+        vec![burn.tx.compute_txid()],
         "the mint's bundle is not inspected"
     );
+    assert_ne!(history.mints[0].witness_id, burn.tx.compute_txid());
     assert_eq!(
         validated.settling_transition.map(|t| t.op_id),
-        Some(burn.opid.to_string()),
+        Some(gen::opid_bytes(burn.opid)),
         "the settling burn comes from the one inspected bundle"
     );
 }
@@ -997,7 +1004,9 @@ fn settles_the_burn_before_a_terminal_transfer() {
 
     let validated = validate(&history.consignment()).expect("the burn is valid");
     assert_eq!(
-        validated.transitions_by_witness.len(),
+        summary::terminal_bundles(&history.consignment())
+            .unwrap()
+            .len(),
         2,
         "the burn and the transfer are both terminal"
     );
@@ -1008,7 +1017,7 @@ fn settles_the_burn_before_a_terminal_transfer() {
     let settling = validated.settling_transition.expect("the settling burn");
     assert_eq!(settling.transition_type, TypeOfTransition::Burn);
     assert_eq!(settling.burned_asset_amount, Some(half));
-    assert_eq!(settling.op_id, burn.opid.to_string());
+    assert_eq!(settling.op_id, gen::opid_bytes(burn.opid));
 }
 
 /// The enclave and consignment-utils (which the bridge uses) read the same
@@ -1025,7 +1034,7 @@ fn burn_facts_agree_with_the_bridge_parser() {
     };
     let anchor = info.witnesses.last().unwrap();
     let burn = anchor.transitions.last().unwrap();
-    assert_eq!(burn.op_id, last.op_id);
+    assert_eq!(burn.op_id, hex::encode(last.op_id));
     assert_eq!(
         Some(anchor.txid.parse::<bitcoin::Txid>().unwrap()),
         validated.settling_witness_txid
@@ -1152,16 +1161,17 @@ fn settles_the_burn_beside_a_companion_transfer_in_either_order() {
             .expect("the settling burn");
         assert_eq!(
             last.op_id,
-            burn_opid.to_string(),
+            gen::opid_bytes(burn_opid),
             "burn first: {burn_first}"
         );
         assert_eq!(last.burned_asset_amount, Some(half));
         assert_eq!(last.burn_reason, Some(gen::burn_reason_for(PAYEE)));
-        assert_eq!(validated.settling_op_id, Some(gen::opid_bytes(burn_opid)));
-        assert_eq!(
-            validated.transitions_committed_by(tx.compute_txid()).len(),
-            2
-        );
+        let bundles = summary::terminal_bundles(&history.consignment()).unwrap();
+        let [(witness, transitions)] = bundles.as_slice() else {
+            panic!("one terminal bundle");
+        };
+        assert_eq!(*witness, tx.compute_txid());
+        assert_eq!(transitions.len(), 2);
     }
 }
 
@@ -1235,11 +1245,16 @@ fn reads_a_mint_and_its_anchor() {
     );
     let last = validated.settling_transition.unwrap();
     assert_eq!(last.transition_type, TypeOfTransition::Mint);
-    assert_eq!(last.asset_output_amount, MINTED);
-    assert!(matches!(
-        last.outputs[0].seal,
-        OutputSeal::Confidential { .. }
-    ));
+    // rgb-lib's report of the mint: its units on one blinded seal.
+    let inspection = summary::terminal_inspection(&bytes);
+    let [minted] = inspection.witnesses[0].operations[0].transitions.as_slice() else {
+        panic!("one mint");
+    };
+    let [leg] = minted.outputs.as_slice() else {
+        panic!("one asset leg");
+    };
+    assert_eq!(leg.assignment, Assignment::Fungible(MINTED));
+    assert!(leg.is_concealed);
 }
 
 /// A mint of `MINTED` on `right`, to vout 2 of a witness tx that also spends
@@ -1490,7 +1505,7 @@ fn check_bijection_refuses_a_missing_extra_or_repeated_lock() {
 fn settling_summary_takes_the_one_burn_of_the_terminal_bundles() {
     use super::consensus::settling_summary;
     let txid = |b: u8| bitcoin::Txid::from_byte_array([b; 32]);
-    let of = |ty| transition_summary(&inspected_transition(ty, vec![]), WITNESS, "bcrt:").unwrap();
+    let of = |ty| transition_summary(&inspected_transition(ty)).unwrap();
     let transfer = of(TypeOfTransition::Transfer);
     let burn = of(TypeOfTransition::Burn);
 
@@ -1529,56 +1544,61 @@ fn settling_summary_takes_the_one_burn_of_the_terminal_bundles() {
 /// The display-order txid of the witness the inspected transitions sit in.
 const WITNESS: [u8; 32] = [0x77; 32];
 
-fn output(assignment: Assignment, txid: [u8; 32], vout: u32) -> RgbOutputInfo {
-    RgbOutputInfo {
-        txid: Some(hex::encode(txid)),
-        vout: Some(vout),
-        assignment,
-        is_concealed: false,
-        recipient_id: None,
-        is_ours: None,
-        is_terminal: Some(true),
-        blinding: None,
-    }
-}
+/// The OpId the inspected transitions carry.
+const OPID: [u8; 32] = [0xa6; 32];
 
-fn concealed(amount: u64, recipient: Option<&str>) -> RgbOutputInfo {
-    RgbOutputInfo {
-        txid: None,
-        vout: None,
-        is_concealed: true,
-        recipient_id: recipient.map(str::to_string),
-        ..output(Assignment::Fungible(amount), WITNESS, 0)
-    }
-}
-
-fn inspected_transition(ty: TypeOfTransition, outputs: Vec<RgbOutputInfo>) -> RgbTransitionInfo {
+fn inspected_transition(ty: TypeOfTransition) -> RgbTransitionInfo {
     RgbTransitionInfo {
         r#type: ty,
-        opid: "mint-op".into(),
+        opid: hex::encode(OPID),
         inputs: vec![],
-        outputs,
+        outputs: vec![],
         globals: vec![],
         metadata: vec![],
     }
 }
 
-/// The summary of `outputs` in a transfer on regtest.
-fn summary_of(outputs: Vec<RgbOutputInfo>) -> Result<TransitionSummary> {
-    let t = inspected_transition(TypeOfTransition::Transfer, outputs);
-    transition_summary(&t, WITNESS, "bcrt:")
+/// The summary holds the 32 bytes of the OpId rgb-lib reports as hex, and an
+/// id that is not 32 bytes of hex refuses.
+#[test]
+fn transition_summary_refuses_an_op_id_that_is_not_32_bytes_of_hex() {
+    let good = inspected_transition(TypeOfTransition::Burn);
+    assert_eq!(transition_summary(&good).unwrap().op_id, OPID);
+    let hex_id = hex::encode(OPID);
+    for bad in [
+        format!("0x{hex_id}"),
+        hex_id[..62].to_string(),
+        format!("{hex_id}00"),
+        format!("{}zz", &hex_id[..62]),
+        String::new(),
+    ] {
+        let t = RgbTransitionInfo {
+            opid: bad.clone(),
+            ..inspected_transition(TypeOfTransition::Burn)
+        };
+        let err = transition_summary(&t).unwrap_err().to_string();
+        assert!(err.contains("opid"), "{bad:?}: {err}");
+    }
 }
 
-/// rgb-lib lists amounts per output: their sum is checked here.
+/// The `burnReason` must be 32 bytes of hex.
 #[test]
-fn transition_summary_refuses_an_overflowing_total() {
-    let err = summary_of(vec![
-        output(Assignment::Fungible(u64::MAX), WITNESS, 1),
-        output(Assignment::Fungible(1), WITNESS, 2),
-    ])
-    .unwrap_err()
-    .to_string();
-    assert!(err.contains("output amount overflow"), "{err}");
+fn transition_summary_refuses_a_burn_reason_that_is_not_32_bytes() {
+    use rgb_lib::no_wallet::TransitionGlobal;
+    let with = |reason: String| RgbTransitionInfo {
+        globals: vec![
+            TransitionGlobal::BurnedAsset(7),
+            TransitionGlobal::BurnReason(reason),
+        ],
+        ..inspected_transition(TypeOfTransition::Burn)
+    };
+    let read = transition_summary(&with(hex::encode([0xab; 32]))).unwrap();
+    assert_eq!(read.burned_asset_amount, Some(7));
+    assert_eq!(read.burn_reason, Some([0xab; 32]));
+    for bad in ["abcd".to_string(), "zz".repeat(32), "ab".repeat(33)] {
+        let err = transition_summary(&with(bad)).unwrap_err().to_string();
+        assert!(err.contains("not 32 bytes of hex"), "{err}");
+    }
 }
 
 /// Each inspected type reads as the BFA schema id rgb-lib maps it from.
@@ -1594,39 +1614,10 @@ fn transition_summary_keeps_the_schema_transition_type() {
         bfa_schema::TS_TRANSFER_INFLATION,
         bfa_schema::TS_TRANSFER_LINK,
     ] {
-        let t = inspected_transition(bfa_schema::type_of(ty), vec![]);
-        let summary = transition_summary(&t, WITNESS, "bcrt:").unwrap();
+        let t = inspected_transition(bfa_schema::type_of(ty));
+        let summary = transition_summary(&t).unwrap();
         assert_eq!(summary.transition_type, bfa_schema::type_of(ty), "{ty}");
     }
-}
-
-#[test]
-fn transition_summary_refuses_a_concealed_seal_of_another_chain_or_none() {
-    for recipient in [Some("bc:utxob:abc"), Some("utxob:abc"), None] {
-        let err = summary_of(vec![concealed(1, recipient)])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            err.contains("is not a bcrt: recipient"),
-            "{recipient:?}: {err}"
-        );
-    }
-}
-
-#[test]
-fn transition_summary_refuses_a_seal_it_cannot_read_exactly() {
-    let short = RgbOutputInfo {
-        txid: Some("abcd".into()),
-        ..output(Assignment::Fungible(1), WITNESS, 0)
-    };
-    let err = summary_of(vec![short]).unwrap_err().to_string();
-    assert!(err.contains("not 32 bytes"), "{err}");
-    let no_vout = RgbOutputInfo {
-        vout: None,
-        ..output(Assignment::Fungible(1), WITNESS, 0)
-    };
-    let err = summary_of(vec![no_vout]).unwrap_err().to_string();
-    assert!(err.contains("without a txid and vout"), "{err}");
 }
 
 /// A BFA `mint` is the only mint shape, and a signing shape only in the
@@ -1698,26 +1689,23 @@ fn rgb_lib_report(bytes: &[u8]) -> rgb_lib::no_wallet::ConsignmentValidation {
         safe_height: None,
         witnesses: vec![],
         warnings: vec![],
+        inspection: None,
     }
 }
 
-/// rgb-lib must have validated a transfer of the expected asset, and any
-/// warning refuses.
+/// rgb-lib must have validated a transfer, and any warning refuses.
 #[test]
-fn an_rgb_lib_report_of_another_asset_a_contract_or_with_a_warning_is_refused() {
+fn an_rgb_lib_report_of_a_contract_or_with_a_warning_is_refused() {
     use super::consensus::check_validation;
     use rgb_lib::no_wallet::ValidationWarning;
     let bytes = burn_bytes();
-    let asset = asset_of(&bytes);
-    check_validation(&rgb_lib_report(&bytes), &asset).unwrap();
-    let other = rgb_lib_report(&listed_burn().0.consignment());
-    let err = check_validation(&other, &asset).unwrap_err().to_string();
-    assert!(err.contains(&format!("not a transfer of {asset}")), "{err}");
+    check_validation(&rgb_lib_report(&bytes)).unwrap();
     let contract = rgb_lib::no_wallet::ConsignmentValidation {
         is_transfer: false,
         ..rgb_lib_report(&bytes)
     };
-    assert!(check_validation(&contract, &asset).is_err());
+    let err = check_validation(&contract).unwrap_err().to_string();
+    assert!(err.contains("not a transfer"), "{err}");
     for warning in [
         ValidationWarning::InvalidSpvProof {
             bundle_id: "b".into(),
@@ -1734,9 +1722,142 @@ fn an_rgb_lib_report_of_another_asset_a_contract_or_with_a_warning_is_refused() 
             warnings: vec![warning],
             ..rgb_lib_report(&bytes)
         };
-        let err = check_validation(&warned, &asset).unwrap_err().to_string();
+        let err = check_validation(&warned).unwrap_err().to_string();
         assert!(err.contains("with the warning"), "{err}");
     }
+}
+
+/// The block of a witness is the one rgb-lib reports for it. A witness that is
+/// not mined, or mined without the hash of its block, refuses.
+#[test]
+fn a_witness_rgb_lib_reports_without_its_block_is_refused() {
+    use super::consensus::witness_blocks;
+    use rgb_lib::no_wallet::{ValidatedWitness, WitnessValidationStatus};
+    let bytes = burn_bytes();
+    let block_hash = mined(&witness_ids(&bytes)).headers[&1].block_hash();
+    let report = |status| rgb_lib::no_wallet::ConsignmentValidation {
+        witnesses: vec![ValidatedWitness {
+            txid: hex::encode(WITNESS),
+            status,
+            from_consignment: false,
+        }],
+        ..rgb_lib_report(&bytes)
+    };
+    let refusal = |status| witness_blocks(&report(status)).unwrap_err().to_string();
+    let mined_in = |block_hash: Option<String>| WitnessValidationStatus::Mined {
+        height: 1,
+        timestamp: 0,
+        block_hash,
+    };
+
+    // rgb-lib writes the hash as an explorer shows it.
+    let placed = witness_blocks(&report(mined_in(Some(block_hash.to_string())))).unwrap();
+    assert_eq!(
+        placed,
+        vec![WitnessBlock {
+            txid: WITNESS,
+            height: 1,
+            hash: block_hash.to_byte_array(),
+        }]
+    );
+
+    let err = refusal(mined_in(None));
+    assert!(err.contains("without the hash of the block"), "{err}");
+    for bad in [
+        String::new(),
+        "abcd".to_string(),
+        "zz".repeat(32),
+        "ab".repeat(33),
+    ] {
+        let err = refusal(mined_in(Some(bad)));
+        assert!(err.contains("not a block hash"), "{err}");
+    }
+    for status in [
+        WitnessValidationStatus::Tentative,
+        WitnessValidationStatus::Ignored,
+        WitnessValidationStatus::Archived,
+    ] {
+        let err = refusal(status);
+        assert!(err.contains("not mined"), "{err}");
+    }
+}
+
+/// rgb-lib must refuse a burn that carries `burnedAsset` or `burnReason`
+/// twice. The pinned BFA schema allows a burn at most one of each, and the
+/// enclave reads the two globals without counting them, so this fails if
+/// rgb-lib stops validating the count.
+#[test]
+fn rgb_lib_refuses_a_burn_that_carries_a_global_twice() {
+    use rgbstd::stl::BurnReason;
+    let reason = || {
+        BurnReason::from(amplify::Bytes32::from_byte_array(gen::burn_reason_for(
+            PAYEE,
+        )))
+    };
+    for twice in ["burnedAsset", "burnReason"] {
+        let (mut history, units) = minted();
+        let mut burn = history
+            .transition("burn")
+            .add_input(
+                units.opout,
+                AllocatedState::from(RevealedValue::from(MINTED)),
+            )
+            .unwrap()
+            .add_global_state("burnedAsset", rgbstd::Amount::from(MINTED))
+            .unwrap()
+            .add_global_state("burnReason", reason())
+            .unwrap();
+        burn = match twice {
+            "burnedAsset" => burn.add_global_state("burnedAsset", rgbstd::Amount::from(MINTED)),
+            _ => burn.add_global_state("burnReason", reason()),
+        }
+        .unwrap();
+        let burn = burn.complete_transition().unwrap();
+        history.commit(vec![burn], vec![units.outpoint], vec![gen::dust(3)]);
+        let err = error_of(validate(&history.consignment()));
+        assert!(
+            err.contains("invalid number of global state entries"),
+            "{twice}: {err}"
+        );
+    }
+}
+
+/// rgb-lib validates a contract consignment too, and the enclave signs only
+/// for a transfer: the contract file of a valid asset is refused.
+#[test]
+fn refuses_a_contract_consignment() {
+    use rgbstd::containers::{ConsignmentExt, Contract};
+    let (history, _) = minted();
+    let transfer = history.as_transfer();
+    let asset = transfer.contract_id().to_string();
+    let contract = Contract {
+        version: transfer.version,
+        transfer: false,
+        genesis: transfer.genesis.clone(),
+        // A contract file carries the genesis alone.
+        bundles: Default::default(),
+    };
+    let mut bytes = Vec::new();
+    contract.save(&mut bytes).unwrap();
+    let chain = mined(&[]);
+    let result =
+        validator().validate_consignment(&bytes, Some(&bind_all), &chain, &open_lists(&asset));
+    let err = error_of(result);
+    assert!(err.contains("not a transfer"), "{err}");
+}
+
+/// The settling transition validation returns is the one of the file's
+/// terminal bundles: rgb-lib reports, with the validation, the inspection it
+/// makes of the same file on its own.
+#[test]
+fn the_validated_settling_transition_is_the_one_of_the_terminal_bundles() {
+    use super::consensus::settling_summary;
+    let bytes = burn_bytes();
+    let validated = validate(&bytes).unwrap();
+    let inspected = summary::terminal_bundles(&bytes).unwrap();
+    let (witness, settling) = settling_summary(&inspected).unwrap().unwrap();
+    assert_eq!(validated.settling_witness_txid, Some(witness));
+    assert_eq!(validated.settling_transition, Some(settling));
 }
 
 /// The split-burn shape has one terminal bundle, and its burn settles.
@@ -1781,6 +1902,12 @@ fn each_rgb_lib_refusal_names_what_failed() {
                 details: "bad".into(),
             },
             "RGB consignment validation failed",
+        ),
+        (
+            E::RgbInspection {
+                details: "bad".into(),
+            },
+            "could not inspect the consignment it validated",
         ),
     ];
     for (e, expected) in cases {
@@ -2921,7 +3048,8 @@ fn consignment_validation_of_10_000_transfers_stays_within_the_factor() {
 
 /// A burn with a history of 10_000 transfers and an SPV proof on every bundle
 /// passes with the default limits: consensus, `MAX_CONSIGNMENT_BYTES` and the
-/// frame. Each proof has 13 siblings, the depth of a full mainnet block.
+/// frame. Each proof has 13 siblings, the depth of a full mainnet block, and
+/// holds against the header of its own block, which the test chain serves.
 ///
 /// Ignored by default because it is slow in a debug build.
 #[cfg(rgb_to_evm)]
@@ -2933,31 +3061,83 @@ fn a_history_of_10_000_transfers_fits_the_default_limits() {
     use crate::proto::enclave_request::Request;
     use crate::proto::sign_request::{DestinationNetwork, SourceNetwork};
     use crate::proto::{EnclaveRequest, EvmDestination, SignRequest};
-    use bitcoin::hashes::Hash;
+    use bitcoin::hashes::{sha256d, Hash, HashEngine};
 
     const TRANSFERS: usize = 10_000;
     const DEPTH: usize = 13;
+    /// The place of each witness in its block: a tx of a block of 2^13 txs.
+    const POS: u32 = 4_000;
 
-    let mut history = long_history(TRANSFERS);
-    for (i, bundle) in history.bundles.iter_mut().enumerate() {
+    // The root of a block that holds `txid` at `POS` under `siblings`.
+    let root_above = |txid: bitcoin::Txid, siblings: &[bitcoin::TxMerkleNode]| {
+        let mut node = txid.to_raw_hash();
+        let mut pos = POS;
+        for sibling in siblings {
+            let sibling = sibling.to_raw_hash();
+            let (left, right) = if pos.is_multiple_of(2) {
+                (node, sibling)
+            } else {
+                (sibling, node)
+            };
+            let mut engine = sha256d::Hash::engine();
+            engine.input(left.as_byte_array());
+            engine.input(right.as_byte_array());
+            node = sha256d::Hash::from_engine(engine);
+            pos /= 2;
+        }
+        bitcoin::TxMerkleNode::from_raw_hash(node)
+    };
+
+    // One block for each witness, from height 900_000. `as_transfer` proves
+    // each witness alone in its block, so the proofs are set after it.
+    let siblings = vec![bitcoin::TxMerkleNode::from_byte_array([0x5a; 32]); DEPTH];
+    let mut transfer = long_history(TRANSFERS).as_transfer();
+    let mut headers = std::collections::BTreeMap::new();
+    for (bundle, height) in transfer.bundles.iter_mut().zip(900_000u32..) {
+        let header = bitcoin::block::Header {
+            version: bitcoin::block::Version::ONE,
+            prev_blockhash: bitcoin::BlockHash::all_zeros(),
+            merkle_root: root_above(bundle.witness_id(), &siblings),
+            time: 1_700_000_000 + height,
+            bits: bitcoin::CompactTarget::from_consensus(0x207f_ffff),
+            nonce: 0,
+        };
+        headers.insert(height, header);
         bundle.spv_proof = Some(rgbstd::validation::SpvProof {
-            block_height: std::num::NonZeroU32::new(900_000 + i as u32).unwrap(),
-            pos: 4_000,
-            merkle: amplify::confinement::Confined::try_from(vec![
-                bitcoin::TxMerkleNode::from_byte_array(
-                    [0x5a; 32]
-                );
-                DEPTH
-            ])
-            .unwrap(),
+            block_height: std::num::NonZeroU32::new(height).unwrap(),
+            pos: POS,
+            merkle: amplify::confinement::Confined::try_from(siblings.clone()).unwrap(),
         });
     }
-    let consignment = history.consignment();
+    let chain = MinedBlocks { headers };
+    let consignment = gen::save(&transfer);
+
+    // The file carries the proofs: a proof of this depth on every bundle.
+    let saved = rgbstd::containers::Transfer::load(std::io::Cursor::new(&consignment)).unwrap();
+    assert_eq!(saved.bundles.len(), TRANSFERS + 2);
+    for bundle in saved.bundles.iter() {
+        let proof = bundle.spv_proof.as_ref().expect("a proof on every bundle");
+        assert_eq!(proof.merkle.len(), DEPTH);
+        assert_eq!(proof.pos, POS);
+    }
 
     let start = std::time::Instant::now();
-    let validated = validate(&consignment).unwrap();
+    let validated = validator()
+        .validate_consignment(
+            &consignment,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset_of(&consignment)),
+        )
+        .unwrap();
     let validate_ms = start.elapsed().as_millis();
     assert_eq!(validated.witness_txids.len(), TRANSFERS + 2);
+    // Each witness is placed in the block its proof holds in.
+    assert_eq!(validated.witness_blocks.len(), TRANSFERS + 2);
+    for block in &validated.witness_blocks {
+        let header = chain.headers[&block.height];
+        assert_eq!(block.hash, header.block_hash().to_byte_array());
+    }
 
     let cfg = BridgeConfig::default();
     assert!(

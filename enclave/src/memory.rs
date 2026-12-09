@@ -31,6 +31,10 @@
 //!   assignment. It takes about 31 times the bytes of the widest fascia
 //!   measured, one propagate of 4 400 rights (`rgb::psbt_commit`). The core
 //!   drops its own fascia first, so only one decoded fascia is live at a time.
+//!   The inspection also builds the BFA schema rules, whose heap does not
+//!   depend on the fascia ([`FASCIA_SCHEMA_BYTES`]). A small request with a
+//!   fascia therefore takes more than the factor, and the baseline counts
+//!   that heap for each worker.
 //! - Attestation documents, at most `attestation_verify::MAX_DOCUMENT_BYTES`:
 //!   about 48 times for a document of CBOR nulls.
 //! - Consignments, at most `max_consignment_bytes`: about 49 times for
@@ -175,11 +179,23 @@ pub const fn request_bound(frame: usize) -> usize {
     REQUEST_MEMORY_FACTOR * frame + ELEMENTS_BYTES
 }
 
+/// Heap rgb-lib's fascia inspection takes for the BFA schema rules. It builds
+/// them for each inspection and drops them with it, and their size does not
+/// depend on the fascia. The measured value is about 431 000 bytes: a refill
+/// of one right to three through `dispatch` peaks at 464 663 bytes with the
+/// schema rules and at 33 304 bytes without them
+/// (`server::rights_refill::tests::a_refill_through_dispatch_stays_within_the_request_bound`).
+/// A request of the mint signer runs one inspection at a time, so
+/// [`BASELINE_BYTES`] counts one for each worker.
+pub const FASCIA_SCHEMA_BYTES: usize = 448 * 1024;
+
 /// Memory the enclave uses with no request in flight. This covers the binary
 /// and its root file system, the SPV header chain, the schema rules, the
 /// replay guards, the request queue and the forwarder connections (two
-/// threads each, at most `MAX_CONNECTIONS` for each forwarder). On the burn
-/// signer, each validator child builds its own schema rules
+/// threads each, at most `MAX_CONNECTIONS` for each forwarder). On the mint
+/// signer, it also covers the schema rules of one fascia inspection for each
+/// worker ([`FASCIA_SCHEMA_BYTES`]), which a request holds beyond its request
+/// bound. On the burn signer, each validator child builds its own schema rules
 /// ([`VALIDATOR_BASELINE_BYTES`]). It also covers allocator overhead and
 /// fragmentation, which the tests do not count because they count requested
 /// bytes. The value is an estimate with headroom. The binary, the root file
@@ -533,18 +549,33 @@ pub(crate) mod peak {
     /// `WIRE_ELEMENT_BYTES` for each element. Tighter than the request bound,
     /// which takes the element limit. For a whole request through `dispatch`.
     pub(crate) fn assert_within_model(what: &str, frame_len: usize, elements: usize, peak: usize) {
+        assert_within_model_plus(what, frame_len, elements, 0, peak);
+    }
+
+    /// [`assert_within_model`] for a request that also holds `fixed` bytes
+    /// whose size does not depend on the request. For a request of the mint
+    /// signer with a fascia, `fixed` is `FASCIA_SCHEMA_BYTES`: the schema
+    /// rules that rgb-lib builds for the inspection of any fascia.
+    pub(crate) fn assert_within_model_plus(
+        what: &str,
+        frame_len: usize,
+        elements: usize,
+        fixed: usize,
+        peak: usize,
+    ) {
         let elements_bytes = super::WIRE_ELEMENT_BYTES * elements;
-        let budget = super::REQUEST_MEMORY_FACTOR * frame_len + elements_bytes;
-        // Signed: below zero when the element term alone covers the peak.
-        let beyond = (peak as f64 - elements_bytes as f64) / frame_len.max(1) as f64;
+        let budget = super::REQUEST_MEMORY_FACTOR * frame_len + elements_bytes + fixed;
+        // Signed: below zero when the element and fixed terms cover the peak.
+        let beyond = (peak as f64 - (elements_bytes + fixed) as f64) / frame_len.max(1) as f64;
         println!(
             "{what}: {frame_len} frame bytes, {elements} elements ({elements_bytes} bytes), \
-             peak heap {peak} bytes, factor {beyond:.2} beyond the elements, model {budget} bytes"
+             {fixed} fixed bytes, peak heap {peak} bytes, factor {beyond:.2} beyond the elements \
+             and the fixed bytes, model {budget} bytes"
         );
         assert!(
             peak <= budget,
             "{what}: peak heap {peak} bytes is above the model of {budget} bytes for a \
-             {frame_len}-byte frame with {elements} elements"
+             {frame_len}-byte frame with {elements} elements and {fixed} fixed bytes"
         );
     }
 

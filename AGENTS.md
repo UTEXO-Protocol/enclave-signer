@@ -295,9 +295,13 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   validator child, and the enclave process gives each resolver answer
   ([validator child](docs/tee-spec.md#validator-child-burn-signer)).
   Prove what a mint or refill transaction commits only with rgb-lib's
-  `inspect_fascia`, and refuse what it refuses; the enclave's own rules around
-  it select the asset, the one transition to read and what a side transition
-  may do.
+  `inspect_fascia`, and refuse what it refuses. Give it the BFA schema for the
+  pinned asset, so rgb-lib checks the structure of each transition of that
+  asset, and refuse a bundle of the pinned asset that rgb-lib did not check
+  against it. Read past a bundle of another contract; do not refuse it. The
+  enclave's own rules around it select the asset, the one transition to read
+  and what a side transition may do, and hold the rules that the schema
+  enforces only in a script.
   rgb-lib is the only RGB crate that `enclave/Cargo.toml` names as a normal
   or build dependency; the tests name the others as dev-dependencies. The
   enclave code then reaches rgb-ops only through rgb-lib's re-exports, and

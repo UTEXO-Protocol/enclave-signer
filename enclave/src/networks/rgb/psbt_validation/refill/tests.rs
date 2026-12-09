@@ -250,10 +250,14 @@ fn refuses_a_right_past_the_last_output() {
 
 // ===== RR6-RR8 on the committed transition =====
 
+/// rgb-lib's refusal of a transition whose structure the BFA schema does not
+/// allow. RR7 is this check: the enclave has no check of its own for it.
+const NOT_BFA: &str = "doesn't follow the BridgedFungibleAsset schema";
+
 /// `transition` as the core reads it: committed in a PSBT whose outputs cover
 /// the vouts its seals name, then read back through rgb-lib's inspection.
-/// rgb-lib refuses a shape its schemas cannot represent, so this returns the
-/// refusal instead of unwrapping: some rules are enforced inside rgb-lib.
+/// rgb-lib refuses a transition that does not follow the BFA schema, so this
+/// returns the refusal instead of unwrapping.
 fn committed(history: &mut History, transition: Transition) -> Result<Committed> {
     let outputs: Vec<_> = (0..OUTPUTS).map(|_| gen::dust(1)).collect();
     let sent = history.commit_psbt(vec![transition], vec![gen::outpoint(0xF0, 0)], outputs);
@@ -371,9 +375,48 @@ fn refuses_a_transition_that_puts_two_rights_on_one_vout() {
     assert!(refusal_of(history, send).contains("two rights on vout 1"));
 }
 
-/// Rights move only by propagate: TS_TRANSFER moves units only.
+/// RR6: a transfer that follows the BFA schema passes rgb-lib, and the
+/// enclave refuses it as the refill: only a propagate moves rights.
 #[test]
-fn refuses_a_transfer_a_mint_or_a_burn_as_the_refill() {
+fn refuses_a_transfer_as_the_refill() {
+    let (mut history, _) = issued(&[0xA0]);
+    let units = Opout::new(OpId::from([0x55; 32]), bfa_schema::OS_ASSET, 0);
+    let transfer = history
+        .transition("transfer")
+        .add_input(units, AllocatedState::from(RevealedValue::from(5u64)))
+        .unwrap()
+        .add_fungible_state("assetOwner", GraphSeal::with_blinded_vout(1u32, 1), 5u64)
+        .unwrap()
+        .complete_transition()
+        .unwrap();
+    let err = refusal_of(history, transfer);
+    assert!(err.contains("requires a propagate transition"), "{err}");
+}
+
+/// RR6: so does a mint that follows the BFA schema.
+#[test]
+fn refuses_a_mint_as_the_refill() {
+    let (mut history, rights) = issued(&[0xA0]);
+    let mint = history
+        .transition("mint")
+        .add_input(rights[0].opout, AllocatedState::Void)
+        .unwrap()
+        .add_metadata("beforeBlock", rgbstd::stl::BlockNumber::from(90u64))
+        .unwrap()
+        .add_global_state("issuedSupply", rgbstd::Amount::from(5u64))
+        .unwrap()
+        .add_fungible_state("assetOwner", GraphSeal::with_blinded_vout(1u32, 1), 5u64)
+        .unwrap()
+        .complete_transition()
+        .unwrap();
+    let err = refusal_of(history, mint);
+    assert!(err.contains("requires a propagate transition"), "{err}");
+}
+
+/// Rights under another transition type: the BFA schema gives no other type a
+/// `mintRight` output, so rgb-lib refuses each.
+#[test]
+fn refuses_rights_sent_by_a_transfer_a_mint_or_a_burn() {
     for transition_type in [
         bfa_schema::TS_TRANSFER,
         bfa_schema::TS_MINT,
@@ -382,10 +425,12 @@ fn refuses_a_transfer_a_mint_or_a_burn_as_the_refill() {
         let (history, mut send) = rights_send(&[1, 2]);
         send.transition_type = rgbstd::TransitionType::with(transition_type);
         let err = refusal_of(history, send);
-        assert!(err.contains("requires a propagate transition"), "{err}");
+        assert!(err.contains(NOT_BFA), "type {transition_type}: {err}");
     }
 }
 
+/// RR7: rgb-lib checks the type and the count of the inputs against the BFA
+/// schema. A propagate of units breaks both rules, and rgb-lib reports either.
 #[test]
 fn refuses_an_asset_input() {
     let (mut history, _) = issued(&[0xA0]);
@@ -401,7 +446,12 @@ fn refuses_an_asset_input() {
         .complete_transition()
         .unwrap();
     let err = refusal_of(history, send);
-    assert!(err.contains("exactly one mintRight"), "{err}");
+    assert!(
+        err.contains(NOT_BFA)
+            && (err.contains("uses invalid assignment type 4000")
+                || err.contains("invalid number of input entries of type 4013")),
+        "{err}"
+    );
 }
 
 #[test]
@@ -420,7 +470,12 @@ fn refuses_two_rights_in() {
         .complete_transition()
         .unwrap();
     let err = refusal_of(history, send);
-    assert!(err.contains("exactly one mintRight"), "{err}");
+    assert!(
+        err.contains(NOT_BFA)
+            && err.contains("invalid number of input entries of type 4013")
+            && err.contains("while 2 were provided"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -439,7 +494,10 @@ fn refuses_units_on_the_propagate() {
         .complete_transition()
         .unwrap();
     let err = refusal_of(history, send);
-    assert!(err.contains("moves rights only"), "{err}");
+    assert!(
+        err.contains(NOT_BFA) && err.contains("uses invalid assignment type 4000"),
+        "{err}"
+    );
 }
 
 /// Consensus refuses a right with an amount, so the spent right would die.
@@ -463,7 +521,10 @@ fn refuses_rights_that_carry_an_amount() {
         .insert(bfa_schema::OS_MINT, legs.unwrap())
         .unwrap();
     let err = refusal_of(history, send);
-    assert!(err.contains("unknown assignment type: 4013"), "{err}");
+    assert!(
+        err.contains("currently unsupported assignment type: 4013"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -476,21 +537,23 @@ fn refuses_a_global_on_the_propagate() {
         .insert(bfa_schema::GS_BURNED_ASSET, value)
         .unwrap();
     let err = refusal_of(history, send);
-    assert!(err.contains("moves rights only"), "{err}");
+    assert!(
+        err.contains(NOT_BFA) && err.contains("uses invalid global state type 0x07DF"),
+        "{err}"
+    );
 }
 
 #[test]
 fn refuses_metadata_on_the_propagate() {
-    let (mut history, mut send) = rights_send(&[1, 2]);
+    let (history, mut send) = rights_send(&[1, 2]);
     let before_block =
         amplify::confinement::SmallBlob::try_from(90u64.to_le_bytes().to_vec()).unwrap();
     send.metadata
         .insert(bfa_schema::MS_BEFORE_BLOCK, MetaValue::from(before_block))
         .unwrap();
-    let committed = committed(&mut history, send).unwrap();
-    let err = refill_rights(&committed).unwrap_err();
+    let err = refusal_of(history, send);
     assert!(
-        matches!(&err, EnclaveError::CrossCheck(text) if text.contains("moves rights only")),
+        err.contains(NOT_BFA) && err.contains("uses invalid metadata type 0x03EB"),
         "{err}"
     );
 }

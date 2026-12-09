@@ -1132,7 +1132,8 @@ fn refuses_a_lock_at_or_after_before_block() {
 }
 
 /// A mint that passes its right on to the bridge change, an output the
-/// enclave owns. The mint signer refuses it all the same.
+/// enclave owns. The BFA schema gives a mint asset units only, so rgb-lib
+/// refuses the fascia and the mint signer signs nothing.
 #[test]
 fn refuses_a_mint_that_passes_its_right_on() {
     let refusal = refusal(&drive(&build_on(
@@ -1141,7 +1142,11 @@ fn refuses_a_mint_that_passes_its_right_on() {
         Shape::KeepsRight,
         Payee::Blinded,
     )));
-    assert!(refusal.contains("mint assigns [MintRight]"), "{refusal}");
+    assert!(
+        refusal.contains("doesn't follow the BridgedFungibleAsset schema")
+            && refusal.contains("uses invalid assignment type 4013"),
+        "{refusal}"
+    );
 }
 
 /// Other state of the right's UTXO moves to the bridge change by a second

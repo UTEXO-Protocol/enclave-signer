@@ -9,7 +9,7 @@ use rgb_lib::Assignment;
 
 use super::super::btc_ownership;
 use super::super::flow;
-use super::super::psbt_commit::{assert_single_right_input, witness_vout, Committed};
+use super::super::psbt_commit::{witness_vout, Committed};
 use super::super::validation::lock_id;
 use super::assert_keeps_all_sats;
 use crate::error::{EnclaveError, Result};
@@ -79,11 +79,17 @@ pub type MintSatsCheck<'a> = &'a dyn Fn(&Psbt, &MintRecipient) -> Result<()>;
 
 /// M1-M5 and M7: a `mint` that consumes one right and issues exactly its
 /// `issuedSupply` to one recipient seal, nothing else.
+///
+/// M2, M3 and the shape of M4 are rgb-lib's: `inspect_fascia` checks every
+/// transition of the pinned asset against the BFA schema. So a mint closes
+/// exactly one `mintRight`, assigns asset units only, and carries exactly one
+/// `issuedSupply` and one `beforeBlock`. The rules here are the ones the
+/// schema leaves open, or enforces only in a script that rgb-lib does not run
+/// without a wallet: the transition is a mint, its units equal its
+/// `issuedSupply`, which is not 0, and it pays one seal.
 pub fn mint_facts(committed: &Committed) -> Result<MintFacts> {
     let transition = &committed.transition;
     assert_mint_type(transition)?;
-    assert_single_right_input(&transition.inputs, "a mint")?;
-    assert_asset_assignments_only(transition)?;
     let (issued, before_block) = mint_globals(transition)?;
     let (units, recipient) = one_asset_leg(transition, committed.txid)?;
     if units != issued {
@@ -171,28 +177,9 @@ fn assert_mint_type(transition: &RgbTransitionInfo) -> Result<()> {
     Ok(())
 }
 
-/// M3: asset units only, so no `mintRight` passed on and no link. A right
-/// passed on could go to a seal the host holds, and would put this mint in a
-/// later mint's history.
-fn assert_asset_assignments_only(transition: &RgbTransitionInfo) -> Result<()> {
-    let others: Vec<_> = transition
-        .outputs
-        .iter()
-        .map(|o| &o.assignment)
-        .filter(|a| !matches!(a, Assignment::Fungible(_)))
-        .collect();
-    if !others.is_empty() {
-        return Err(EnclaveError::CrossCheck(format!(
-            "mint assigns {others:?} - a mint assigns asset units only, and the mint signer \
-             signs only a mint that consumes its right"
-        )));
-    }
-    Ok(())
-}
-
-/// M4: exactly `issuedSupply` (> 0) and `beforeBlock`, the values the VM's
-/// `sas` and `plc` read. Nothing else rides along. rgb-lib decoded each, so a
-/// malformed value never reaches here.
+/// M4: `issuedSupply` (> 0) and `beforeBlock`, the values the VM's `sas` and
+/// `plc` read. The BFA schema gives a mint exactly these two, and rgb-lib
+/// decoded each, so a malformed value never reaches here.
 fn mint_globals(transition: &RgbTransitionInfo) -> Result<(u64, u64)> {
     let (&[TransitionGlobal::IssuedSupply(issued)], &[TransitionMetadata::BeforeBlock(before)]) = (
         transition.globals.as_slice(),

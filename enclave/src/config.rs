@@ -22,7 +22,7 @@ use attestation_verify::{BitcoinNetwork, EvmFinalityTag};
 /// The default is sized for a history of 10_000 state transitions. A V1
 /// consignment carries no schema or types. Each transition adds about 470
 /// bytes, or 890 with an SPV proof of a full mainnet block. Measured: 10_002
-/// transitions with a proof each are 8_932_069 bytes
+/// transitions with a proof each are 8_932_078 bytes
 /// (`a_history_of_10_000_transfers_fits_the_default_limits`).
 ///
 /// The memory model caps the value here. Validating the densest consignment

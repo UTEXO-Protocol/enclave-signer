@@ -654,12 +654,18 @@ The mint signer checks no witness.
    proof against the header the enclave serves from this chain: the path has
    at most 32 levels and uses up the transaction position, one bit per level.
    The enclave serves a header only when its block is at least
-   `SPV_MIN_CONFIRMATIONS` deep, and looks no transaction up. One validation
-   reads one view of the chain: the enclave serves no header above the height
-   that was that deep when the validation began, which is also the safe height
-   rgb-lib checks each witness against, and it serves one header for a height.
-   A block that gets that deep, or a header that changes, while the validation
-   runs refuses it; the caller sends the request again. rgb-lib also refuses
+   `SPV_MIN_CONFIRMATIONS` deep, and looks no transaction up. The enclave
+   serves no header above the height that was that deep when the validation
+   began, which is also the safe height rgb-lib checks each witness against.
+   A block that gets that deep while the validation runs refuses it. rgb-lib
+   reports, for each witness, the hash of the header its proof holds against,
+   and the enclave takes the block of the witness from that report alone. It
+   refuses a witness that rgb-lib reports without that hash, which is the
+   case when the proof holds against two headers the enclave served for one
+   height and rgb-lib cannot tell them apart. After the validation, the
+   enclave confirms under one lock that its chain still holds each of these
+   blocks, so a header that changes while the validation runs refuses the
+   request; the caller sends the request again. rgb-lib also refuses
    a path on which a hashed node is a 64-byte transaction (CVE-2017-12842).
    A proof that does not hold refuses the witness: rgb-lib then asks the
    enclave for the witness status, and the enclave refuses.

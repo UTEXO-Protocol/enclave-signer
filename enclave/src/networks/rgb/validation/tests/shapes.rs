@@ -302,7 +302,187 @@ fn accepts_a_burn_whose_witnesses_share_a_block() {
     expected.sort();
     reported.sort();
     assert_eq!(reported, expected);
-    assert_eq!(validated.settling_op_id, Some(gen::opid_bytes(burn.opid)));
+    assert_eq!(
+        validated.settling_transition.map(|settling| settling.op_id),
+        Some(gen::opid_bytes(burn.opid))
+    );
+}
+
+/// A consignment may list one witness in two entries, each disclosing one
+/// transition of its bundle and carrying an SPV proof of its own. Consensus
+/// verifies the proof of the first entry, and rgb-lib reports the block of
+/// that proof. So a second entry whose proof does not hold changes nothing,
+/// and a first entry whose proof does not hold refuses the burn: the enclave
+/// looks no tx up.
+#[test]
+fn a_witness_listed_twice_is_placed_by_the_proof_of_its_first_entry() {
+    let (mut history, units) = minted();
+    let moved = history.transfer(units, MINTED);
+    let reason = Some(gen::burn_reason_for(PAYEE));
+    let burn = history.burn(moved, MINTED, Some(60_000), reason);
+    let burn_txid = burn.tx.compute_txid();
+    let blocks = vec![
+        vec![history.mints[0].witness_id],
+        vec![moved.outpoint.txid, burn_txid],
+    ];
+    let chain = MinedBlocks::of_blocks(&blocks);
+    // The burn's bundle holds the split and the burn that spends it. Each
+    // entry discloses one of them, the split first. `broken` is the entry
+    // whose proof names a position its merkle path does not lead to.
+    let validate_with = |broken: usize| {
+        let mut transfer = history.as_transfer();
+        gen::prove_in_blocks(&mut transfer, &blocks);
+        let mut entries: Vec<_> = transfer.bundles.iter().cloned().collect();
+        let at = entries
+            .iter()
+            .position(|entry| entry.witness_id() == burn_txid)
+            .unwrap();
+        let whole = entries.remove(at);
+        let disclosed: Vec<_> = whole.bundle.known_transitions.iter().collect();
+        assert_eq!(disclosed.len(), 2);
+        assert_eq!(disclosed[1].opid, burn.opid);
+        for (no, known) in disclosed.iter().enumerate() {
+            let mut entry = whole.clone();
+            entry.bundle = whole.bundle.to_concealed_except(known.opid).unwrap();
+            if no == broken {
+                entry.spv_proof.as_mut().unwrap().pos ^= 1;
+            }
+            entries.push(entry);
+        }
+        transfer.bundles = amplify::confinement::Confined::try_from(entries).unwrap();
+        let bytes = gen::save(&transfer);
+        validator().validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset_of(&bytes)),
+        )
+    };
+
+    let validated = validate_with(1).expect("the proof of the first entry holds");
+    let block = validated
+        .witness_blocks
+        .iter()
+        .find(|block| block.txid == display_bytes(burn_txid))
+        .expect("the burn witness has a block");
+    assert_eq!(block.height, 2);
+    assert_eq!(block.hash, chain.headers[&2].block_hash().to_byte_array());
+    assert_eq!(
+        validated.settling_transition.map(|settling| settling.op_id),
+        Some(gen::opid_bytes(burn.opid))
+    );
+
+    let err = validate_with(0).unwrap_err().to_string();
+    assert!(err.contains("is not proven on chain"), "{err}");
+}
+
+/// A header source whose block at `height` is `later` after its first read,
+/// as a chain is when a reorg replaces a block between two reads.
+struct Changing<'a> {
+    chain: &'a MinedBlocks,
+    height: u32,
+    later: bitcoin::block::Header,
+    reads: std::cell::Cell<u32>,
+}
+
+impl BuriedHeaders for Changing<'_> {
+    fn buried_header(&self, height: u32) -> Result<bitcoin::block::Header> {
+        if height == self.height {
+            let reads = self.reads.get();
+            self.reads.set(reads + 1);
+            if reads > 0 {
+                return Ok(self.later);
+            }
+        }
+        self.chain.buried_header(height)
+    }
+
+    fn safe_height(&self) -> Option<std::num::NonZeroU32> {
+        self.chain.safe_height()
+    }
+}
+
+/// The enclave keeps no record of the headers it serves: the block of a
+/// witness is the one rgb-lib reports for it. When the header of a block
+/// changes between the proofs of its two witnesses, rgb-lib must report for
+/// each witness the header its own proof was checked against, and none when
+/// it cannot tell the two headers apart. This fails if rgb-lib reports one
+/// header of a height for a proof checked against another.
+#[test]
+fn a_header_that_changes_between_two_proofs_names_each_witness_its_own_block() {
+    let (bytes, chain, _, blocks) = burn_in_a_shared_block();
+    let (height, shared) = (1u32..)
+        .zip(&blocks)
+        .find(|(_, txids)| txids.len() == 2)
+        .expect("a block with two witnesses");
+    let first = chain.headers[&height];
+    let validate = |later| {
+        let source = Changing {
+            chain: &chain,
+            height,
+            later,
+            reads: std::cell::Cell::new(0),
+        };
+        let validated = validator().validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &source,
+            &open_lists(&asset_of(&bytes)),
+        );
+        assert_eq!(source.reads.get(), 2, "one read for each proof");
+        validated
+    };
+
+    // Which witness has the second read: under another merkle root on that
+    // read, its proof does not hold, and the refusal names it.
+    let other_root = bitcoin::block::Header {
+        merkle_root: bitcoin::TxMerkleNode::from_byte_array([0x3c; 32]),
+        ..first
+    };
+    let err = error_of(validate(other_root));
+    assert!(err.contains("not proven on chain"), "{err}");
+    let read_second = |txid: &&bitcoin::Txid| err.contains(&txid.to_string());
+    let [second_read] = shared.iter().filter(read_second).collect::<Vec<_>>()[..] else {
+        panic!("the refusal names one witness of the block: {err}");
+    };
+    let [first_read] = shared
+        .iter()
+        .filter(|txid| !read_second(txid))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("the block has two witnesses");
+    };
+
+    // The same merkle root at another time: each proof holds against both
+    // headers, and the time rgb-lib placed the witness at tells them apart.
+    // Each witness gets the header of its own read.
+    let later = bitcoin::block::Header {
+        time: first.time + 1,
+        ..first
+    };
+    let validated = validate(later).expect("each witness is placed in one block");
+    let mut placed: Vec<([u8; 32], [u8; 32])> = validated
+        .witness_blocks
+        .iter()
+        .filter(|block| block.height == height)
+        .map(|block| (block.txid, block.hash))
+        .collect();
+    placed.sort_unstable();
+    let mut expected = [(first_read, first), (second_read, later)]
+        .map(|(txid, header)| (display_bytes(*txid), header.block_hash().to_byte_array()));
+    expected.sort_unstable();
+    // A chain holds one block at a height, so `confirm_witness_block` then
+    // refuses the witness whose block the chain no longer holds.
+    assert_eq!(placed, expected);
+
+    // The same merkle root and time under another nonce: nothing tells the
+    // two headers apart, and rgb-lib reports no block.
+    let twin = bitcoin::block::Header {
+        nonce: first.nonce + 1,
+        ..first
+    };
+    let err = error_of(validate(twin));
+    assert!(err.contains("without the hash of the block"), "{err}");
 }
 
 /// rgb-lib gives each inspected witness one operation, the bundle of the
@@ -315,7 +495,9 @@ fn refuses_a_witness_inspected_with_other_than_one_operation() {
         asset_id: "rgb:asset".into(),
         committed_transition_count: 1,
         committed_input_count: 1,
-        transitions: vec![inspected_transition(TypeOfTransition::Burn, vec![])],
+        transitions: vec![inspected_transition(TypeOfTransition::Burn)],
+        // The inspection of a consignment checks no schema: its validation does.
+        checked_schema: None,
     };
     let witness = |count: usize| RgbInspection {
         txid: hex::encode(WITNESS),
@@ -323,11 +505,9 @@ fn refuses_a_witness_inspected_with_other_than_one_operation() {
         commitment_hex: String::new(),
         operations: vec![operation.clone(); count],
     };
-    assert!(witness_summary(&witness(1), "bcrt:").is_ok());
+    assert!(witness_summary(&witness(1)).is_ok());
     for count in [0, 2] {
-        let err = witness_summary(&witness(count), "bcrt:")
-            .unwrap_err()
-            .to_string();
+        let err = witness_summary(&witness(count)).unwrap_err().to_string();
         let refusal = format!(
             "rgb-lib inspected {count} operations in witness {}, expected one",
             hex::encode(WITNESS)
@@ -361,7 +541,7 @@ fn accepts_a_burn_whose_witness_also_commits_another_contract() {
 
     let validated = validate(&history.consignment()).expect("a burn beside another contract");
     let settling = validated.settling_transition.expect("the settling burn");
-    assert_eq!(settling.op_id, burn_opid.to_string());
+    assert_eq!(settling.op_id, gen::opid_bytes(burn_opid));
     assert_eq!(settling.burned_asset_amount, Some(60_000));
     assert_eq!(settling.burn_reason, Some(reason));
 }

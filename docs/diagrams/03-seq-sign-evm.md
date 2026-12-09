@@ -46,6 +46,7 @@ sequenceDiagram
     Rgb->>Spv: buried_header(height) under a short chain lock,<br/>not above the safe height, only at depth ≥ SPV_MIN_CONFIRMATIONS,<br/>else REFUSE
     Rgb-->>Child: the 80-byte header
     Child->>Child: no transaction lookup: a witness is Mined(height) only when<br/>the SPV proof in the consignment holds against that header
+    Child->>Child: the block of each witness: the hash of that header,<br/>as rgb-lib reports it with the witness (none => REFUSE)
     opt genesis names a reject list
         Child->>Child: reject-list resolver: the list rgb-lib names must be an EVM contract
         Child->>Rgb: RejectList(chain id, address), once
@@ -54,8 +55,9 @@ sequenceDiagram
         Child->>Child: rgb-lib decides from the entries which opouts are rejected and allowed
         Child->>Child: rgb-lib: an input or output of a terminal operation<br/>reaches a rejected opout before an allowed one => REFUSE
     end
+    Child->>Child: rgb-lib, in the same call, inspects the terminal bundles<br/>of the consignment it found valid
     Child->>Child: the bound locks are the anchors, one for one
-    Child->>Child: rgb-lib inspect_consignment(Terminals) on the same file:<br/>the flat summary of the terminal bundles
+    Child->>Child: the flat summary of the terminal bundles, from that inspection
     Child->>Child: settling transition (their one burn):<br/>burnedAsset, burnReason, OpId
     Child-->>Rgb: Verdict: Validated, Refused or held
     Rgb->>Child: SIGKILL and reap after the verdict, the end of the socket,<br/>the kill time or a broken protocol, then remove the scratch file

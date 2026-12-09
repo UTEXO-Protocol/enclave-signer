@@ -1,18 +1,18 @@
 //! The flat transition summary over every consignment shape the generator
-//! makes. A reference reading of the rgbstd `Transfer` pins each field, and
-//! rgb-lib's inspection must match it, as must the parser the bridge reads
-//! burns with (consignment-utils).
+//! makes. A reference reading of the rgbstd `Transfer` pins each field the
+//! burn path binds, and rgb-lib's inspection must match it, as must the parser
+//! the bridge reads burns with (consignment-utils).
 //!
 //! The reference reading is this file's own: production reads a consignment
 //! only through rgb-lib's inspection, so an oracle that shared its code could
 //! not tell whether either reading is right.
 
 use amplify::Wrapper;
-use rgb_consignment::{ConsignmentInfo, SealInfo};
+use rgb_consignment::ConsignmentInfo;
+use rgb_lib::no_wallet::BundleFilter;
 use rgbstd::containers::Transfer;
 use rgbstd::contract::TransitionBuilder;
-use rgbstd::txout::TxoSeal;
-use rgbstd::{ChainNet, ContractId, Operation, TypedAssigns};
+use rgbstd::{ChainNet, ContractId, Operation};
 
 use super::super::super::scratch::with_scratch_file;
 use super::*;
@@ -21,7 +21,7 @@ use crate::networks::rgb::bfa_schema;
 type Summary = Vec<(bitcoin::Txid, Vec<TransitionSummary>)>;
 
 /// The summary read straight from the rgbstd types: every transition per
-/// witness, its `OS_ASSET` fungible outputs, seals as the consignment holds them.
+/// witness.
 fn reference_summary(transfer: &Transfer) -> Summary {
     transfer
         .bundles
@@ -39,16 +39,6 @@ fn reference_summary(transfer: &Transfer) -> Summary {
 }
 
 fn reference_transition(t: &rgbstd::Transition, opid: rgbstd::OpId) -> TransitionSummary {
-    let outputs: Vec<TransitionOutput> = t
-        .assignments
-        .iter()
-        .filter(|(ty, _)| **ty == bfa_schema::OS_ASSET)
-        .flat_map(|(_, assigns)| match assigns {
-            TypedAssigns::Fungible(vec) => vec.iter().map(reference_output).collect(),
-            _ => Vec::new(),
-        })
-        .collect();
-    let total = outputs.iter().map(|o| o.amount).sum();
     let global = |ty| {
         t.globals
             .get(&ty)
@@ -56,38 +46,11 @@ fn reference_transition(t: &rgbstd::Transition, opid: rgbstd::OpId) -> Transitio
             .map(|v| v.as_slice().to_vec())
     };
     TransitionSummary {
-        op_id: opid.to_string(),
+        op_id: opid.to_byte_array(),
         transition_type: bfa_schema::type_of(t.transition_type.to_inner()),
-        asset_output_amount: total,
-        outputs,
         burned_asset_amount: global(bfa_schema::GS_BURNED_ASSET)
             .map(|b| u64::from_le_bytes(b.try_into().unwrap())),
         burn_reason: global(bfa_schema::GS_BURN_REASON).map(|b| b.try_into().unwrap()),
-    }
-}
-
-fn reference_output(a: &rgbstd::Assign<RevealedValue, GraphSeal>) -> TransitionOutput {
-    TransitionOutput {
-        amount: a.state.as_u64(),
-        seal: reference_seal(&a.seal),
-    }
-}
-
-/// The seal as rgbstd holds it, in the shape the summary carries. A seal of
-/// the witness tx names no txid here, which is how rgbstd stores it.
-fn reference_seal(seal: &BuilderSeal<GraphSeal>) -> OutputSeal {
-    match seal {
-        BuilderSeal::Revealed(seal) => OutputSeal::Revealed {
-            txid: seal.txid().map(|txid| {
-                let mut bytes = <bitcoin::Txid as bitcoin::hashes::Hash>::to_byte_array(txid);
-                bytes.reverse();
-                bytes
-            }),
-            vout: seal.vout().into_u32(),
-        },
-        BuilderSeal::Concealed(secret) => OutputSeal::Confidential {
-            secret_seal: secret.to_string(),
-        },
     }
 }
 
@@ -384,15 +347,26 @@ fn reference_of(bytes: &[u8]) -> Summary {
 /// terminal bundles alone, by [`super::super::consignment`].
 pub(super) fn inspected(bytes: &[u8]) -> Result<Summary> {
     with_scratch_file("consignment", bytes, |path| {
-        summary_of_every_bundle(path.to_str().unwrap())
+        summary_of_file(path.to_str().unwrap(), BundleFilter::All)
     })
 }
 
-/// The summary production reads: the terminal bundles of the file.
+/// The summary of the bundles production has the validation inspect, read
+/// from the file without validation.
 pub(super) fn terminal_bundles(bytes: &[u8]) -> Result<Summary> {
     with_scratch_file("consignment", bytes, |path| {
-        extract_transition_summary(path.to_str().unwrap())
+        summary_of_file(path.to_str().unwrap(), INSPECTED_BUNDLES)
     })
+}
+
+/// rgb-lib's own report of the terminal bundles of the file, for the tests
+/// that read a value the enclave does not take from it, such as an output.
+pub(super) fn terminal_inspection(bytes: &[u8]) -> rgb_lib::no_wallet::ConsignmentInspection {
+    with_scratch_file("consignment", bytes, |path| {
+        let path = path.to_str().unwrap().to_string();
+        Ok(rgb_lib::no_wallet::inspect_consignment(path, INSPECTED_BUNDLES).unwrap())
+    })
+    .unwrap()
 }
 
 /// The bridge's reading of the same fields with consignment-utils.
@@ -400,7 +374,6 @@ fn bridge_summary(bytes: &[u8]) -> Summary {
     let ConsignmentInfo::Transfer(info) = rgb_consignment::parse(bytes).unwrap() else {
         panic!("a transfer");
     };
-    let display = |hex: &str| -> [u8; 32] { hex::decode(hex).unwrap().try_into().unwrap() };
     info.witnesses
         .iter()
         .map(|w| {
@@ -409,27 +382,6 @@ fn bridge_summary(bytes: &[u8]) -> Summary {
                 .transitions
                 .iter()
                 .map(|t| {
-                    let outputs: Vec<TransitionOutput> = t
-                        .fungible_allocations
-                        .iter()
-                        .filter(|a| a.assignment_type == bfa_schema::OS_ASSET.to_inner())
-                        .flat_map(|a| a.entries.iter())
-                        .map(|e| TransitionOutput {
-                            amount: e.amount,
-                            seal: match &e.seal {
-                                SealInfo::Revealed { txid, vout } => OutputSeal::Revealed {
-                                    txid: txid.as_deref().map(display),
-                                    vout: *vout,
-                                },
-                                SealInfo::Confidential { secret_seal } => {
-                                    OutputSeal::Confidential {
-                                        secret_seal: secret_seal.clone(),
-                                    }
-                                }
-                            },
-                        })
-                        .collect();
-                    let total = outputs.iter().map(|o| o.amount).sum();
                     let global = |ty: u16| {
                         t.globals
                             .iter()
@@ -437,10 +389,8 @@ fn bridge_summary(bytes: &[u8]) -> Summary {
                             .map(|g| hex::decode(&g.value_hex).unwrap())
                     };
                     TransitionSummary {
-                        op_id: t.op_id.clone(),
+                        op_id: hex::decode(&t.op_id).unwrap().try_into().unwrap(),
                         transition_type: bfa_schema::type_of(t.transition_type),
-                        asset_output_amount: total,
-                        outputs,
                         burned_asset_amount: global(bfa_schema::GS_BURNED_ASSET.to_inner())
                             .map(|b| u64::from_le_bytes(b.try_into().unwrap())),
                         burn_reason: global(bfa_schema::GS_BURN_REASON.to_inner())

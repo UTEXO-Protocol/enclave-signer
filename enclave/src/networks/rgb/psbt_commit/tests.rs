@@ -1,12 +1,10 @@
 use std::collections::BTreeMap;
 
 use amplify::confinement::NonEmptyOrdMap;
-use bitcoin::hashes::Hash as _;
 use bitcoin::psbt::raw::ProprietaryKey;
 use bitcoin::psbt::Psbt;
 use bitcoin::{Amount, OutPoint, ScriptBuf, Transaction, TxOut};
 use psrgbt::{OpoutAndOpids, RgbPropKeyExt, RgbPsbtExt};
-use rgb_lib::no_wallet::Opout;
 use rgb_lib::TypeOfTransition;
 use rgbstd::containers::{Fascia, SealWitness};
 use rgbstd::contract::AllocatedState;
@@ -122,28 +120,40 @@ fn reads_the_one_propagate_a_rights_send_commits() {
     assert_eq!(committed.transition.r#type, TypeOfTransition::Propagate);
 }
 
+/// M2, RR7: a propagate closes exactly one `mintRight`. rgb-lib checks the
+/// inputs against the BFA schema, so it refuses a propagate that closes a link
+/// right or an inflation right in place of the mint right. Such a propagate
+/// breaks two rules of the schema, a wrong input type and no `mintRight`
+/// input, and rgb-lib reports either.
 #[test]
 fn refuses_a_link_or_inflation_right_in_place_of_a_mint_right() {
-    let mut inputs = [RgbInputInfo {
-        opout: Opout {
-            opid: OpId::from([1; 32]).to_string(),
-            assignment_type: TypeOfAssignment::MintRight,
-            index: 0,
-        },
-        vin: None,
-        assignment: None,
-    }];
-    assert_single_right_input(&inputs, "a mint").unwrap();
-
-    for right in [
-        TypeOfAssignment::LinkRight,
-        TypeOfAssignment::InflationRight,
-    ] {
-        inputs[0].opout.assignment_type = right;
-        let err = assert_single_right_input(&inputs, "a mint").unwrap_err();
+    const OS_LINK: u16 = 4012;
+    const OS_INFLATION: u16 = 4010;
+    for ty in [OS_LINK, OS_INFLATION] {
+        let (mut history, rights) = issued(0xB1, &[0xA0]);
+        let cid = history.contract_id;
+        let other_right =
+            rgbstd::Opout::new(rights[0].opout.op, rgbstd::AssignmentType::with(ty), 0);
+        let propagate = history
+            .transition("propagate")
+            .add_input(other_right, AllocatedState::Void)
+            .unwrap()
+            .add_rights("mintRight", GraphSeal::with_blinded_vout(1u32, 1))
+            .unwrap()
+            .add_rights("mintRight", GraphSeal::with_blinded_vout(2u32, 2))
+            .unwrap()
+            .complete_transition()
+            .unwrap();
+        let (tx, fascia) = crafted(vec![rights[0].outpoint], |psbt| {
+            psbt.push_rgb_transition(propagate).unwrap();
+        });
+        let err = refusal(&tx, &fascia, cid);
+        let wrong_type = format!("uses invalid assignment type {ty}");
+        let no_right = "invalid number of input entries of type 4013";
         assert!(
-            matches!(err, EnclaveError::CrossCheck(_)),
-            "{right:?}: {err}"
+            err.contains("doesn't follow the BridgedFungibleAsset schema")
+                && (err.contains(&wrong_type) || err.contains(no_right)),
+            "type {ty}: {err}"
         );
     }
 }
@@ -664,6 +674,13 @@ fn fascia_inspection_refuses_an_input_the_witness_does_not_spend() {
 
 // ===== F6: one transition to read, moves beside it, exactly the input maps =====
 
+/// rgb-lib's refusal of an input map entry that gives the seal `opout` to
+/// transition `opid`, when no transition the fascia carries under that id
+/// closes that seal.
+fn undisclosed(opout: impl std::fmt::Display, opid: OpId) -> String {
+    format!("input {opout}, committed to transition {opid}, is not spent by a disclosed transition")
+}
+
 #[test]
 fn refuses_two_known_transitions() {
     let (mut history, rights) = issued(0xB1, &[0xA0, 0xA1]);
@@ -702,22 +719,21 @@ fn refuses_transition_stored_under_a_forged_opid() {
     );
 }
 
+/// The input map gives the disclosed transition a second seal, which that
+/// transition does not close.
 #[test]
 fn refuses_input_map_extra_key() {
     let (mut history, rights) = issued(0xB1, &[0xA0, 0xA1]);
     let send = send_of(&mut history, rights[0]);
     let cid = history.contract_id;
+    let id = send.id();
     let (tx, fascia) = crafted(vec![rights[0].outpoint, rights[1].outpoint], |psbt| {
-        let id = send.id();
         psbt.push_rgb_transition(send).unwrap();
         psbt.set_rgb_contract_consumer(cid, rights[1].opout, id)
             .unwrap();
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(
-        err.contains("closes 2 seal(s), but the transitions it discloses spend 1"),
-        "{err}"
-    );
+    assert!(err.contains(&undisclosed(rights[1].opout, id)), "{err}");
 }
 
 /// A transition that spends both rights, whose second seal the input map
@@ -738,7 +754,6 @@ fn refuses_input_map_foreign_opid() {
         .unwrap();
     let cid = history.contract_id;
     let hidden = OpId::from([0x66; 32]);
-    let both_id = both.id();
     let (tx, fascia) = crafted(vec![rights[0].outpoint, rights[1].outpoint], |psbt| {
         let id = both.id();
         psbt.push_rgb_transition(both).unwrap();
@@ -749,10 +764,7 @@ fn refuses_input_map_foreign_opid() {
         );
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(
-        err.contains(&format!("transition {} is not committed", both_id)),
-        "{err}"
-    );
+    assert!(err.contains(&undisclosed(rights[1].opout, hidden)), "{err}");
 }
 
 /// The input map names a transition the fascia does not disclose, for a seal
@@ -770,25 +782,23 @@ fn refuses_an_input_map_that_names_a_hidden_transition() {
             .unwrap();
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(
-        err.contains("commits 2 transitions of asset") && err.contains("and discloses 1"),
-        "{err}"
-    );
+    assert!(err.contains(&undisclosed(rights[1].opout, hidden)), "{err}");
 }
 
 /// A fascia must disclose every transition its bundle commits, unlike a
 /// consignment, whose export conceals the history a later holder does not
 /// need. It cannot do otherwise: `rgb_commit` builds the bundle from the input
 /// map, so a transition the map does not name is not in the bundle at all.
-/// Pushing one the map omits leaves the seals of F6 to refuse the fascia.
+/// Pushing one the map omits leaves its seal under a transition that does not
+/// close it, which rgb-lib refuses.
 #[test]
 fn refuses_a_fascia_whose_map_does_not_name_every_transition_pushed() {
     let (mut history, rights) = issued(0xB1, &[0xA0, 0xA1]);
     let first = send_of(&mut history, rights[0]);
     let second = history.rights_transition(rights[1], &[1, 2]);
     let cid = history.contract_id;
+    let only = first.id();
     let (tx, fascia) = crafted(vec![rights[0].outpoint, rights[1].outpoint], |psbt| {
-        let only = first.id();
         psbt.push_rgb_transition(first).unwrap();
         psbt.push_rgb_transition(second).unwrap();
         // Both seals filed under the first transition, so the map names one.
@@ -799,7 +809,7 @@ fn refuses_a_fascia_whose_map_does_not_name_every_transition_pushed() {
         );
     });
     let err = refusal(&tx, &fascia, cid);
-    assert!(err.contains("closes 2 seal(s)"), "{err}");
+    assert!(err.contains(&undisclosed(rights[1].opout, only)), "{err}");
 }
 
 /// Another contract's transition filed under the pinned contract's bundle.
@@ -867,19 +877,14 @@ fn refuses_a_close_method_that_is_not_opret() {
     assert!(err.contains("opret commitment only"), "{err}");
 }
 
-/// The inspection must be of the PSBT's tx and of the pinned asset. rgb-lib
-/// proves the commitment; which tx and which asset it may commit for is the
-/// enclave's rule, so it is checked on what the inspection reports.
+/// The inspection must be of the pinned asset. rgb-lib proves the commitment
+/// and that the fascia is of the PSBT's tx; which asset the tx may commit for
+/// is the enclave's rule, so it is checked on what the inspection reports.
 #[test]
-fn refuses_an_inspection_that_names_another_tx_or_asset() {
+fn refuses_an_inspection_that_names_another_asset() {
     let (history, sent) = rights_send();
     let cid = history.contract_id;
     let (inspection, committed) = inspected(&sent, cid);
-
-    let mut other_tx = inspection.clone();
-    other_tx.txid = bitcoin::Txid::from_byte_array([0x11; 32]).to_string();
-    let err = agrees(&other_tx, &committed, cid).unwrap_err().to_string();
-    assert!(err.contains("not the PSBT's tx"), "{err}");
 
     let mut other_asset = inspection.clone();
     other_asset.operations[0].asset_id = issued(0xB2, &[0xA1]).0.contract_id.to_string();
@@ -890,6 +895,47 @@ fn refuses_an_inspection_that_names_another_tx_or_asset() {
         err.contains("no transition of the pinned RGB_ASSET_ID"),
         "{err}"
     );
+}
+
+/// rgb-lib checks the bundle of the pinned asset against the BFA schema and
+/// the bundle of another contract against none, and reports both.
+#[test]
+fn the_inspection_reports_the_schema_each_bundle_was_checked_against() {
+    let (ours, theirs, tx, fascia) = two_contracts();
+    let psbt = Psbt::from_unsigned_tx(tx).unwrap();
+    let bytes = gen::fascia_bytes(&fascia);
+    let inspection = inspect(&psbt, &bytes, "fascia", Pin::for_test(ours.contract_id)).unwrap();
+    let checked = |cid: ContractId| {
+        let operation = inspection
+            .operations
+            .iter()
+            .find(|operation| operation.asset_id == cid.to_string())
+            .unwrap();
+        operation.checked_schema
+    };
+    assert_eq!(checked(ours.contract_id), Some(rgb_lib::AssetSchema::Bfa));
+    assert_eq!(checked(theirs.contract_id), None);
+}
+
+/// M2, M3, the shape of M4 and RR7 are the schema check of rgb-lib. So an
+/// inspection whose bundle of the pinned asset was checked against no schema,
+/// or against another one, is refused.
+#[test]
+fn refuses_a_pinned_bundle_that_was_not_checked_against_the_bfa_schema() {
+    let (history, sent) = rights_send();
+    let cid = history.contract_id;
+    let (inspection, committed) = inspected(&sent, cid);
+    agrees(&inspection, &committed, cid).unwrap();
+
+    for checked in [None, Some(rgb_lib::AssetSchema::Nia)] {
+        let mut unchecked = inspection.clone();
+        unchecked.operations[0].checked_schema = checked;
+        let err = agrees(&unchecked, &committed, cid).unwrap_err().to_string();
+        assert!(
+            err.contains("not against the BFA schema"),
+            "{checked:?}: {err}"
+        );
+    }
 }
 
 /// The densest fascia measured, just under its size limit: one propagate of

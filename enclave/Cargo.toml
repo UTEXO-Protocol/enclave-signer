@@ -40,9 +40,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # RGB-Tools rgb-lib after 0.3.0-beta.7, without the wallet. It validates a consignment
-# and reads its flat summary (`inspect_consignment`), and it inspects the
-# fascia of a mint or refill transaction (`inspect_fascia`).
-rgb-lib = { git = "https://github.com/RGB-Tools/rgb-lib", rev = "4008dd59ccedb0f4ccd40eaa065839d9280b11f5", default-features = false, optional = true }
+# and inspects it in the same call (`ValidationOptions::inspect`), reports the
+# block each witness is proven in, and inspects the fascia of a mint or refill
+# transaction (`inspect_fascia`). It refuses a fascia that does not carry every
+# transition its bundles commit, and a transition that does not follow the
+# schema the enclave gives for its asset.
+rgb-lib = { git = "https://github.com/RGB-Tools/rgb-lib", rev = "fcb10539c83ef3fd4e85b05147647346f3a93adc", default-features = false, optional = true }
 attestation-verify = { path = "../attestation-verify" }
 serde = { version = "1", features = ["derive"] }
 
@@ -176,8 +179,9 @@ test-utils = []
 utexo-bridge-enclave = { path = ".", default-features = false, features = ["test-utils"] }
 rand = "0.10.0"
 # The tests build RGB operations with rgbstd; the enclave reaches it only
-# through rgb-lib. The version is the crates.io one the pinned rgb-lib takes:
-# another version can change the RGB consensus code the enclave runs. The
+# through rgb-lib. The version is the one the pinned rgb-lib takes: another
+# version can change the RGB consensus code the enclave runs. The `[patch]` of
+# the root `Cargo.toml` sets the commit each RGB crate is built from. The
 # lockfile resolves this pin together with rgb-lib's requirement, so it also
 # fixes the version a release build compiles. `Cargo.lock` fixes the whole
 # graph, and the EIF builds pass `--locked`, so the crates the enclave does not
