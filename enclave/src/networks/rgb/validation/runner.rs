@@ -33,7 +33,7 @@ use super::child::CHILD_ARG;
 use super::child::TEST_ENTRY_ENV;
 use super::ipc::{self, start, to_child, to_enclave, verdict};
 use super::reject_list::{ListAccess, RejectListContract};
-use super::types::{TransitionSummary, ValidatedConsignment};
+use super::types::{TransitionSummary, ValidatedConsignment, WitnessBlock};
 use super::validator::RgbValidator;
 use super::witness::BuriedHeaders;
 use crate::conn::{DeadlineStream, RESPONSE_MARGIN};
@@ -655,10 +655,8 @@ fn outcome(
 }
 
 /// The consignment of a verdict, after the checks that tie it to this
-/// validation, or what broke the protocol. The witness txids are the ones of
-/// the bundles, so the enclave's own B3.2 check compares them with the witness
-/// blocks. Its mint locks must be the ones the enclave bound, whose digest is
-/// `answered_locks`.
+/// validation, or what broke the protocol. Its mint locks must be the ones the
+/// enclave bound, whose digest is `answered_locks`.
 fn into_validated(
     v: ipc::Validated,
     asset_id: &str,
@@ -690,13 +688,9 @@ fn into_validated(
             block.height
         ));
     }
-    let witness_txids = ipc::unpack_witness_txids(&v.witness_txids)?;
-    if !witness_txids.is_sorted_by(|a, b| a < b) {
-        return Err("witness txids out of order".into());
-    }
     let (settling_witness_txid, settling_transition) = match v.settling {
         Some(settling) => {
-            let (txid, transition) = settling_of(settling, &witness_txids)?;
+            let (txid, transition) = settling_of(settling, &witness_blocks)?;
             (Some(txid), Some(transition))
         }
         None => (None, None),
@@ -708,7 +702,6 @@ fn into_validated(
     Ok(ValidatedConsignment {
         contract_id: asset_id.to_owned(),
         chain_net: chain_net.prefix().to_owned(),
-        witness_txids,
         settling_witness_txid,
         settling_transition,
         witness_blocks,
@@ -717,16 +710,20 @@ fn into_validated(
 }
 
 /// The settling transition of a verdict, with its witness txid. The witness
-/// must be one of `witness_txids`, in display order.
+/// must have a block in `witness_blocks`, which are in ascending order of
+/// their display-order txid.
 fn settling_of(
     settling: ipc::Settling,
-    witness_txids: &[[u8; 32]],
+    witness_blocks: &[WitnessBlock],
 ) -> std::result::Result<(bitcoin::Txid, TransitionSummary), String> {
     let txid = <[u8; 32]>::try_from(settling.witness_txid.as_ref())
         .map_err(|_| format!("a settling txid of {} bytes", settling.witness_txid.len()))?;
     let mut display = txid;
     display.reverse();
-    if witness_txids.binary_search(&display).is_err() {
+    if witness_blocks
+        .binary_search_by(|block| block.txid.cmp(&display))
+        .is_err()
+    {
         return Err("a settling witness that is not a witness of the consignment".into());
     }
     let op_id = <[u8; 32]>::try_from(settling.op_id.as_ref())

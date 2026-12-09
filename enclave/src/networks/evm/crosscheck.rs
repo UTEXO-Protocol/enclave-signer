@@ -12,21 +12,6 @@ use crate::networks::rgb::spv_crosscheck;
 use crate::networks::rgb::spv_crosscheck::ChainPins;
 use crate::networks::rgb::validation::ValidatedConsignment;
 
-/// Defense-in-depth for RGB -> EVM `fundsOut`: each consignment witness tx must
-/// be mined. `witness_blocks` names the block validation proved each one in.
-pub fn assert_witnesses_confirmed(validated: &ValidatedConsignment) -> Result<()> {
-    let placed = validated.witness_blocks.iter().map(|block| &block.txid);
-    if !placed.eq(validated.witness_txids.iter()) {
-        return Err(EnclaveError::CrossCheck(format!(
-            "fundsOut requires every consignment witness tx to be mined, but validation placed \
-             {} of {} witness(es) in a block - refusing to sign",
-            validated.witness_blocks.len(),
-            validated.witness_txids.len()
-        )));
-    }
-    Ok(())
-}
-
 /// Amount cross-check for `fundsOut`. Binds the release `amount` to the
 /// consignment asset value:
 ///
