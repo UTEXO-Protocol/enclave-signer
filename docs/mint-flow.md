@@ -460,10 +460,11 @@ check runs on it.
 ## 6. Replay
 
 The replay guard is in memory and per enclave. It does not survive a restart,
-and replicas do not share it. It holds a key for `mint_replay_ttl_secs`, and
-`mint_replay_max_entries` can remove the oldest keys earlier. The parent
-keeps each reply and answers a retry of the same request from it, so a lost
-response does not strand a deposit for the window.
+and replicas do not share it. It holds a key for the `mint_replay_ttl_secs` in
+force when it recorded the key, and `mint_replay_max_entries` can remove the
+oldest keys earlier. The parent keeps each reply and answers a retry of the
+same request from it, so a lost response does not strand a deposit for the
+window.
 
 The guard is not the safety control. M6 is: the deposit names one lockId,
 and the lockId commits the mint's OpId and txid. So every signature for one

@@ -49,8 +49,9 @@ pub(super) fn wrong_signer_role(what: &str) -> EnclaveError {
     EnclaveError::InvalidRequest(format!("this enclave is {role}: it does not sign {what}"))
 }
 
-/// Dispatch one request. A sign that reserves a replay key returns the
-/// reservation uncommitted. The caller commits it after the response is written.
+/// Dispatch one request. A sign or `GetClone` that reserves a replay key
+/// returns the reservation uncommitted. The caller commits it after the
+/// response is written.
 pub(super) fn dispatch(
     request: EnclaveRequest,
     ctx: &ServerContext,
@@ -151,9 +152,10 @@ pub(super) fn dispatch(
         #[cfg(not(feature = "kms-persistence"))]
         Some(Request::GetClone(req)) => {
             tracing::info!("request: GetClone");
-            let response = handle_get_clone(ctx, req)
-                .unwrap_or_else(|e| error_response(e.clone_error_code(), &e));
-            return (response, None);
+            return match handle_get_clone(ctx, req) {
+                Ok((response, reserved)) => (response, Some(reserved)),
+                Err(e) => (error_response(e.clone_error_code(), &e), None),
+            };
         }
         #[cfg(not(feature = "kms-persistence"))]
         Some(Request::SetClone(req)) => {

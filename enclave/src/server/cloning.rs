@@ -12,7 +12,7 @@ use crate::cloning::{self, CloneSession};
 use crate::error::{EnclaveError, Result};
 use crate::proto::enclave_response::Response;
 use crate::proto::*;
-use crate::state::{CloningSession, EnclaveState};
+use crate::state::{CloningSession, EnclaveState, ReplayReservation};
 
 fn fresh_nonce() -> Result<[u8; 32]> {
     let mut n = [0u8; 32];
@@ -82,11 +82,12 @@ pub(super) fn handle_initiate_cloning(
 /// Checks the donor identity and the HMAC digest against the donor cloning
 /// secret. Then verifies the requester attestation, PCRs, pubkey and digest
 /// binding. Then reserves the export slot and the nonce. Only then it seals
-/// the seed.
+/// the seed. Returns the nonce reservation uncommitted; the caller commits it
+/// after the response is written.
 pub(super) fn handle_get_clone(
     ctx: &ServerContext,
     req: GetCloneRequest,
-) -> Result<EnclaveResponse> {
+) -> Result<(EnclaveResponse, ReplayReservation<'_>)> {
     let state = &ctx.state;
     let req_cluster_pk: [u8; 20] = req.cluster_public_key.as_slice().try_into().map_err(|_| {
         EnclaveError::InvalidRequest(format!(
@@ -166,9 +167,9 @@ pub(super) fn handle_get_clone(
     //     A later error releases the slot.
     let export_reservation = state.reserve_export_quota()?;
 
-    // 6. Reserve the verified nonce after authentication.
-    //    Commit it after encryption and donor attestation succeed.
-    //    An error releases the nonce, so the requester can retry.
+    // 6. Reserve the verified nonce after authentication. The caller commits
+    //    it after the response is written. An error or a failed write
+    //    releases the nonce, so the requester can retry.
     let nonce_array: [u8; 32] = verified
         .nonce
         .as_slice()
@@ -196,9 +197,8 @@ pub(super) fn handle_get_clone(
         attestation::get_attestation(&donor_nonce, Some(&donor_pubkey), Some(&commitment))
             .map_err(|e| EnclaveError::Internal(e.to_string()))?;
 
-    reservation.commit();
-
-    // Record the successful export.
+    // Record the export before the write: bytes can leave before a write
+    // fails, so a failed write still counts against the cap.
     let export_count = export_reservation.commit(&req_encryption_pk);
     tracing::info!(
         cluster_pk = %hex::encode(our_evm),
@@ -206,13 +206,16 @@ pub(super) fn handle_get_clone(
         "GetClone: sealed seed for requester"
     );
 
-    Ok(EnclaveResponse {
-        response: Some(Response::GetClone(GetCloneResponse {
-            encrypted_seed,
-            donor_pubkey: donor_pubkey.to_vec(),
-            donor_attestation,
-        })),
-    })
+    Ok((
+        EnclaveResponse {
+            response: Some(Response::GetClone(GetCloneResponse {
+                encrypted_seed,
+                donor_pubkey: donor_pubkey.to_vec(),
+                donor_attestation,
+            })),
+        },
+        reservation,
+    ))
 }
 
 /// Requester side: `Cloning -> Active`.

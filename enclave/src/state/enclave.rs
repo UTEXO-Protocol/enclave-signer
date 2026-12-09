@@ -244,7 +244,7 @@ impl EnclaveState {
     }
 
     /// Current lifetime seed-export count for this instance.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn seed_export_count(&self) -> u64 {
         self.seed_export_count.load(Ordering::Relaxed)
     }

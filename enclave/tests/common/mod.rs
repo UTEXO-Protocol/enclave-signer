@@ -87,21 +87,7 @@ fn start_test_server_inner(
 ) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let state = EnclaveState::new(bitcoin::Network::Bitcoin);
-    #[cfg(feature = "kms-persistence")]
-    let state = state.with_seed_source(Box::new(TestSeedSource));
-    configure(&state);
-    // SPV only. Tests use the placeholder Regtest checkpoint and an empty
-    // header chain. Tests that push headers start from height 0.
-    #[cfg(feature = "rgb-validation")]
-    let header_chain = std::sync::Mutex::new(HeaderChain::new(
-        Network::Regtest,
-        checkpoint_for(Network::Regtest),
-    ));
-    #[cfg(feature = "rgb-validation")]
-    let mut ctx = ServerContext::new(state, bridge_config, header_chain);
-    #[cfg(not(feature = "rgb-validation"))]
-    let mut ctx = ServerContext::new(state, bridge_config);
+    let mut ctx = test_context(configure, bridge_config);
     let launch = ctx.launch_mut().unwrap();
     launch.policy = policy;
     #[cfg(feature = "rgb-validation")]
@@ -120,6 +106,32 @@ fn start_test_server_inner(
     });
 
     port
+}
+
+/// A test context with the launch policy of this build. A test that drives a
+/// connection itself, such as one with a failing socket, serves it in-process.
+pub fn test_context(
+    configure: impl FnOnce(&EnclaveState),
+    bridge_config: BridgeConfig,
+) -> ServerContext {
+    let state = EnclaveState::new(bitcoin::Network::Bitcoin);
+    #[cfg(feature = "kms-persistence")]
+    let state = state.with_seed_source(Box::new(TestSeedSource));
+    configure(&state);
+    // SPV only. Tests use the placeholder Regtest checkpoint and an empty
+    // header chain. Tests that push headers start from height 0.
+    #[cfg(feature = "rgb-validation")]
+    {
+        let header_chain = std::sync::Mutex::new(HeaderChain::new(
+            Network::Regtest,
+            checkpoint_for(Network::Regtest),
+        ));
+        ServerContext::new(state, bridge_config, header_chain)
+    }
+    #[cfg(not(feature = "rgb-validation"))]
+    {
+        ServerContext::new(state, bridge_config)
+    }
 }
 
 /// Send a request to a test server and return the response. Each request

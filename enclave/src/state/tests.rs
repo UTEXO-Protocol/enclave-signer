@@ -797,29 +797,41 @@ fn replay_guard_evicts_stale_entries_by_ttl() {
         .is_ok());
 }
 
-/// The guard of the mint signer reads its limits at each call, so a change
-/// reaches a guard that already holds entries.
+/// A mint entry keeps the TTL in force when it was recorded; a lower count
+/// limit applies at the next record.
 #[test]
-fn the_mint_guard_follows_the_limits_in_force() {
-    use crate::limits::change_for_test;
+fn a_mint_entry_keeps_the_ttl_it_was_recorded_with() {
+    use crate::limits::{change_for_test, Limits};
 
     let guard = NonceReplayGuard::for_mint_operations();
-    let now = Instant::now();
-    guard
-        .check_and_record_at(nonce(1), now - Duration::from_secs(600))
-        .unwrap();
-    assert!(matches!(
-        guard.check(&nonce(1)),
-        Err(EnclaveError::NonceReplay)
-    ));
+    let t0 = Instant::now();
+    let image_ttl = Duration::from_secs(Limits::DEFAULTS.mint_replay_ttl_secs);
+    guard.check_and_record_at(nonce(1), t0).unwrap();
 
     change_for_test(|l| l.mint_replay_ttl_secs = 300);
-    assert!(guard.check(&nonce(1)).is_ok(), "the window is shorter now");
-    guard.reserve(nonce(1)).unwrap().commit();
+    guard.check_and_record_at(nonce(2), t0).unwrap();
+    let after_short = t0 + Duration::from_secs(300);
+    assert!(guard.check_at(&nonce(2), after_short).is_ok());
+    assert!(matches!(
+        guard.check_at(&nonce(1), after_short),
+        Err(EnclaveError::NonceReplay)
+    ));
+    assert!(guard.check_at(&nonce(1), t0 + image_ttl).is_ok());
+
+    // Nonce 2 expired behind the live nonce 1, so a new record replaces it,
+    // and its old queue slot does not remove the new record.
+    let late = t0 + image_ttl - Duration::from_secs(100);
+    guard.check_and_record_at(nonce(2), late).unwrap();
+    guard.check_and_record_at(nonce(3), t0 + image_ttl).unwrap();
+    assert!(matches!(
+        guard.check_at(&nonce(2), t0 + image_ttl),
+        Err(EnclaveError::NonceReplay)
+    ));
+    assert_eq!(guard.seen_count(), 2);
 
     change_for_test(|l| l.mint_replay_max_entries = 1_024);
-    for i in 2..2_000 {
-        guard.check_and_record_at(nonce(i), now).unwrap();
+    for i in 4..2_000 {
+        guard.check_and_record_at(nonce(i), t0 + image_ttl).unwrap();
     }
     assert_eq!(guard.seen_count(), 1_024);
 }

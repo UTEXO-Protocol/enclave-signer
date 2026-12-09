@@ -34,7 +34,8 @@ pub(super) enum Bounds {
         ttl: Duration,
     },
     /// `mint_replay_max_entries` and `mint_replay_ttl_secs`, as they are at
-    /// each call. See [`super::EnclaveState::op_replay_guard`].
+    /// each record. An entry keeps the TTL it was recorded with. See
+    /// [`super::EnclaveState::op_replay_guard`].
     MintReplay,
 }
 
@@ -52,12 +53,35 @@ impl Bounds {
 }
 
 /// Membership map plus an insertion-ordered queue for TTL and capacity eviction.
-/// A generation identifies the owner of each entry. Thus a stale rollback
-/// cannot remove a replacement reservation.
+/// A generation identifies the owner of each entry. Thus a stale rollback or
+/// queue slot cannot remove a replacement reservation.
 struct GuardState {
-    seen: HashMap<[u8; 32], u64>,
+    seen: HashMap<[u8; 32], Entry>,
     next_generation: u64,
-    order: VecDeque<(Instant, [u8; 32])>,
+    order: VecDeque<(u64, [u8; 32])>,
+}
+
+/// One recorded key: its owner and the TTL in force when it was recorded.
+#[derive(Clone, Copy)]
+struct Entry {
+    generation: u64,
+    recorded_at: Instant,
+    ttl: Duration,
+}
+
+impl Entry {
+    fn live_at(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.recorded_at) < self.ttl
+    }
+}
+
+impl GuardState {
+    /// True when a queue slot belongs to the entry stored for its key.
+    fn owns(&self, (generation, key): &(u64, [u8; 32])) -> bool {
+        self.seen
+            .get(key)
+            .is_some_and(|e| e.generation == *generation)
+    }
 }
 
 impl Default for NonceReplayGuard {
@@ -90,16 +114,15 @@ impl NonceReplayGuard {
     /// Refuse a live replay. Does not record or evict.
     /// The caller must still reserve before signing to close the concurrent race.
     pub fn check(&self, nonce: &[u8; 32]) -> Result<()> {
-        let (_, ttl) = self.bounds.get();
+        self.check_at(nonce, Instant::now())
+    }
+
+    pub(super) fn check_at(&self, nonce: &[u8; 32], now: Instant) -> Result<()> {
         let g = self
             .inner
             .lock()
             .map_err(|e| EnclaveError::Internal(format!("replay guard poisoned: {e}")))?;
-        if g.seen.contains_key(nonce)
-            && g.order
-                .iter()
-                .any(|(seen_at, key)| key == nonce && seen_at.elapsed() < ttl)
-        {
+        if g.seen.get(nonce).is_some_and(|e| e.live_at(now)) {
             return Err(EnclaveError::NonceReplay);
         }
         Ok(())
@@ -114,19 +137,27 @@ impl NonceReplayGuard {
             .lock()
             .map_err(|e| EnclaveError::Internal(format!("replay guard poisoned: {}", e)))?;
 
-        // Evict expired entries. `order` is oldest-first, so stop at the
-        // first live entry.
-        while let Some(&(seen_at, old)) = g.order.front() {
-            if now.saturating_duration_since(seen_at) >= ttl {
-                g.order.pop_front();
-                g.seen.remove(&old);
-            } else {
+        // Evict expired entries and stale slots from the oldest end. An entry
+        // recorded under a longer TTL keeps the later entries behind it, live
+        // or not, until it expires.
+        while let Some(&slot) = g.order.front() {
+            let owned = g.owns(&slot);
+            if owned && g.seen[&slot.1].live_at(now) {
                 break;
+            }
+            g.order.pop_front();
+            if owned {
+                g.seen.remove(&slot.1);
             }
         }
 
-        if g.seen.contains_key(&nonce) {
-            return Err(EnclaveError::NonceReplay);
+        match g.seen.get(&nonce) {
+            Some(e) if e.live_at(now) => return Err(EnclaveError::NonceReplay),
+            // Expired behind a live entry: the new record replaces it.
+            Some(_) => {
+                g.seen.remove(&nonce);
+            }
+            None => {}
         }
 
         let generation = g.next_generation;
@@ -134,18 +165,27 @@ impl NonceReplayGuard {
             EnclaveError::Internal("replay reservation generation exhausted".into())
         })?;
 
-        // Capacity limit: evict the oldest entries so a burst cannot block cloning.
-        while g.seen.len() >= max {
+        // Capacity limit: evict the oldest slots so a burst cannot block cloning.
+        while g.order.len() >= max {
             match g.order.pop_front() {
-                Some((_, old)) => {
-                    g.seen.remove(&old);
+                Some(slot) => {
+                    if g.owns(&slot) {
+                        g.seen.remove(&slot.1);
+                    }
                 }
                 None => break,
             }
         }
 
-        g.seen.insert(nonce, generation);
-        g.order.push_back((now, nonce));
+        g.seen.insert(
+            nonce,
+            Entry {
+                generation,
+                recorded_at: now,
+                ttl,
+            },
+        );
+        g.order.push_back((generation, nonce));
         Ok(generation)
     }
 
@@ -177,9 +217,13 @@ impl NonceReplayGuard {
     /// Rollback must not fail, so it recovers a poisoned lock.
     fn remove(&self, nonce: &[u8; 32], generation: u64) {
         let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if g.seen.get(nonce) == Some(&generation) {
+        if g.owns(&(generation, *nonce)) {
             g.seen.remove(nonce);
-            if let Some(pos) = g.order.iter().position(|(_, n)| n == nonce) {
+            if let Some(pos) = g
+                .order
+                .iter()
+                .position(|&slot| slot == (generation, *nonce))
+            {
                 g.order.remove(pos);
             }
         }
