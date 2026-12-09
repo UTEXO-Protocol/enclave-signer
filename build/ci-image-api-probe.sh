@@ -16,14 +16,6 @@ fn main() { let _ = ServerContext::launch_mut; let _ = ServerContext::into_launc
 accessors_expected=$(printf '%s\t%s\t%s\n' \
   api-probe E0599 'no associated function or constant named `launch_mut` found for struct `ServerContext` in the current scope' \
   api-probe E0599 'no associated function or constant named `into_launch` found for struct `ServerContext` in the current scope' | sort)
-# The [patch.crates-io] section of the root manifest, up to the next section.
-# Cargo applies only the [patch] of the workspace it builds, so the probe
-# repeats it to resolve the crates the image builds.
-patches=$(awk '/^\[/ { on = ($0 == "[patch.crates-io]") } on' Cargo.toml)
-if [ -z "$patches" ]; then
-  echo "::error::the root Cargo.toml has no [patch.crates-io] section"
-  exit 1
-fi
 status=0
 for role in mint-signer burn-signer; do
   # The image feature sets of the Dockerfiles.
@@ -35,7 +27,7 @@ for role in mint-signer burn-signer; do
     probe=target/api-probe-$role-$case
     mkdir -p "$probe/src"
     cp Cargo.lock "$probe/"
-    # The root release profile and patches, so the probe reuses the release
+    # The root lockfile and release profile, so the probe reuses the release
     # dependencies.
     cat > "$probe/Cargo.toml" <<EOF
 [package]
@@ -55,8 +47,6 @@ lto = true
 strip = true
 panic = "abort"
 codegen-units = 1
-
-$patches
 EOF
     src=${case}_src expected=${case}_expected
     printf '%s\n' "${!src}" > "$probe/src/main.rs"

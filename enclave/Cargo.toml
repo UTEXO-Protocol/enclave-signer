@@ -39,13 +39,16 @@ alloy-sol-types = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# RGB-Tools rgb-lib after 0.3.0-beta.7, without the wallet. It validates a consignment
+# RGB-Tools rgb-lib from crates.io, without the wallet. It validates a consignment
 # and inspects it in the same call (`ValidationOptions::inspect`), reports the
 # block each witness is proven in, and inspects the fascia of a mint or refill
 # transaction (`inspect_fascia`). It refuses a fascia that does not carry every
 # transition its bundles commit, and a transition that does not follow the
-# schema the enclave gives for its asset.
-rgb-lib = { git = "https://github.com/RGB-Tools/rgb-lib", rev = "fcb10539c83ef3fd4e85b05147647346f3a93adc", default-features = false, optional = true }
+# schema the enclave gives for its asset. Its RGB crates come from crates.io,
+# at the versions `Cargo.lock` fixes. The DBC proof verifiers of rgb-consensus
+# require the first OP_RETURN or P2TR output of a transaction to be of the
+# proof's kind, which `inspect_fascia` relies on for mint rule F3.
+rgb-lib = { version = "=0.3.0-beta.8", default-features = false, optional = true }
 attestation-verify = { path = "../attestation-verify" }
 serde = { version = "1", features = ["derive"] }
 
@@ -180,16 +183,15 @@ utexo-bridge-enclave = { path = ".", default-features = false, features = ["test
 rand = "0.10.0"
 # The tests build RGB operations with rgbstd; the enclave reaches it only
 # through rgb-lib. The version is the one the pinned rgb-lib takes: another
-# version can change the RGB consensus code the enclave runs. The `[patch]` of
-# the root `Cargo.toml` sets the commit each RGB crate is built from. The
-# lockfile resolves this pin together with rgb-lib's requirement, so it also
-# fixes the version a release build compiles. `Cargo.lock` fixes the whole
-# graph, and the EIF builds pass `--locked`, so the crates the enclave does not
-# name are pinned too.
-rgb-ops = { version = "=0.11.2-rc.2", default-features = false }
+# version can change the RGB consensus code the enclave runs. The lockfile
+# resolves this pin together with rgb-lib's requirement, so it also fixes the
+# version a release build compiles. `Cargo.lock` fixes the whole graph, and the
+# EIF builds pass `--locked`, so the crates the enclave does not name are
+# pinned too.
+rgb-ops = { version = "=0.11.2-rc.3", default-features = false }
 # Pins the BFA ids of `networks/rgb/bfa_schema.rs` to the compiled schema, and
 # builds its rules, which panic if the schema definition is inconsistent.
-rgb-schemas = { version = "=0.11.2-rc.2", default-features = false }
+rgb-schemas = { version = "=0.11.2-rc.3", default-features = false }
 # The tests build RGB ids and confined collections. The version rgb-ops pins.
 amplify = "=4.8.1"
 # Canned KMS HTTP exchanges for the `kms` unit tests.
@@ -201,10 +203,12 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde_json = "1"
 # The in-process BFA consignment generator (`src/test_support/bfa_consignment.rs`)
 # builds strict types and writes the fascia bytes a request carries.
-strict_encoding = { package = "rgb-strict-encoding", version = "=1.0.6" }
+rgb-strict-encoding = "=1.0.7"
 # The generator commits its PSBTs with psbtu's `rgb_commit` and strips their
 # RGB keys, as rgb-lib does.
-rgb-psbt-utils = { version = "=0.11.2-rc.2", default-features = false }
+rgb-psbt-utils = { version = "=0.11.2-rc.3", default-features = false }
 # The parser the bridge and fsn read burns with. The parity tests compare the
-# enclave's summary with it.
-rgb-consignment = { git = "https://github.com/UTEXO-Protocol/consignment-utils.git", rev = "899e054cca1940e6e0183604ab1db991a4ba89eb", default-features = false }
+# enclave's summary with it. The pin is a commit of the `zoedberg` fork of
+# UTEXO-Protocol/consignment-utils: it takes the RGB crates at the versions of
+# the pinned rgb-lib, and UTEXO-Protocol/consignment-utils does not have it.
+rgb-consignment = { git = "https://github.com/zoedberg/consignment-utils.git", rev = "d91edcbc4c68efd2111aba1bbdd4649aa3177c3f", default-features = false }

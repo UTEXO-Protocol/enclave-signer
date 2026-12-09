@@ -1368,7 +1368,7 @@ fn refuses_a_lock_not_keyed_by_the_mint_lock_id() {
     }
 }
 
-/// The two upstream vectors (rgb-ops 0.11.2-rc.2 `claim.rs`). The txid bytes are in
+/// The two upstream vectors (rgb-ops 0.11.2-rc.3 `claim.rs`). The txid bytes are in
 /// internal order, and the digest is the ABI word with no byte reversal.
 #[test]
 fn lock_id_matches_the_upstream_vectors() {
