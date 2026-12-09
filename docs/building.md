@@ -9,11 +9,8 @@ image measurements reproducible. Launching an image is in
 - **Rust.** The exact version in `rust-toolchain.toml`. The patch version
   matters: another compiler gives another PCR0.
 - **Access to the private repository, for the parent only.**
-  - The enclave workspace needs no credential. rgb-lib comes from the public
-    `RGB-Tools/rgb-lib` repository, at the revision in `enclave/Cargo.toml`.
-    The RGB protocol crates come from the public `rgb-protocol` repositories,
-    at the revisions in the `[patch.crates-io]` section of the root
-    `Cargo.toml`.
+  - The enclave workspace needs no credential. rgb-lib and the RGB protocol
+    crates come from crates.io, at the versions in `Cargo.lock`.
   - The parent needs `federated-signer-proto`, through the
     `github-federated-signer` SSH alias (deploy key `federated_key`).
   - CI wires it in `.github/workflows/ci.yml` (secret
@@ -192,8 +189,6 @@ independent build.
 
 Limits:
 
-- `enclave/Cargo.toml` pins rgb-lib to a commit, not to a release tag, so a
-  rebuild depends on RGB-Tools keeping that commit reachable.
 - The builder host's APT support packages are recorded, not frozen. The
   upstream Nitro helper image also installs live packages and additional Rust
   tools. Pinning its base image does not freeze all those downloads. The

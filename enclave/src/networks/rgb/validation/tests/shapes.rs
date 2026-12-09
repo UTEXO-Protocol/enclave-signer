@@ -91,7 +91,7 @@ fn validate_unmined(bytes: &[u8]) -> (String, usize) {
     (error_of(result), source.asked.into_inner().len())
 }
 
-/// rgb-consensus 0.11.2-rc.2 builds its DAG in linear time, so a burn of 8193
+/// rgb-consensus builds its DAG in linear time, so a burn of 8193
 /// rights reaches the witness checks of rgb-lib.
 #[test]
 fn a_burn_of_8193_rights_reaches_the_witness_checks() {
