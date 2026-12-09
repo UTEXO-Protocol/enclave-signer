@@ -329,9 +329,10 @@ impl Fixture {
         Self::with_destination(route, BURNED, Some(PAYEE.to_vec()), transfers)
     }
 
-    // The Parent matrix uses version cases outside the shared handler suite.
+    /// A burn whose `burnReason` is `PAYEE` behind 12 zero bytes, sent without
+    /// a record.
     #[allow(dead_code)]
-    pub(super) fn v0(route: Route) -> Self {
+    pub(super) fn left_padded_address(route: Route) -> Self {
         Self::with_destination(route, BURNED, None, 0)
     }
 

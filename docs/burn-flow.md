@@ -372,18 +372,15 @@ Both routes (`fundsOut` and `lzFundsOut`), in this order:
 - **B5.7** Burn id: `sourceBurnTxId` must not be zero. It must equal the
   OpId of the burn transition, the same transition that gives the amount.
 - **B5.8** Destination: `burnReason` must be present.
-  - High 12 bytes zero (V0): the low 20 bytes are an EVM address. The request
-    must carry no `burn_destination`. Direct route only. The calldata
-    `recipient` must equal the address.
-  - Otherwise (V1): the request must carry `burn_destination`, and its hash
-    must equal the 32 bytes ([burn-destination.md](burn-destination.md)).
+  - The request must carry `burn_destination` (V1), and its hash must equal
+    the 32 bytes ([burn-destination.md](burn-destination.md)).
     `destinationChainId` must equal the record. `dstEid == 0` means the
     direct route, with a 20-byte `recipient` equal to the calldata.
     `dstEid != 0` means the LayerZero route: the calldata `dstEid` must equal
     it, and the left-padded record `recipient` must equal the LayerZero
     `recipient`.
-  - In both versions the account, the last 20 bytes of the recipient
-    left-padded to one word, must not be zero. The Bridge reverts a release
+  - The account, the last 20 bytes of the recipient left-padded to one
+    word, must not be zero. The Bridge reverts a release
     to it. The LayerZero adapter checks only the whole word, so a TRON
     recipient of `0x41` and 20 zero bytes would pay the zero account.
 - **B5.9** Settlement: `settlementData` is

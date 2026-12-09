@@ -92,21 +92,19 @@ pub fn validate_funds_out_burn_recipient(
     })?;
     let target = burn_destination::resolve(&reason, record)?;
 
-    // `None` = direct fundsOut. A V0 burn names no chain, so it is
-    // direct only.
+    // `None` = direct fundsOut.
     if target.dst_eid != release.dst_eid {
         return Err(EnclaveError::CrossCheck(format!(
             "dstEid mismatch: burn names {:?}, calldata sends to {:?} (None = direct fundsOut)",
             target.dst_eid, release.dst_eid
         )));
     }
-    if let Some(chain) = target.destination_chain_id {
-        if release.destination_chain_id != alloy_primitives::U256::from(chain) {
-            return Err(EnclaveError::CrossCheck(format!(
-                "destinationChainId mismatch: burn names {chain}, calldata routes to {}",
-                release.destination_chain_id
-            )));
-        }
+    let chain = target.destination_chain_id;
+    if release.destination_chain_id != alloy_primitives::U256::from(chain) {
+        return Err(EnclaveError::CrossCheck(format!(
+            "destinationChainId mismatch: burn names {chain}, calldata routes to {}",
+            release.destination_chain_id
+        )));
     }
     if target.recipient != release.recipient {
         return Err(EnclaveError::CrossCheck(format!(

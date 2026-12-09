@@ -175,7 +175,8 @@ pub fn lock_id_bytes(opid: OpId, witness_id: bitcoin::Txid) -> [u8; 32] {
     LockId::with(opid, witness_id).to_byte_array()
 }
 
-/// `burnReason` in the bridge format: 12 zero bytes, then the EVM address.
+/// A `burnReason` of 12 zero bytes, then `address`. Consensus reads it as any
+/// 32 bytes; the enclave releases it only with a record that hashes to it.
 pub fn burn_reason_for(address: [u8; 20]) -> [u8; 32] {
     let mut reason = [0u8; 32];
     reason[12..].copy_from_slice(&address);

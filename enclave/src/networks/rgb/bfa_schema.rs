@@ -29,7 +29,7 @@ pub const BFA_SCHEMA_ID: SchemaId = SchemaId::from_array([
 pub const GS_ISSUED_SUPPLY: GlobalStateType = GlobalStateType::with(2010);
 /// Units a burn destroys. It sets the EVM release amount.
 pub const GS_BURNED_ASSET: GlobalStateType = GlobalStateType::with(2015);
-/// A burn's 32-byte destination: a V0 address or a V1 record hash.
+/// A burn's 32-byte destination: a V1 record hash.
 pub const GS_BURN_REASON: GlobalStateType = GlobalStateType::with(3009);
 
 /// The EVM block a mint's lock must be included before.
