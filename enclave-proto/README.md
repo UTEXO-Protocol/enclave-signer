@@ -33,8 +33,8 @@ disagree, or if the commit recorded below drifts from the `rev` that
 | | |
 |---|---|
 | Upstream | https://github.com/UTEXO-Protocol/federated-signer-proto |
-| Commit | `a3825c82fee8cd1f574fe329b832a94ca75b2de6` |
-| Commit date | 2026-12-01T18:45:13Z |
+| Commit | `e55c5ba79b4524063d0cc91f2421c9a35c8a7525` |
+| Commit date | 2026-12-09T08:38:22Z |
 
 This is the commit `parent/Cargo.toml` pins as a git dependency, so both
 crates compile against one schema version. Keep them in lockstep.
@@ -48,7 +48,7 @@ crates compile against one schema version. Keep them in lockstep.
 Verify against upstream (needs read access to the private repo):
 
 ```bash
-REV=a3825c82fee8cd1f574fe329b832a94ca75b2de6
+REV=e55c5ba79b4524063d0cc91f2421c9a35c8a7525
 git clone https://github.com/UTEXO-Protocol/federated-signer-proto /tmp/fsp
 git -C /tmp/fsp checkout "$REV"
 diff /tmp/fsp/rust-gen/src/enclave/enclave.rs enclave-proto/src/enclave.rs
@@ -63,8 +63,8 @@ git hash-object enclave-proto/src/enclave.rs enclave-proto/proto/enclave.proto
 
 | File | Upstream blob hash |
 |---|---|
-| `rust-gen/src/enclave/enclave.rs` | `33134f56c05160ae4c4ca207d3161116cbd35430` |
-| `proto/enclave/enclave.proto` | `baa019231d3ecdd5fb198b14a03ef4edf5bd1810` |
+| `rust-gen/src/enclave/enclave.rs` | `08b5ff372ccb8a94016b672aef417d2d48f04f97` |
+| `proto/enclave/enclave.proto` | `34c43a4af1b5337a19efa0b6b0442233feb4e431` |
 
 ## Why only `prost`
 
