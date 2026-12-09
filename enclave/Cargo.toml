@@ -47,8 +47,8 @@ attestation-verify = { path = "../attestation-verify" }
 serde = { version = "1", features = ["derive"] }
 
 # Optional seed custody (`kms-persistence`). The AWS SDK for KMS does
-# transport, SigV4 and the request model. The Recipient envelope crates (cms,
-# rsa, aes, cbc) come with `kms-recipient`.
+# transport, SigV4 and the request model. The Recipient envelope crates
+# come with `kms-recipient`.
 base64 = { version = "0.23", optional = true }
 serde_json = { version = "1", optional = true }
 aws-sdk-kms = { version = "1.121", default-features = false, features = ["rt-tokio", "behavior-version-latest"], optional = true }
@@ -57,7 +57,9 @@ aws-smithy-types = { version = "1.8", optional = true }
 aws-smithy-runtime-api = { version = "1.18", optional = true }
 aws-smithy-async = { version = "1.3", features = ["rt-tokio"], optional = true }
 cms = { version = "0.2", optional = true }
-rsa = { version = "0.9", features = ["sha2", "getrandom"], optional = true }
+# OAEP parameters use the same DER types as the CMS envelope.
+pkcs1 = { version = "0.7", optional = true }
+rsa = { version = "0.10", optional = true }
 aes = { version = "0.9", optional = true }
 cbc = { version = "0.2", features = ["alloc"], optional = true }
 
@@ -119,7 +121,9 @@ kms-recipient = [
     "kms-persistence",
     "nsm-attestation",
     "dep:cms",
+    "dep:pkcs1",
     "dep:rsa",
+    "getrandom/sys_rng",
     "dep:aes",
     "dep:cbc",
 ]

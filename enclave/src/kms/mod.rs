@@ -31,7 +31,7 @@ use bitcoin::Network;
 #[cfg(feature = "kms-recipient")]
 use rsa::pkcs8::EncodePublicKey;
 #[cfg(feature = "kms-recipient")]
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey as RsaPrivateKey;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -482,7 +482,7 @@ impl KmsClient {
 
     #[cfg(feature = "kms-recipient")]
     fn recipient(&self) -> Result<Recipient> {
-        let key = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, RECIPIENT_RSA_BITS)
+        let key = RsaPrivateKey::new(&mut getrandom::SysRng, RECIPIENT_RSA_BITS)
             .map_err(|_| custody(CustodyFailure::Internal))?;
         Recipient::new(key)
     }

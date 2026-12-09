@@ -15,9 +15,9 @@ use cms::cert::x509::der::asn1::{ObjectIdentifier, OctetString};
 use cms::cert::x509::der::Decode;
 use cms::content_info::ContentInfo;
 use cms::enveloped_data::{EnvelopedData, RecipientInfo};
-use rsa::pkcs1::RsaOaepParams;
+use pkcs1::RsaOaepParams;
 use rsa::sha2::Sha256;
-use rsa::{Oaep, RsaPrivateKey};
+use rsa::PrivateKey as RsaPrivateKey;
 use zeroize::Zeroizing;
 
 use crate::error::{CustodyFailure, EnclaveError, Result};
@@ -79,7 +79,7 @@ pub(super) fn open_envelope(key: &RsaPrivateKey, envelope: &[u8]) -> Result<Zero
         return Err(reject("RSAES-OAEP parameters are not SHA-256/MGF1-SHA-256"));
     }
     let cek = Zeroizing::new(
-        key.decrypt(Oaep::new::<Sha256>(), ktri.enc_key.as_bytes())
+        key.oaep_decrypt::<Sha256>(ktri.enc_key.as_bytes())
             .map_err(|_| reject("content-encryption key does not unwrap"))?,
     );
     if cek.len() != CEK_BYTES {
