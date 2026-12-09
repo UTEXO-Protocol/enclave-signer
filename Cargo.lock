@@ -4708,7 +4708,7 @@ dependencies = [
 [[package]]
 name = "rgb-lib"
 version = "0.3.0-beta.7"
-source = "git+https://github.com/RGB-Tools/rgb-lib?rev=fcb10539c83ef3fd4e85b05147647346f3a93adc#fcb10539c83ef3fd4e85b05147647346f3a93adc"
+source = "git+https://github.com/RGB-Tools/rgb-lib?rev=802e443514e42e273044d0ab8e8e30458391916f#802e443514e42e273044d0ab8e8e30458391916f"
 dependencies = [
  "amplify",
  "amplify_apfloat",
