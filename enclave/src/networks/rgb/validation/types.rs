@@ -17,10 +17,6 @@ pub struct ValidatedConsignment {
     /// `"tb3"`, `"tb4"`, `"sb"`, `"sbc"` or `"bcrt"`.
     /// Used to reject cross-network replay (for example regtest on mainnet).
     pub chain_net: String,
-    /// Bitcoin txids that anchor each transition bundle, in **display
-    /// (big-endian) byte order**. Deduplicated and sorted, so set comparisons
-    /// are stable.
-    pub witness_txids: Vec<[u8; 32]>,
     /// The settling transition: the one burn the inspected bundles hold, or the
     /// last transition read when none burns. `None` only for a transfer with no
     /// bundles, which rgb-lib validates and the route check refuses.
@@ -37,10 +33,11 @@ pub struct ValidatedConsignment {
     /// A `bitcoin::Txid`, not display-order bytes, to prevent byte-order
     /// errors. `None` only for a consignment with no bundles.
     pub settling_witness_txid: Option<bitcoin::Txid>,
-    /// The block each witness tx is mined in, one per [`Self::witness_txids`]
-    /// entry and in its order. The SPV proof of the consignment was checked
-    /// against the header named here; the chain checks confirm it is still in
-    /// the enclave chain, deep enough, before the key is used.
+    /// The block each witness tx is mined in: one entry for each Bitcoin tx
+    /// that anchors a transition bundle, sorted by display-order txid. The SPV
+    /// proof of the consignment was checked against the header named here; the
+    /// chain checks confirm it is still in the enclave chain, deep enough,
+    /// before the key is used.
     pub witness_blocks: Vec<WitnessBlock>,
     /// The locks every mint anchor of the consignment was confirmed against.
     /// A `fundsOut` must cite exactly these deposits in `settlementData`.
@@ -50,7 +47,7 @@ pub struct ValidatedConsignment {
 /// Where validation placed one witness tx.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WitnessBlock {
-    /// Display-order bytes, as in `witness_txids`.
+    /// Display (big-endian) byte order.
     pub txid: [u8; 32],
     pub height: u32,
     /// Hash of the header the SPV proof holds against, as rgb-lib reports it

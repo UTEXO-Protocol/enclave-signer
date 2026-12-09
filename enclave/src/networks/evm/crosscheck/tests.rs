@@ -82,7 +82,6 @@ fn validated_with_last(
     crate::networks::rgb::validation::ValidatedConsignment {
         contract_id: "rgb:test".into(),
         chain_net: "bc".into(),
-        witness_txids: vec![],
         settling_transition: Some(transition),
         settling_witness_txid: None,
         ..Default::default()
@@ -182,8 +181,7 @@ mod source_burn {
     }
 }
 
-// fundsOut amount tests: `validate_funds_out_amount` and the witness recency
-// guard `assert_witnesses_confirmed`.
+// fundsOut amount tests: `validate_funds_out_amount`.
 
 // Redemption fundsOut tests: `validate_funds_out_burn_recipient`. The shape
 // and amount checks are tested with `validate_funds_out_amount` and the
@@ -334,19 +332,6 @@ mod transfer {
         assert!(validate_funds_out_amount(&params_of(&cd), &validated).is_ok());
     }
 
-    #[test]
-    fn witnesses_confirmed_rejects_non_mined() {
-        // A witness validation placed in no block is an anomaly in the
-        // RGB -> EVM direction: the unlock settles a confirmed transfer.
-        let mut validated = validated_with_last(source_transition(1000));
-        validated.witness_txids = vec![[0xABu8; 32]];
-        let err = super::super::assert_witnesses_confirmed(&validated).unwrap_err();
-        assert!(
-            err.to_string().contains("mined"),
-            "expected not-mined rejection, got: {err}"
-        );
-    }
-
     /// A burn has no change leg and `fundsOut.amount` is gross, so the
     /// release must equal the burned amount. A lower release strands the
     /// difference.
@@ -398,7 +383,6 @@ mod transfer {
         let validated = ValidatedConsignment {
             contract_id: "rgb:test".into(),
             chain_net: "bc".into(),
-            witness_txids: vec![],
             settling_transition: None,
             settling_witness_txid: None,
             ..Default::default()
@@ -979,7 +963,6 @@ mod btc_relay {
         ValidatedConsignment {
             contract_id: "rgb:test".into(),
             chain_net: "bc".into(),
-            witness_txids: vec![WITNESS_TXID],
             settling_transition: None,
             settling_witness_txid: Some(bitcoin::Txid::from_byte_array(internal)),
             witness_blocks: vec![WitnessBlock {
@@ -1043,13 +1026,11 @@ mod btc_relay {
     // -- Calldata proof vs the enclave's own headers.
 
     /// A consignment that also has an older transfer, whose witness validation
-    /// placed at `ancestor_height`. Both lists stay sorted by txid, as
+    /// placed at `ancestor_height`. The blocks stay sorted by txid, as
     /// validation leaves them.
     fn with_ancestor_at(chain: &HeaderChain, ancestor_height: u32) -> ValidatedConsignment {
         let mut validated = anchored_at(chain, ANCHOR_HEIGHT);
         let txid = [0x77; 32];
-        validated.witness_txids.push(txid);
-        validated.witness_txids.sort_unstable();
         validated.witness_blocks.push(WitnessBlock {
             txid,
             height: ancestor_height,

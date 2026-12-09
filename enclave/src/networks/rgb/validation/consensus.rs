@@ -86,7 +86,7 @@ impl RgbValidator {
             contract_id = %validated.contract_id,
             chain_net = %validated.chain_net,
             bytes_len,
-            witness_txids_count = validated.witness_txids.len(),
+            witnesses = validated.witness_blocks.len(),
             mint_anchors,
             elapsed_ms = start.elapsed().as_millis() as u64,
             "RGB consignment validated successfully"
@@ -224,10 +224,6 @@ pub(super) fn check_validation(validation: &ConsignmentValidation) -> Result<()>
 }
 
 /// Reads what the rest of the enclave binds from the validated consignment.
-///
-/// rgb-lib reports the witness of every bundle, whatever its status: phase 1
-/// of consensus records each one as it reaches its bundle, and phase 2 must
-/// resolve each before it ends.
 fn summarize(
     validation: &ConsignmentValidation,
     chain_net: ChainNet,
@@ -235,25 +231,6 @@ fn summarize(
     mint_locks: Vec<bfa::VerifiedLock>,
     witness_blocks: Vec<WitnessBlock>,
 ) -> Result<ValidatedConsignment> {
-    // Display-order bytes, deduplicated and sorted.
-    let mut witness_txids = validation
-        .witnesses
-        .iter()
-        .map(|witness| display_txid(&witness.txid))
-        .collect::<Result<Vec<_>>>()?;
-    witness_txids.sort_unstable();
-    witness_txids.dedup();
-
-    // Every witness is placed in a block: the chain checks read these.
-    let placed: Vec<[u8; 32]> = witness_blocks.iter().map(|block| block.txid).collect();
-    if placed != witness_txids {
-        return Err(EnclaveError::CrossCheck(format!(
-            "rgb-lib placed {} witness tx(s) in a block, the consignment has {} - refusing to sign",
-            placed.len(),
-            witness_txids.len()
-        )));
-    }
-
     let (settling_witness_txid, settling_transition) = match settling_summary(summary)? {
         Some((txid, transition)) => (Some(txid), Some(transition)),
         None => (None, None),
@@ -264,7 +241,6 @@ fn summarize(
     Ok(ValidatedConsignment {
         contract_id: validation.asset_id.clone(),
         chain_net: chain_net.prefix().to_string(),
-        witness_txids,
         settling_witness_txid,
         settling_transition,
         witness_blocks,
@@ -272,8 +248,13 @@ fn summarize(
     })
 }
 
-/// The block of every witness, sorted by display-order txid. A witness rgb-lib
-/// did not see mined, or mined without the hash of its block, refuses.
+/// B3.2: the block of every witness, sorted by display-order txid. A witness
+/// rgb-lib did not see mined, or mined without the hash of its block, refuses.
+///
+/// rgb-lib reports the witness of every bundle, whatever its status: phase 1
+/// of consensus records each one as it reaches its bundle, and phase 2 must
+/// resolve each before it ends. So the blocks returned here cover every
+/// witness transaction of the consignment.
 ///
 /// rgb-lib reports the hash of the block a witness is mined in only when the
 /// SPV proof of the consignment holds against one header that
