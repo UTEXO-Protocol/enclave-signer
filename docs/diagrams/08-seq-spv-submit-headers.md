@@ -46,6 +46,7 @@ sequenceDiagram
             Chain->>Chain: median_time_past_below: median of the 11 times below,<br/>or of fewer on a chain from genesis (staged batch → chain → checkpoint.<br/>None within 10 of a checkpoint above genesis)
             Chain->>Val: validate_header_full(<br/>header, height, Predecessor{hash, time}, median_time_past, expected_bits, net, now)
             Val->>Val: check_linkage (prev_blockhash equality)
+            Val->>Val: check_version (BIP34/66/65 minimum, mainnet/testnets)
             Val->>Val: check_timewarp (testnet4 boundary: ≥ parent − 600 s)
             Val->>Val: check_future_time (≤ enclave clock + 2 h, every network)
             Val->>Val: check_time_too_old (> median time past, every network)

@@ -1,7 +1,8 @@
 //! Per-header validation functions. They hold no chain state.
 //!
 //! `HeaderChain` gives the prior-header context. These functions check the
-//! linkage to the predecessor, PoW and the `nBits` for the height. They also
+//! linkage to the predecessor, PoW and the `nBits` for the height, and on
+//! mainnet and the testnets the minimum version of each height. They also
 //! check the time against the enclave clock and against the median time past
 //! of the blocks below. On testnet4 they also check the BIP94 timewarp rule.
 //!
@@ -54,6 +55,34 @@ pub fn check_linkage(
     let prev_bytes: [u8; 32] = *header.prev_blockhash.as_ref();
     if &prev_bytes != expected_prev_hash {
         return Err(SpvError::ChainLinkage { height });
+    }
+    Ok(())
+}
+
+/// Bitcoin Core's `bad-version` rule: from the activation heights of BIP34,
+/// BIP66 and BIP65 a header needs a version of at least 2, 3 and 4. Only the
+/// networks with proof of work check it.
+pub fn check_version(header: &Header, height: BlockHeight, network: Network) -> Result<()> {
+    if !network.enforces_pow() {
+        return Ok(());
+    }
+    let params = network.as_bitcoin_params();
+    let min = if height >= params.bip65_height {
+        4
+    } else if height >= params.bip66_height {
+        3
+    } else if height >= params.bip34_height {
+        2
+    } else {
+        return Ok(());
+    };
+    let version = header.version.to_consensus();
+    if version < min {
+        return Err(SpvError::VersionTooLow {
+            height,
+            version,
+            min,
+        });
     }
     Ok(())
 }
@@ -204,9 +233,9 @@ pub struct Predecessor {
     pub time: u32,
 }
 
-/// Checks linkage, the timewarp rule, the clock bound, the median-time-past
-/// bound (if given), then `nBits` (if given), then PoW (if the network
-/// enforces it). `HeaderChain::submit_headers` calls it.
+/// Checks linkage, the version rule, the timewarp rule, the clock bound, the
+/// median-time-past bound (if given), then `nBits` (if given), then PoW (if
+/// the network enforces it). `HeaderChain::submit_headers` calls it.
 pub fn validate_header_full(
     header: &Header,
     height: BlockHeight,
@@ -217,6 +246,7 @@ pub fn validate_header_full(
     now_unix: u64,
 ) -> Result<()> {
     check_linkage(header, &prev.hash, height)?;
+    check_version(header, height, network)?;
     check_timewarp(height, header.time, prev.time, network)?;
     check_future_time(height, header.time, now_unix)?;
     check_time_too_old(height, header.time, median_time_past)?;

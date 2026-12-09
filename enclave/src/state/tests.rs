@@ -841,3 +841,17 @@ fn an_unparseable_export_cap_is_refused_not_disabled() {
         assert!(err.contains("CAP"), "got: {err}");
     }
 }
+
+/// An env value that is not Unicode stops the boot instead of turning the cap off.
+#[test]
+fn an_export_cap_that_is_not_unicode_is_refused_not_disabled() {
+    assert_eq!(export_cap("CAP", None), Ok(0));
+    assert_eq!(export_cap("CAP", Some("7".into())), Ok(7));
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+
+        let err = export_cap("CAP", Some(std::ffi::OsString::from_vec(vec![0xff]))).unwrap_err();
+        assert_eq!(err, "CAP is not valid Unicode");
+    }
+}

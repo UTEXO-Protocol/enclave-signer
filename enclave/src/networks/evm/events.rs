@@ -31,7 +31,9 @@ use crate::networks::rgb::validation::VerifiedLock;
 /// Reads a uint256 ABI word at a byte offset as u64. Fails if the data is too
 /// short or the value is more than u64.
 fn extract_uint256_as_u64(data: &[u8], offset: usize) -> Result<u64> {
-    let end = offset + 32;
+    let end = offset
+        .checked_add(32)
+        .ok_or_else(|| EnclaveError::CrossCheck(format!("log data offset {offset} overflows")))?;
     if data.len() < end {
         return Err(EnclaveError::CrossCheck(format!(
             "log data too short: need {} bytes, got {}",
