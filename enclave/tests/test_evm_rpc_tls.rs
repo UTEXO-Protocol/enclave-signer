@@ -662,6 +662,83 @@ fn timeout_refuses_to_sign() {
     );
 }
 
+/// Completes TLS and reads each JSON-RPC request, then answers with the start
+/// of a well-formed response whose body never ends: `"result":"0x` followed
+/// by hex digits for as long as the client reads. The response carries no
+/// `Content-Length` and ends at the close of the connection, so only the bytes
+/// read can bound it. Each connection has its own thread.
+fn serve_endless() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let cert = CertificateDer::from_pem_slice(RPC_TEST.0.as_bytes()).unwrap();
+    let key = PrivateKeyDer::from_pem_slice(RPC_TEST.1.as_bytes()).unwrap();
+    let cfg = Arc::new(
+        rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap(),
+    );
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let cfg = cfg.clone();
+            std::thread::spawn(move || {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let conn = rustls::ServerConnection::new(cfg).unwrap();
+                let mut reader = BufReader::new(rustls::StreamOwned::new(conn, stream));
+                let mut len = 0;
+                for line in reader.by_ref().lines().map_while(Result::ok) {
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    if line.is_empty() || line == "\r" {
+                        break;
+                    }
+                }
+                let mut body = vec![0; len];
+                if reader.read_exact(&mut body).is_err() {
+                    return;
+                }
+                let Ok(request) = serde_json::from_slice::<serde_json::Value>(&body) else {
+                    return;
+                };
+                let tls = reader.get_mut();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n\
+                     {{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":\"0x",
+                    request["id"]
+                );
+                if tls.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                let chunk = vec![b'0'; 1 << 20];
+                // Ends when the client closes the connection.
+                while tls.write_all(&chunk).is_ok() {}
+            });
+        }
+    });
+    port
+}
+
+/// A pinned RPC that answers with an endless body is refused at the size
+/// limit. The provider, or whoever holds its TLS key, sends it. The receipt
+/// call returns the size error itself, so the test fails if the body is not
+/// bounded or if `serve_endless` stops streaming before the limit.
+#[test]
+fn an_endless_response_is_refused_at_the_size_limit() {
+    let client = pinned_client(serve_endless(), CA_A_HEX);
+    let err = match client.get_transaction_receipt(&TX) {
+        Ok(receipt) => panic!("an endless response was read as {receipt:?}"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("response over MAX_EVM_RPC_RESPONSE_BYTES"),
+        "{err}"
+    );
+}
+
 /// A redirect target is observable and reachable with the pinned CA. The
 /// control follows it successfully; the production client must never contact it.
 #[test]
