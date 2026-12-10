@@ -61,7 +61,9 @@ pub struct Committed {
 /// Bitcoin network.
 #[derive(Debug, Clone, Copy)]
 pub struct Pin {
-    /// `RGB_ASSET_ID`, parsed. Bundles are compared as ids, never as strings.
+    /// `RGB_ASSET_ID`, parsed. rgb-lib reports the contract of a bundle as the
+    /// canonical text of its id, so a bundle is compared with the text this
+    /// id displays as.
     pub contract: ContractId,
     /// rgb-lib renders a concealed seal as an invoice recipient id, which
     /// carries this network's prefix. That id is the blinded recipient the
