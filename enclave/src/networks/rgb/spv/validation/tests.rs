@@ -22,6 +22,47 @@ fn mainnet_block_1_links_to_genesis() {
     check_linkage(&h1, &MAINNET_GENESIS_HASH_INTERNAL, 1).unwrap();
 }
 
+/// Each soft fork raises the minimum version from its activation height, on
+/// the networks with proof of work only.
+#[test]
+fn a_header_version_below_the_soft_fork_minimum_is_refused() {
+    let with_version = |version: i32| Header {
+        version: bitcoin::block::Version::from_consensus(version),
+        ..parse_hex_header(MAINNET_BLOCK_1_HEADER_HEX)
+    };
+    let mainnet = Network::Mainnet.as_bitcoin_params();
+    check_version(&with_version(1), mainnet.bip34_height - 1, Network::Mainnet).unwrap();
+    for (height, min) in [
+        (mainnet.bip34_height, 2),
+        (mainnet.bip66_height, 3),
+        (mainnet.bip65_height, 4),
+    ] {
+        let err = check_version(&with_version(min - 1), height, Network::Mainnet).unwrap_err();
+        assert!(
+            matches!(err, SpvError::VersionTooLow { min: m, .. } if m == min),
+            "{err}"
+        );
+        check_version(&with_version(min), height, Network::Mainnet).unwrap();
+    }
+    // A version-bits header passes; one with the top bit set is negative, as in Core.
+    check_version(
+        &with_version(0x2000_0000),
+        mainnet.bip65_height,
+        Network::Mainnet,
+    )
+    .unwrap();
+    assert!(check_version(
+        &with_version(i32::MIN),
+        mainnet.bip65_height,
+        Network::Mainnet
+    )
+    .is_err());
+    assert!(check_version(&with_version(3), 1, Network::Testnet4).is_err());
+    for network in [Network::Signet, Network::Regtest] {
+        check_version(&with_version(1), 1_000_000, network).unwrap();
+    }
+}
+
 #[test]
 fn mainnet_block_1_pow_passes() {
     let h1 = parse_hex_header(MAINNET_BLOCK_1_HEADER_HEX);

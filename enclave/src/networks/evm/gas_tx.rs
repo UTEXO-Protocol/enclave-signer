@@ -414,14 +414,12 @@ fn read_long_len(buf: &[u8], len_of_len: u8) -> Result<(usize, usize)> {
     if len_bytes[0] == 0 {
         return Err(reject("rlp: non-canonical length (leading zero)"));
     }
-    let mut len: usize = 0;
-    for &b in len_bytes {
-        // Big-endian accumulate. Checked ops reject overflow.
-        len = len
-            .checked_shl(8)
-            .and_then(|v| v.checked_add(b as usize))
-            .ok_or_else(|| reject("rlp: length exceeds usize"))?;
-    }
+    // At most 8 bytes, so the length fits a u64. A length past `usize` is
+    // past any buffer, and the caller refuses it as an overflow.
+    let len = len_bytes
+        .iter()
+        .fold(0u64, |len, &b| (len << 8) | u64::from(b));
+    let len = usize::try_from(len).unwrap_or(usize::MAX);
     if len <= 55 {
         return Err(reject("rlp: non-canonical long form for short payload"));
     }

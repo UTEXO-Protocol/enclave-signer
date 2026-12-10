@@ -631,7 +631,9 @@ needs a proof in this chain for every witness transaction of its consignment.
 The mint signer checks no witness.
 
 1. **Header validity.** On mainnet and the testnets the enclave checks
-   linkage, proof of work and `nBits`. The testnets apply the 20-minute
+   linkage, proof of work, `nBits` and the version: from the activation
+   heights of BIP34, BIP66 and BIP65 a header needs a version of at least 2,
+   3 and 4, as in Bitcoin Core. The testnets apply the 20-minute
    minimum-difficulty rule. Testnet4 adds BIP94: the retarget starts from the
    first block of the period, and that block may be at most 600 s older than
    its parent.
@@ -699,7 +701,7 @@ on a dev build; a production-shaped build refuses to start when it is set.
 
 | Network | Checkpoint | Header checks |
 |---------|------------|---------------|
-| `bitcoin` | Block 951,552 | Full: linkage, proof of work, `nBits`, time. |
+| `bitcoin` | Block 951,552 | Full: linkage, version, proof of work, `nBits`, time. |
 | `testnet4` | Block 155,232, without chainwork | Full, with the testnet rules. Test-grade: min-difficulty blocks count for depth and freshness. |
 | `testnet3` | Placeholder. A release build refuses to boot. | Full, with the 20-minute rule. |
 | `signet` | Block 320,544 of public Signet, without chainwork | No proof of work, `nBits` or signet challenge signature. Linkage, time, reorganization, rate and freshness rules only. |

@@ -128,6 +128,11 @@ fn extract_uint256_rejects_short_data() {
 }
 
 #[test]
+fn extract_uint256_refuses_an_offset_past_usize() {
+    assert!(extract_uint256_as_u64(&[0u8; 32], usize::MAX).is_err());
+}
+
+#[test]
 fn extract_uint256_rejects_overflow() {
     let mut data = vec![0u8; 32];
     data[0] = 1; // high byte set - exceeds u64

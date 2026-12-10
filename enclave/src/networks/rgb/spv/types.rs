@@ -130,6 +130,13 @@ pub enum SpvError {
     #[error("header at height {height} fails PoW: hash > target")]
     PowFailed { height: BlockHeight },
 
+    #[error("header at height {height} has version {version}, below the {min} the network requires there")]
+    VersionTooLow {
+        height: BlockHeight,
+        version: i32,
+        min: i32,
+    },
+
     #[error(
         "nBits at height {height} mismatch: header has {got:#010x}, expected {expected:#010x}"
     )]
