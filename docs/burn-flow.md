@@ -14,8 +14,8 @@ difference. Either can contain an error.
 
 1. The user burns RGB units on Bitcoin.
 2. The burn records how many units it destroys (`burnedAsset`) and which
-   destination gets the tokens (`burnReason`: an EVM address, or the hash of a
-   destination record, see [burn-destination.md](burn-destination.md)).
+   destination gets the tokens (`burnReason`: the hash of a destination
+   record, see [burn-destination.md](burn-destination.md)).
 3. The burn signer checks the burn.
 4. The burn signer signs an EIP-712 release for `MultisigProxy`.
 5. `MultisigProxy` needs M of N such signatures. Then the Bridge contract
@@ -384,18 +384,15 @@ Both routes (`fundsOut` and `lzFundsOut`), in this order:
 - **B5.7** Burn id: `sourceBurnTxId` must not be zero. It must equal the
   OpId of the burn transition, the same transition that gives the amount.
 - **B5.8** Destination: `burnReason` must be present.
-  - High 12 bytes zero (V0): the low 20 bytes are an EVM address. The request
-    must carry no `burn_destination`. Direct route only. The calldata
-    `recipient` must equal the address.
-  - Otherwise (V1): the request must carry `burn_destination`, and its hash
-    must equal the 32 bytes ([burn-destination.md](burn-destination.md)).
+  - The request must carry `burn_destination` (V1), and its hash must equal
+    the 32 bytes ([burn-destination.md](burn-destination.md)).
     `destinationChainId` must equal the record. `dstEid == 0` means the
     direct route, with a 20-byte `recipient` equal to the calldata.
     `dstEid != 0` means the LayerZero route: the calldata `dstEid` must equal
     it, and the left-padded record `recipient` must equal the LayerZero
     `recipient`.
-  - In both versions the account, the last 20 bytes of the recipient
-    left-padded to one word, must not be zero. The Bridge reverts a release
+  - The account, the last 20 bytes of the recipient left-padded to one
+    word, must not be zero. The Bridge reverts a release
     to it. The LayerZero adapter checks only the whole word, so a TRON
     recipient of `0x41` and 20 zero bytes would pay the zero account.
 - **B5.9** Settlement: `settlementData` is
@@ -406,8 +403,8 @@ Both routes (`fundsOut` and `lzFundsOut`), in this order:
   must be one of the pairs set at launch. Another pair is refused, and so is
   every pair when no pair is set. The attested policy does not commit the pairs.
 
-Only a V1 burn can leave through LayerZero, because only V1 names a chain.
-The burn does not name `minAmountLD`: it is checked against the request only
+The record's `dstEid` picks the route: zero is a direct release, any other
+value a LayerZero release. The burn does not name `minAmountLD`: it is checked against the request only
 (B4.8, B6.2).
 
 ### Stage 6 - Sign

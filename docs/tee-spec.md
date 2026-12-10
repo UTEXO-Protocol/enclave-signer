@@ -462,8 +462,11 @@ fails to compile in a release build. A build with both signer roles, or with
 `rgb-validation` and no role, fails to compile. A `vsock` build needs one
 attestation source: `nsm-attestation` or `mock-attestation`, not both.
 
-**Commitment.** The attestation carries
-`user_data = sha256(canonical_pubkey_bundle || policy_commitment)`. The
+**Commitment.** When the enclave has keys, the attestation carries
+`user_data = sha256(canonical_pubkey_bundle || attested_policy)`. Before
+keys exist, it attests the policy only, and `user_data` is
+`attestation_verify::policy_commitment(attested_policy)`, which `verify-launch`
+checks ([pubkey-attestation.md](pubkey-attestation.md#protocol)). The
 encoding is versioned and shared (`attestation-verify/src/policy.rs`), so the
 enclave and every verifier produce the same bytes
 ([pubkey-attestation.md](pubkey-attestation.md#security-policy-commitment)).
@@ -608,8 +611,8 @@ prefix.
 
 | Code | Meaning | gRPC status |
 |------|---------|-------------|
-| 1 | Any other error. A request that needs keys before they exist gets this code. | `INTERNAL` |
-| 2 | Not ready: the launch values are not set, or the enclave is not in the phase that the request needs. On a mint signer also an unavailable KMS or seed store. | `UNAVAILABLE` |
+| 1 | Any other error. A request that needs keys before they exist gets this code. So do `InitializeKey` and `InitiateCloning` on an enclave that has keys or a live cloning session, and a second `SetEndpoints`. | `INTERNAL` |
+| 2 | Not ready: the launch values are not set, an `InitializeKey` comes while a mint signer loads its seed, a `SetClone` comes without a cloning session, or a `GetClone` donor has no cloning secret. On a mint signer also an unavailable KMS or seed store. | `UNAVAILABLE` |
 | 3 | A failed cross-check or SPV check. On `GetClone` also a donor without keys. | `FAILED_PRECONDITION` |
 | 4 | `GetClone`: invalid input | `INVALID_ARGUMENT` |
 | 5 | `GetClone`: refused credential, attestation, PCR or public key | `PERMISSION_DENIED` |
@@ -628,7 +631,9 @@ needs a proof in this chain for every witness transaction of its consignment.
 The mint signer checks no witness.
 
 1. **Header validity.** On mainnet and the testnets the enclave checks
-   linkage, proof of work and `nBits`. The testnets apply the 20-minute
+   linkage, proof of work, `nBits` and the version: from the activation
+   heights of BIP34, BIP66 and BIP65 a header needs a version of at least 2,
+   3 and 4, as in Bitcoin Core. The testnets apply the 20-minute
    minimum-difficulty rule. Testnet4 adds BIP94: the retarget starts from the
    first block of the period, and that block may be at most 600 s older than
    its parent.
@@ -642,7 +647,9 @@ The mint signer checks no witness.
    difficulty of its own fork.
 3. **Reorganization.** The enclave accepts a replacement chain only when it
    has more cumulative work and replaces at most `MAX_REORG_DEPTH` (100)
-   blocks.
+   stored blocks in one `SubmitHeaders` request. A replacement can have fewer
+   blocks than it replaces, so the tip can go down, and the next request
+   counts from the lower tip.
 4. **Retention.** The enclave keeps every header above the checkpoint, so old
    RGB anchors stay verifiable. It refuses a submission that would pass
    `MAX_STORED_HEADERS` (1,000,000).
@@ -695,7 +702,7 @@ on a dev build; a production-shaped build refuses to start when it is set.
 
 | Network | Checkpoint | Header checks |
 |---------|------------|---------------|
-| `bitcoin` | Block 951,552 | Full: linkage, proof of work, `nBits`, time. |
+| `bitcoin` | Block 951,552 | Full: linkage, version, proof of work, `nBits`, time. |
 | `testnet4` | Block 155,232, without chainwork | Full, with the testnet rules. Test-grade: min-difficulty blocks count for freshness, not for depth. |
 | `testnet3` | Placeholder. A release build refuses to boot. | Full, with the 20-minute rule. |
 | `signet` | Block 320,544 of public Signet, without chainwork | No proof of work, `nBits` or signet challenge signature. Linkage, time, reorganization, rate and freshness rules only. |

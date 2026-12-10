@@ -275,7 +275,7 @@ pub(super) fn handle_get_attested_public_key(
     };
     let public_keys = build_public_keys_response(keys, &ctx.bridge_config);
 
-    // `user_data` = sha256(pubkey_bundle || policy_commitment). A verifier
+    // `user_data` = sha256(pubkey_bundle || attested_policy). A verifier
     // checks keys and policy as one value.
     // Verifier mirror: `parent/src/attest_verify.rs::verify_attested_pubkey`.
     let mut preimage = canonical_pubkey_bundle(&public_keys);

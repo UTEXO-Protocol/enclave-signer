@@ -436,6 +436,24 @@ fn rejects_truncated_rlp() {
     assert!(err.to_string().contains("rlp:"), "got: {err}");
 }
 
+/// The largest 8-byte length is refused as an overflow, for a string and a list.
+#[test]
+fn an_eight_byte_rlp_length_past_the_buffer_is_refused() {
+    let refusal = |raw: &[u8]| match decode_canonical(raw) {
+        Ok(_) => panic!("decoded {raw:02x?}"),
+        Err(err) => err.to_string(),
+    };
+    for head in [0xbf, 0xff] {
+        let mut raw = vec![head];
+        raw.extend([0xff; 8]);
+        let err = refusal(&raw);
+        assert!(err.contains("rlp: length overflow"), "got: {err}");
+        raw[1] = 0x7f;
+        let err = refusal(&raw);
+        assert!(err.contains("truncated"), "got: {err}");
+    }
+}
+
 #[test]
 fn rejects_non_canonical_leading_zero_chain_id() {
     // chainId as `0x82 0x00 0x01`: a 2-byte string with a leading zero. It

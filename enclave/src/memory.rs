@@ -137,10 +137,11 @@
 //! and its verdict frame, which the enclave reads while the child lives
 //! ([`validator_frame_bytes`]).
 //!
-//! [`check_limits`] adds one file at the larger of the two limits and one
-//! reserve for each worker, at boot and for a change of limits. At the image
-//! values, they come from the memory that [`RUN_ENCLAVE_MEMORY_MIB`] keeps
-//! above the minimum.
+//! [`check_limits`] counts the heap of each worker at no less than the request
+//! bound of the image frame, and adds one file at the larger of the two limits
+//! and one reserve for each worker, at boot and for a change of limits. At the
+//! image values, the files and the reserves come from the memory that
+//! [`RUN_ENCLAVE_MEMORY_MIB`] keeps above the minimum.
 
 use crate::conn::WORKER_THREADS;
 use crate::framing::{MAX_MESSAGE_SIZE, MAX_WIRE_ELEMENTS};
@@ -377,10 +378,14 @@ pub fn check_limits(limits: &Limits, ctx: &BuildContext) -> Result<(), String> {
 }
 
 /// The usable memory that `limits` need: the baseline, and for each worker
-/// its request bound, its scratch file and its validator reserve.
+/// its heap, its scratch file and its validator reserve. The heap is at least
+/// the request bound of the image frame: a smaller frame can carry an input
+/// of a parser with a size limit that takes more than its own bound.
 fn needed_bytes(limits: &Limits, ctx: &BuildContext) -> usize {
-    let request =
-        limits.request_bound_bytes() + limits.scratch_file_bytes() + validator_reserve(limits, ctx);
+    let heap = limits
+        .request_bound_bytes()
+        .max(Limits::DEFAULTS.request_bound_bytes());
+    let request = heap + limits.scratch_file_bytes() + validator_reserve(limits, ctx);
     BASELINE_BYTES + WORKER_THREADS * request as usize
 }
 
@@ -702,6 +707,22 @@ mod tests {
         assert!(err.contains("these limits need"), "{err}");
         assert!(check_limits_against(&larger, None, &burn).is_err());
         assert!(check_limits_against(&larger, Some(1), &build(true)).is_ok());
+    }
+
+    /// A smaller frame keeps the heap of the image frame for each worker.
+    #[test]
+    fn a_smaller_frame_still_needs_the_heap_of_the_image_frame() {
+        let image = Limits::DEFAULTS;
+        let mint = release(SignerRole::Mint);
+        let smaller = Limits {
+            max_message_bytes: image.max_message_bytes / 2,
+            ..image
+        };
+        let fits =
+            MIN_ENCLAVE_MEMORY_BYTES + WORKER_THREADS * smaller.scratch_file_bytes() as usize;
+        assert_eq!(needed_bytes(&smaller, &mint), fits);
+        assert!(check_limits_against(&smaller, Some(fits - 1), &mint).is_err());
+        assert!(check_limits_against(&smaller, Some(fits), &mint).is_ok());
     }
 
     /// Each worker can hold a scratch file of `max_consignment_bytes` or of

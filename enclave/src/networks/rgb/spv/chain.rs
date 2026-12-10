@@ -7,8 +7,8 @@
 //! be newer than the median time past of the eleven blocks below it, as in
 //! Bitcoin Core. A chain from genesis takes the median of the blocks it has,
 //! as Core does. Above any other checkpoint, the rule starts at the eleventh
-//! block above the checkpoint. Mainnet and the testnets also check PoW and
-//! nBits.
+//! block above the checkpoint. Mainnet and the testnets also check PoW,
+//! nBits and the minimum version of each height.
 //!
 //! On the testnets a block more than 20 minutes after its parent may use the
 //! minimum difficulty, which costs almost no work. Such a block adds no
@@ -22,7 +22,8 @@
 //! 2. **Bounded reorg** (`checkpoint < start_height <= tip`): an alternative
 //!    chain that branches at `start_height - 1`. Accepted only if:
 //!      - the depth (`tip - start_height + 1`) is <= `MAX_REORG_DEPTH`;
-//!      - every header in the batch validates (linkage, time, PoW, nBits);
+//!      - every header in the batch validates (linkage, version, time, PoW,
+//!        nBits);
 //!      - its cumulative work over the rewritten range is **strictly
 //!        greater** than the existing work. Ties go to the existing chain
 //!        (Bitcoin best-chain rule).
@@ -46,8 +47,9 @@ use crate::networks::rgb::spv::validation::{
     Predecessor, MEDIAN_TIME_SPAN, RETARGET_INTERVAL,
 };
 
-/// Maximum reorg depth. It bounds the worst-case reorg work. A deeper split
-/// needs the operator.
+/// Most stored headers that one `SubmitHeaders` request can replace. A batch
+/// with more work and fewer headers lowers the tip, and the next request
+/// counts from there. A deeper split needs the operator.
 pub const MAX_REORG_DEPTH: BlockHeight = 100;
 
 // Retention: the chain keeps every validated header above the checkpoint.

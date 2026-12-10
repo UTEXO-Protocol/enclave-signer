@@ -1,9 +1,8 @@
 //! Burn destination: what the 32-byte `burnReason` (`GS_BURN_REASON`) global
 //! of a burn commits to. Format spec: `docs/burn-destination.md`.
 //!
-//! - V0: 12 zero bytes + a 20-byte EVM address. Direct route only.
-//! - V1: EIP-712 `hashStruct` of `UtexoBurnDestinationV1`. The backend sends
-//!   the fields; the enclave hashes them and compares.
+//! V1: EIP-712 `hashStruct` of `UtexoBurnDestinationV1`. The backend sends the
+//! fields; the enclave hashes them and compares.
 //!
 //! A new version gets a new type string, so its hashes never match an old one.
 //! Every version stays verifiable forever: a burn on RGB is permanent.
@@ -74,8 +73,8 @@ impl BurnDestinationRecord {
 /// The release a burn authorises, in calldata terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BurnTarget {
-    /// `destinationChainId`. `None` for V0: the pin check alone applies.
-    pub destination_chain_id: Option<u64>,
+    /// `destinationChainId`.
+    pub destination_chain_id: u64,
     /// `dstEid`. `None` = direct `fundsOut`.
     pub dst_eid: Option<u32>,
     /// Payee, left-padded to one word.
@@ -84,9 +83,9 @@ pub struct BurnTarget {
 
 /// Reads the burn target from the burn's `burnReason` and the backend record.
 ///
-/// High 12 bytes zero => V0, and no record is allowed. Otherwise the record is
-/// required, its version must be known, and its hash must equal `reason`.
-/// A zero account is refused in each version: the last 20 bytes of the
+/// The record is required, its version must be known, and its hash must equal
+/// `reason`.
+/// A zero account is refused: the last 20 bytes of the
 /// padded recipient, which the Bridge and a LayerZero OFT pay. The Bridge
 /// reverts a release to it. The adapter checks only the whole word, so a TRON
 /// recipient (`0x41` and 20 zero bytes) would reach the zero account.
@@ -107,19 +106,6 @@ fn resolve_version(
     reason: &[u8; HASH_LEN],
     record: Option<&BurnDestinationRecord>,
 ) -> Result<BurnTarget> {
-    if reason[..HASH_LEN - ADDRESS_LEN] == [0u8; HASH_LEN - ADDRESS_LEN] {
-        if record.is_some() {
-            return Err(EnclaveError::CrossCheck(
-                "burn_destination sent for a V0 burn".into(),
-            ));
-        }
-        return Ok(BurnTarget {
-            destination_chain_id: None,
-            dst_eid: None,
-            recipient: *reason,
-        });
-    }
-
     let record = record.ok_or_else(|| {
         EnclaveError::CrossCheck(
             "burn commits to a destination hash, but the request has no burn_destination".into(),
@@ -163,7 +149,7 @@ fn resolve_v1(reason: &[u8; HASH_LEN], record: &BurnDestinationRecord) -> Result
     let mut recipient = [0u8; HASH_LEN];
     recipient[HASH_LEN - len..].copy_from_slice(&record.recipient);
     Ok(BurnTarget {
-        destination_chain_id: Some(record.destination_chain_id),
+        destination_chain_id: record.destination_chain_id,
         dst_eid: (record.dst_eid != 0).then_some(record.dst_eid),
         recipient,
     })

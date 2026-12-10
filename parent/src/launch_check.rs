@@ -84,6 +84,14 @@ pub fn expected_policy(
     }
     let signs_gas_tx = role != SignerRole::Mint;
     let gas = |key: &str| optional(key).filter(|_| signs_gas_tx);
+    // The enclave reads the gas pin at boot for every role and refuses the
+    // zero address, so the expected policy refuses the same image.
+    let gas_tx_allowed_to = optional("GAS_TX_ALLOWED_TO")
+        .map(|v| address20("GAS_TX_ALLOWED_TO", v))
+        .transpose()?;
+    if gas_tx_allowed_to == Some([0; 20]) {
+        bail!("GAS_TX_ALLOWED_TO is the zero address, which the attested policy reads as unset");
+    }
 
     let evm_rpc_tls = (!endpoints.evm_rpc_ca_der.is_empty()).then(|| EvmRpcTlsPin {
         host: endpoints.evm_rpc_host.to_ascii_lowercase(),
@@ -135,8 +143,9 @@ pub fn expected_policy(
             Some(required("SPV_MIN_CONFIRMATIONS")?),
         )?,
         evm_rpc_tls,
-        gas_tx_allowed_to: gas("GAS_TX_ALLOWED_TO")
-            .map_or(Ok([0; 20]), |v| address20("GAS_TX_ALLOWED_TO", v))?,
+        gas_tx_allowed_to: gas_tx_allowed_to
+            .filter(|_| signs_gas_tx)
+            .unwrap_or([0; 20]),
         gas_tx_allowed_selectors: gas("GAS_TX_ALLOWED_SELECTORS")
             .unwrap_or("")
             .split(',')

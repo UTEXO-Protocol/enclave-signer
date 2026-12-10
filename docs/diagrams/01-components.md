@@ -50,7 +50,7 @@ flowchart TB
             NEC[crosscheck.rs<br/>witnesses-confirmed, BtcRelay proof<br/>anchored to consignment block,<br/>flow amount bind, burn recipient,<br/>sourceBurnTxId bind, settlementData ids]
             NEE[events.rs<br/>independent FundsIn verify,<br/>pinned-TLS RPC,<br/>TLS ends in the enclave]
             NER[reject_list.rs<br/>asset reject list read:<br/>length at finalized and latest,<br/>entries pages at latest]
-            NEB[burn_destination.rs<br/>V0 / V1 burnReason record]
+            NEB[burn_destination.rs<br/>V1 burnReason record]
             NEL[lz_options.rs<br/>lzFundsOut extraOptions bound]
             NEG[gas_tx.rs<br/>gas-tx preimage allowlist:<br/>strict RLP + chain / to pins]
             NES[signing.rs<br/>EIP-712 MultisigProxy v1<br/>TeeFundsOut / TeeLzFundsOut digest]
@@ -147,5 +147,5 @@ flowchart TB
     BCfg -->|"gas-tx to-pin"| NEG
     BCfg -->|"BTC total-sats cap"| NRB
     BCfg --> EPol
-    EPol -.->|"user_data = sha256(pubkey_bundle ‖<br/>policy commitment)"| AF
+    EPol -.->|"user_data = sha256(pubkey_bundle ‖<br/>attested_policy)"| AF
 ```

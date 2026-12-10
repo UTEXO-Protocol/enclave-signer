@@ -178,9 +178,8 @@ message EvmDestination {
   // crosscheck. Absent for direct fundsOutCall releases.
   optional LzReleaseParams lz_release = 8;
   // burn_destination is the preimage of the hash in the burn's burnReason
-  // global (GS_BURN_REASON). Required for a V1+ burn. Absent for a V0 burn,
-  // whose burnReason holds the EVM address itself. Transport only: the enclave
-  // hashes the typed fields, never these protobuf bytes.
+  // global (GS_BURN_REASON). Required for every burn release. Transport only:
+  // the enclave hashes the typed fields, never these protobuf bytes.
   optional BurnDestination burn_destination = 9;
 }
 

@@ -92,21 +92,19 @@ pub fn validate_funds_out_burn_recipient(
     })?;
     let target = burn_destination::resolve(&reason, record)?;
 
-    // `None` = direct fundsOut. A V0 burn names no chain, so it is
-    // direct only.
+    // `None` = direct fundsOut.
     if target.dst_eid != release.dst_eid {
         return Err(EnclaveError::CrossCheck(format!(
             "dstEid mismatch: burn names {:?}, calldata sends to {:?} (None = direct fundsOut)",
             target.dst_eid, release.dst_eid
         )));
     }
-    if let Some(chain) = target.destination_chain_id {
-        if release.destination_chain_id != alloy_primitives::U256::from(chain) {
-            return Err(EnclaveError::CrossCheck(format!(
-                "destinationChainId mismatch: burn names {chain}, calldata routes to {}",
-                release.destination_chain_id
-            )));
-        }
+    let chain = target.destination_chain_id;
+    if release.destination_chain_id != alloy_primitives::U256::from(chain) {
+        return Err(EnclaveError::CrossCheck(format!(
+            "destinationChainId mismatch: burn names {chain}, calldata routes to {}",
+            release.destination_chain_id
+        )));
     }
     if target.recipient != release.recipient {
         return Err(EnclaveError::CrossCheck(format!(
@@ -626,8 +624,8 @@ const FUNDS_OUT_PROOF_LEN: usize = 4 * 32;
 /// check proves nothing.
 ///
 /// Equal to `MAX_REORG_DEPTH`. This is more than the relay posting interval,
-/// and the enclave does not reorg deeper. It is an alias, so the two values
-/// cannot drift. The host cannot change it.
+/// and one `SubmitHeaders` request reorgs no deeper. It is an alias, so the
+/// two values cannot drift. The host cannot change it.
 const MAX_RELAY_TIP_LAG_BLOCKS: u32 = crate::networks::rgb::spv::chain::MAX_REORG_DEPTH;
 
 /// Decodes the `fundsOut` `proof` slot into its `(source, latest)` block pair.

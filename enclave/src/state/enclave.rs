@@ -157,7 +157,22 @@ impl Default for EnclaveState {
 /// disables the cap. A set value that is not a number stops the boot: a typo
 /// must not turn a custody limit off.
 fn export_cap_from_env(name: &str) -> u64 {
-    parse_export_cap(name, std::env::var(name).ok().as_deref()).unwrap_or_else(|e| panic!("{e}"))
+    export_cap(name, std::env::var_os(name)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The cap that the env value sets. A value that is not Unicode is refused,
+/// not read as unset.
+pub(super) fn export_cap(
+    name: &str,
+    value: Option<std::ffi::OsString>,
+) -> std::result::Result<u64, String> {
+    let value = value
+        .map(|v| {
+            v.into_string()
+                .map_err(|_| format!("{name} is not valid Unicode"))
+        })
+        .transpose()?;
+    parse_export_cap(name, value.as_deref())
 }
 
 pub(super) fn parse_export_cap(name: &str, raw: Option<&str>) -> std::result::Result<u64, String> {

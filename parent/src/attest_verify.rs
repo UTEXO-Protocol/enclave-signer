@@ -251,7 +251,7 @@ fn verify_keyed(
         );
     }
 
-    // The enclave commits to sha256(pubkey_bundle || policy_commitment).
+    // The enclave commits to sha256(pubkey_bundle || attested_policy).
     // 1. Authenticate the policy bytes of the response against user_data.
     let mut preimage = canonical_bundle(&response);
     preimage.extend_from_slice(&response.attested_policy);
