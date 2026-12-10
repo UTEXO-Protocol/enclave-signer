@@ -9,8 +9,8 @@
 //! 1. **Depth at the source**: [`buried_header`] serves a header only when it
 //!    is `SPV_MIN_CONFIRMATIONS` deep (`BridgeConfig::spv_min_confirmations`),
 //!    for every witness tx, not only the burn. Spec P8 requires this depth of
-//!    each anchoring transaction. On the testnets, min-difficulty blocks
-//!    count too: testnets carry no production value.
+//!    each anchoring transaction. On the testnets a block at the minimum
+//!    difficulty adds no depth ([`HeaderChain::confirmations`]).
 //! 2. **One chain**: validation reads headers under short locks. Afterwards
 //!    [`validate_source_chain`] confirms, under one lock, that every header a
 //!    proof was checked against is still in the chain and deep enough.
@@ -90,8 +90,8 @@ pub fn validate_source_chain(
 #[cfg(rgb_to_evm)]
 pub fn buried_header(chain: &HeaderChain, height: u32, min_confirmations: u32) -> Result<Header> {
     let tip = chain.tip_height();
-    // The tip that buries `height` when every block above it proves work.
-    let buried_at = height.saturating_add(min_confirmations.saturating_sub(1));
+    // The lowest tip that can bury `height`.
+    let buried_at = chain.buried_height(height, min_confirmations);
 
     // `header_at` returns None at or below the checkpoint and above the tip.
     // Both cases fail. Only above the tip do more headers help.
@@ -112,8 +112,7 @@ pub fn buried_header(chain: &HeaderChain, height: u32, min_confirmations: u32) -
     let confs = chain.confirmations(height, min_confirmations);
     if confs < min_confirmations {
         return Err(EnclaveError::HeadersPending {
-            // A block that proves no work adds no depth, so at least one more block.
-            required_tip: buried_at.max(tip.saturating_add(1)),
+            required_tip: buried_at,
             tip,
             detail: format!(
                 "witness proof: insufficient confirmations for block_height {height} \
@@ -148,9 +147,7 @@ pub fn buried_header_within(
 /// The highest block that is `min_confirmations` deep, if the chain has one.
 #[cfg(rgb_to_evm)]
 pub fn safe_height(chain: &HeaderChain, min_confirmations: u32) -> Option<NonZeroU32> {
-    let height = (chain.tip_height() + 1).checked_sub(min_confirmations)?;
-    chain.header_at(height)?;
-    NonZeroU32::new(height)
+    NonZeroU32::new(chain.highest_at_depth(min_confirmations)?)
 }
 
 /// Confirms, in this view of the chain, the block validation placed a witness
@@ -240,7 +237,7 @@ pub fn assert_chain_ready(
     let depth = chain.confirmations(chain.checkpoint().height + 1, min_confirmations);
     if depth < min_confirmations {
         return Err(EnclaveError::Spv(format!(
-            "spv: chain is only {depth} block(s) past the checkpoint, need \
+            "spv: chain has only {depth} confirmation(s) past the checkpoint, need \
              {min_confirmations} before a proof can reach the required \
              confirmation depth"
         )));
@@ -382,11 +379,16 @@ impl ChainPins {
                     )));
                 }
             }
-            let depth = chain.tip_height() - height + 1;
+            // The checkpoint has no stored header; it counts as one confirmation.
+            let depth = if height == chain.checkpoint().height {
+                1 + chain.confirmations(height + 1, pin.depth.saturating_sub(1))
+            } else {
+                chain.confirmations(height, pin.depth)
+            };
             if depth < pin.depth {
                 return Err(EnclaveError::Spv(format!(
-                    "chain reorg after validation: height {height} was at least {} blocks deep \
-                     when checked but is {depth} deep now (chain tip = {}) - refusing to sign with \
+                    "chain reorg after validation: height {height} had at least {} confirmations \
+                     when checked but has {depth} now (chain tip = {}) - refusing to sign with \
                      fewer confirmations than the check required",
                     pin.depth,
                     chain.tip_height()

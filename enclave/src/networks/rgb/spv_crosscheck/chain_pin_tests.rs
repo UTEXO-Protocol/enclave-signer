@@ -195,3 +195,29 @@ fn a_poisoned_pin_set_is_not_read_as_empty() {
     .join();
     assert!(pins.none_pinned().is_err());
 }
+
+/// The re-check counts confirmations as the check does: on a testnet a block
+/// at the minimum difficulty adds none. 155_248 has 15 blocks to the tip, and
+/// two of them prove work.
+#[test]
+fn the_recheck_counts_only_blocks_that_prove_work() {
+    let raws: Vec<Vec<u8>> = include_str!("../spv/chain/testnet4_155233_155262.hex")
+        .lines()
+        .map(|line| hex::decode(line).unwrap())
+        .collect();
+    let mut chain = HeaderChain::new(
+        Network::Testnet4,
+        crate::networks::rgb::spv::checkpoint::TESTNET4_CHECKPOINT,
+    );
+    chain
+        .submit_headers(155_233, &raws, ANY_HEADER_CLOCK)
+        .unwrap();
+
+    let pins = ChainPins::new();
+    pins.pin(&chain, 155_244, 3).unwrap();
+    pins.assert_unchanged(&chain).unwrap();
+
+    pins.pin(&chain, 155_248, 3).unwrap();
+    let err = pins.assert_unchanged(&chain).unwrap_err();
+    assert!(err.to_string().contains("fewer confirmations"), "{err}");
+}

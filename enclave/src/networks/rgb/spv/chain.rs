@@ -11,9 +11,10 @@
 //! nBits.
 //!
 //! On the testnets a block more than 20 minutes after its parent may use the
-//! minimum difficulty. Such blocks count toward confirmations and freshness
-//! like any other: testnets carry no production value. The clock bound keeps
-//! a host from dating them ahead to retarget its fork down.
+//! minimum difficulty, which costs almost no work. Such a block adds no
+//! confirmations ([`HeaderChain::confirmations`]); it counts for freshness like
+//! any other. The clock bound keeps a host from dating them ahead to retarget
+//! its fork down.
 //!
 //! ## Three submission cases
 //!
@@ -169,14 +170,71 @@ impl HeaderChain {
         }
     }
 
-    /// Headers from `height` to the tip, counted up to `cap`. `0` when no
-    /// header is at `height`.
+    /// Headers from `height` to the tip that prove work, counted up to `cap`.
+    /// `0` when no header is at `height`.
     pub fn confirmations(&self, height: BlockHeight, cap: u32) -> u32 {
         if self.header_at(height).is_none() {
             return 0;
         }
-        let depth = self.tip_height() - height + 1;
-        depth.min(cap)
+        let from = (height - self.base_height - 1) as usize;
+        let proves_work = self.proves_work();
+        let counted = self.headers[from..]
+            .iter()
+            .filter(|h| proves_work(h))
+            .take(cap as usize)
+            .count();
+        counted as u32
+    }
+
+    /// The height at which the block at `height` has `depth` confirmations.
+    /// Past the tip it counts every block as one that proves work, so there it
+    /// is the lowest such height.
+    pub fn buried_height(&self, height: BlockHeight, depth: u32) -> BlockHeight {
+        let proves_work = self.proves_work();
+        let start = height.max(self.base_height + 1);
+        let stored = self
+            .headers
+            .get((start - self.base_height - 1) as usize..)
+            .unwrap_or_default();
+        let mut missing = depth;
+        for (at, header) in (start..).zip(stored) {
+            if missing == 0 {
+                break;
+            }
+            if proves_work(header) {
+                missing -= 1;
+                if missing == 0 {
+                    return at;
+                }
+            }
+        }
+        let below_next = self.tip_height().max(height.saturating_sub(1));
+        below_next.saturating_add(missing)
+    }
+
+    /// The highest height with `depth` confirmations, if the chain has one.
+    pub fn highest_at_depth(&self, depth: u32) -> Option<BlockHeight> {
+        let proves_work = self.proves_work();
+        let mut counted = 0;
+        for (i, header) in self.headers.iter().enumerate().rev() {
+            if proves_work(header) {
+                counted += 1;
+                if counted == depth {
+                    return Some(self.base_height + 1 + i as BlockHeight);
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether a header adds a confirmation: not at a testnet's minimum
+    /// difficulty, which proves almost no work.
+    fn proves_work(&self) -> impl Fn(&Header) -> bool {
+        let min_difficulty = self
+            .network
+            .allows_min_difficulty()
+            .then(|| self.network.pow_limit_bits());
+        move |header| min_difficulty != Some(header.bits.to_consensus())
     }
 
     /// Number of stored headers, without the checkpoint.

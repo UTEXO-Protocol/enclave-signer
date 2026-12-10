@@ -632,14 +632,21 @@ fn testnet4_refuses_a_work_block_with_the_minimum_difficulty() {
     );
 }
 
-/// Min-difficulty blocks count like any other block on the testnets.
+/// On the testnets a block at the minimum difficulty adds no confirmations.
+/// Four fixture blocks prove work: 155_238, 155_244, 155_248 and 155_256.
 #[test]
-fn min_difficulty_blocks_confirm_on_testnets() {
+fn min_difficulty_blocks_add_no_confirmations_on_testnets() {
     let chain = testnet4_chain();
-    assert_eq!(chain.confirmations(155_233, 64), 30);
-    assert_eq!(chain.confirmations(155_257, 6), 6);
-    assert_eq!(chain.confirmations(155_262, 6), 1);
+    assert_eq!(chain.confirmations(155_233, 64), 4);
+    assert_eq!(chain.confirmations(155_244, 64), 3);
+    assert_eq!(chain.confirmations(155_257, 6), 0);
     assert_eq!(chain.confirmations(155_263, 6), 0);
+    assert_eq!(chain.highest_at_depth(3), Some(155_244));
+    assert_eq!(chain.highest_at_depth(5), None);
+    assert_eq!(chain.buried_height(155_239, 2), 155_248);
+    // One found below the tip; past it every block counts.
+    assert_eq!(chain.buried_height(155_249, 3), 155_264);
+    assert_eq!(chain.buried_height(155_270, 3), 155_272);
 }
 
 /// A free block dated weeks ahead would let a host fork retarget down without
