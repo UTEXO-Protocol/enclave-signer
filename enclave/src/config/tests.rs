@@ -192,6 +192,26 @@ fn an_address_setting_is_none_when_unset_and_refuses_a_non_address() {
     }
 }
 
+/// The zero address would sign what the attested policy shows as unset.
+#[test]
+fn the_gas_tx_destination_refuses_the_zero_address() {
+    for unset in [None, Some("")] {
+        assert_eq!(parse_gas_tx_allowed_to(unset), Ok(None));
+    }
+    let pin = format!("0x{}", "44".repeat(20));
+    assert_eq!(parse_gas_tx_allowed_to(Some(&pin)), Ok(Some([0x44; 20])));
+    let zero = "00".repeat(20);
+    for v in [zero.clone(), format!("0x{zero}")] {
+        let err = parse_gas_tx_allowed_to(Some(&v)).unwrap_err();
+        assert!(
+            err.contains("GAS_TX_ALLOWED_TO is the zero address"),
+            "{v}: {err}"
+        );
+    }
+    let err = parse_gas_tx_allowed_to(Some("0x1234")).unwrap_err();
+    assert!(err.contains("GAS_TX_ALLOWED_TO"), "{err}");
+}
+
 #[test]
 fn the_selector_list_refuses_a_malformed_entry() {
     for unset in [None, Some(""), Some(" , ")] {
@@ -214,7 +234,8 @@ fn the_selector_list_refuses_a_malformed_entry() {
 }
 
 /// `from_env` uses the strict parsers: each malformed value stops the boot
-/// with the name of its variable. A child process isolates the env.
+/// with the name of its variable, and so does a zero gas pin. A child process
+/// isolates the env.
 #[test]
 fn a_malformed_image_setting_stops_the_boot() {
     const CHILD: &str = "UTEXO_TEST_MALFORMED_SETTING_CHILD";
@@ -266,6 +287,12 @@ fn a_malformed_image_setting_stops_the_boot() {
     ] {
         refused(name, value.as_ref(), name);
     }
+    let zero = format!("0x{}", "00".repeat(20));
+    refused(
+        "GAS_TX_ALLOWED_TO",
+        zero.as_ref(),
+        "GAS_TX_ALLOWED_TO is the zero address",
+    );
     // A value that is not Unicode is no unset one, also where unset has a
     // default.
     #[cfg(unix)]

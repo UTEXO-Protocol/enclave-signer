@@ -360,10 +360,8 @@ impl BridgeConfig {
 
         let rgb_asset_id = AssetPin::parse(&std::env::var("RGB_ASSET_ID").unwrap_or_default())?;
 
-        let gas_tx_allowed_to = parse_address_setting(
-            "GAS_TX_ALLOWED_TO",
-            env_value("GAS_TX_ALLOWED_TO")?.as_deref(),
-        )?;
+        let gas_tx_allowed_to =
+            parse_gas_tx_allowed_to(env_value("GAS_TX_ALLOWED_TO")?.as_deref())?;
 
         let gas_tx_allowed_selectors =
             parse_gas_tx_selectors(env_value(GAS_TX_ALLOWED_SELECTORS_ENV)?.as_deref())?;
@@ -511,6 +509,19 @@ fn parse_address_setting(
     parse_eth_address(raw)
         .map(Some)
         .map_err(|e| format!("{name} {raw:?} is not an address: {e}"))
+}
+
+/// Parses `GAS_TX_ALLOWED_TO` and refuses the zero address. The attested
+/// policy commits an unset pin as zero, so a zero pin would sign gas
+/// transactions that the attestation shows as refused.
+fn parse_gas_tx_allowed_to(value: Option<&str>) -> std::result::Result<Option<[u8; 20]>, String> {
+    match parse_address_setting("GAS_TX_ALLOWED_TO", value)? {
+        Some(address) if address == [0u8; 20] => Err(
+            "GAS_TX_ALLOWED_TO is the zero address, which the attested policy reads as unset"
+                .into(),
+        ),
+        pin => Ok(pin),
+    }
 }
 
 /// Env var of the selectors that a gas transaction may call.

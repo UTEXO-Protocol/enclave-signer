@@ -117,6 +117,47 @@ fn a_value_with_whitespace_around_it_is_refused_as_in_the_enclave() {
     }
 }
 
+/// The enclave refuses a zero gas pin at boot for every role, so the expected
+/// policy refuses that image too. A missing or empty value is no pin.
+#[test]
+fn a_zero_gas_tx_destination_is_refused_for_every_role() {
+    let pin = "GAS_TX_ALLOWED_TO=0xC985c12bbCECe96A13A72A62FD75d8aB9381ef5A";
+    let with = |edit: &dyn Fn(&mut Vec<String>)| {
+        let mut env: Vec<String> = serde_json::from_str(&image_env()).unwrap();
+        assert!(env.iter().any(|e| e == pin), "{pin} is in the fixture");
+        edit(&mut env);
+        serde_json::to_string(&env).unwrap()
+    };
+    let zero = "00".repeat(20);
+    for role in [SignerRole::Mint, SignerRole::Burn, SignerRole::Combined] {
+        for value in [zero.clone(), format!("0x{zero}")] {
+            let env = with(&|env| {
+                env.retain(|e| e != pin);
+                env.push(format!("GAS_TX_ALLOWED_TO={value}"));
+            });
+            let err = expected_policy(role, &env, &endpoints()).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("GAS_TX_ALLOWED_TO is the zero address"),
+                "{role:?} {value}: {err}"
+            );
+        }
+        let missing = with(&|env| env.retain(|e| e != pin));
+        let empty = with(&|env| {
+            env.retain(|e| e != pin);
+            env.push("GAS_TX_ALLOWED_TO=".into());
+        });
+        for env in [missing, empty] {
+            let policy = expected_policy(role, &env, &endpoints()).unwrap();
+            assert!(
+                matches!(policy, AttestedPolicy::Production { gas_tx_allowed_to, .. }
+                    if gas_tx_allowed_to == [0; 20]),
+                "{role:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn mint_image_depth_is_taken_from_the_image() {
     let env = image_env().replace("SPV_MIN_CONFIRMATIONS=6", "SPV_MIN_CONFIRMATIONS=3");

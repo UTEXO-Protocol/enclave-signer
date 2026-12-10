@@ -45,8 +45,9 @@ use crate::networks::rgb::spv::validation::{
     Predecessor, MEDIAN_TIME_SPAN, RETARGET_INTERVAL,
 };
 
-/// Maximum reorg depth. It bounds the worst-case reorg work. A deeper split
-/// needs the operator.
+/// Most stored headers that one `SubmitHeaders` request can replace. A batch
+/// with more work and fewer headers lowers the tip, and the next request
+/// counts from there. A deeper split needs the operator.
 pub const MAX_REORG_DEPTH: BlockHeight = 100;
 
 // Retention: the chain keeps every validated header above the checkpoint.

@@ -52,7 +52,7 @@ All of the first three are required for a `Production` policy.
 | `SPV_MIN_CONFIRMATIONS` | `3` | Minimum depth of each Bitcoin witness transaction on the burn path. Zero or a non-number stops the boot. Attested. Both EIF recipes set 3. No mint check reads it. |
 | `MINT_WITNESS_SAT` | `1500` | Mint signer: the exact sats that a witness mint pays to the user's output. A non-number or a value outside 546 to 10000 stops the boot. It must equal the connector's `MINT_WITNESS_SAT` ([mint-flow.md](mint-flow.md), M8). Measured, not attested: read the value of an image from its `IMAGE-ENV.json`. |
 | `BTC_MAX_TOTAL_SATS` | `0` | Cap on the total input value of one `SignBtc` transaction. On a mint signer a non-zero value also turns `allow_vanilla_psbt` on in the attested policy. |
-| `GAS_TX_ALLOWED_TO` | unset | The only `to` that a gas transaction may have. |
+| `GAS_TX_ALLOWED_TO` | unset | The only `to` that a gas transaction may have. The zero address stops the boot, because the attested policy commits an unset destination as zero. |
 | `GAS_TX_ALLOWED_SELECTORS` | empty | Comma-separated 4-byte selectors that a gas transaction may call, in hex with or without `0x`. One malformed entry stops the boot. |
 | `KMS_ALLOWED_ACCOUNT_IDS` | none | Mint signer: the AWS accounts that the seed KMS key may live in ([kms-persistence.md](kms-persistence.md)). |
 

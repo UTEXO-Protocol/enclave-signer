@@ -622,8 +622,8 @@ const FUNDS_OUT_PROOF_LEN: usize = 4 * 32;
 /// check proves nothing.
 ///
 /// Equal to `MAX_REORG_DEPTH`. This is more than the relay posting interval,
-/// and the enclave does not reorg deeper. It is an alias, so the two values
-/// cannot drift. The host cannot change it.
+/// and one `SubmitHeaders` request reorgs no deeper. It is an alias, so the
+/// two values cannot drift. The host cannot change it.
 const MAX_RELAY_TIP_LAG_BLOCKS: u32 = crate::networks::rgb::spv::chain::MAX_REORG_DEPTH;
 
 /// Decodes the `fundsOut` `proof` slot into its `(source, latest)` block pair.
