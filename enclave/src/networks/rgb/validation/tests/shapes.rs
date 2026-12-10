@@ -91,7 +91,7 @@ fn validate_unmined(bytes: &[u8]) -> (String, usize) {
     (error_of(result), source.asked.into_inner().len())
 }
 
-/// rgb-consensus 0.11.2-rc.2 builds its DAG in linear time, so a burn of 8193
+/// rgb-consensus builds its DAG in linear time, so a burn of 8193
 /// rights reaches the witness checks of rgb-lib.
 #[test]
 fn a_burn_of_8193_rights_reaches_the_witness_checks() {
@@ -156,19 +156,15 @@ fn a_bundle_that_repeats_a_transition_is_refused_by_rgb_lib() {
 }
 
 /// The records of a verdict on the burn of 2810 mints take fewer bytes than
-/// its file: a witness txid and a witness block for each bundle and a lock
-/// for each mint. So the verdict fits the frame the enclave reads from its
-/// validator child.
+/// its file: a witness block for each bundle and a lock for each mint. So the
+/// verdict fits the frame the enclave reads from its validator child.
 #[cfg(all(rgb_to_evm, unix))]
 #[test]
 fn the_verdict_records_of_the_burn_of_2810_mints_fit_in_its_file() {
-    use super::super::ipc::{
-        LOCK_RECORD_BYTES, WITNESS_BLOCK_RECORD_BYTES, WITNESS_TXID_RECORD_BYTES,
-    };
+    use super::super::ipc::{LOCK_RECORD_BYTES, WITNESS_BLOCK_RECORD_BYTES};
     let bytes = honest_burn(issue_of(10, true), 2_810, 0);
     let bundles = load(&bytes).bundles.len();
-    let witness = WITNESS_TXID_RECORD_BYTES + WITNESS_BLOCK_RECORD_BYTES;
-    let records = bundles * witness + 2_810 * LOCK_RECORD_BYTES;
+    let records = bundles * WITNESS_BLOCK_RECORD_BYTES + 2_810 * LOCK_RECORD_BYTES;
     println!(
         "{bundles} bundles: {records} record bytes, {} file bytes",
         bytes.len()

@@ -15,7 +15,6 @@ fn validated_consignment(
     ValidatedConsignment {
         contract_id: "rgb:test-asset".into(),
         chain_net: "bc:regtest".into(),
-        witness_txids: vec![],
         settling_transition: Some(TransitionSummary {
             op_id,
             transition_type,

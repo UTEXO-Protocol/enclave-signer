@@ -46,7 +46,7 @@ sequenceDiagram
     Rgb->>Spv: buried_header(height) under a short chain lock,<br/>not above the safe height, only at depth ≥ SPV_MIN_CONFIRMATIONS,<br/>else REFUSE
     Rgb-->>Child: the 80-byte header
     Child->>Child: no transaction lookup: a witness is Mined(height) only when<br/>the SPV proof in the consignment holds against that header
-    Child->>Child: the block of each witness: the hash of that header,<br/>as rgb-lib reports it with the witness (none => REFUSE)
+    Child->>Child: B3.2 the block of each witness: the hash of that header,<br/>as rgb-lib reports it with the witness (not mined, or none => REFUSE)
     opt genesis names a reject list
         Child->>Child: reject-list resolver: the list rgb-lib names must be an EVM contract
         Child->>Rgb: RejectList(chain id, address), once
@@ -61,7 +61,7 @@ sequenceDiagram
     Child->>Child: settling transition (their one burn):<br/>burnedAsset, burnReason, OpId
     Child-->>Rgb: Verdict: Validated, Refused or held
     Rgb->>Child: SIGKILL and reap after the verdict, the end of the socket,<br/>the kill time or a broken protocol, then remove the scratch file
-    Rgb->>Rgb: the kept enclave error first, else the verdict:<br/>the asset id sent, chain, mint locks the enclave bound,<br/>witness blocks sorted and not above the safe height,<br/>witness txids sorted, settling witness among them (else REFUSE)
+    Rgb->>Rgb: the kept enclave error first, else the verdict:<br/>the asset id sent, chain, mint locks the enclave bound,<br/>witness blocks sorted and not above the safe height,<br/>settling witness among them (else REFUSE)
     Rgb-->>Srv: ValidatedConsignment
 
     Note over Srv,Chain: SPV gate (inside validate_source)
@@ -95,7 +95,6 @@ sequenceDiagram
     Srv->>Srv: validate_burn_id (both routes):<br/>calldata burnId == keccak(BURN_TYPEHASH, FUNDS_IN_CONTRACT, EVM_CHAIN_ID, TOKEN_CONTRACT,<br/>amount, sourceChainId, keccak(sourceAddress), sourceBurnTxId)
     Note over Srv,Cx: 4 — apply_funds_out_binding (both routes: fundsOut and lzFundsOut)
     Srv->>Cx: require validated consignment for any fundsOut
-    Srv->>Cx: assert_witnesses_confirmed (no unmined witness tx)
     Srv->>Cx: verify_btc_relay_agreement (proof REQUIRED, empty => REFUSE):<br/>decode (sourceHeight, sourceCommit, latestHeight, latestCommit),<br/>latestHeight ≥ sourceHeight,<br/>enclave holds header at latestHeight,<br/>tip - latestHeight <= MAX_RELAY_TIP_LAG_BLOCKS,<br/>sourceHeight == block anchoring the settling burn's witness tx<br/>(the block validation placed it in, confirmed under one lock),<br/>BTC_RELAY_MODE=required: sourceCommit, latestCommit == keccak256 of the relay record the enclave rebuilds (zero word => REFUSE),<br/>BTC_RELAY_MODE=none (local stand or public-Signet image, never production): both words must be zero
     Srv->>Cx: validate_funds_out_amount:<br/>settling transition == TS_BURN AND<br/>burned amount == calldata amount
     Srv->>Cx: validate_funds_out_source_burn_tx_id:<br/>calldata sourceBurnTxId == settling transition OpId (non-zero)

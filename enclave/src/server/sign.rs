@@ -311,9 +311,6 @@ fn apply_funds_out_binding(
         )
     })?;
 
-    // Defense in depth: all consignment witness txs must be mined.
-    crosscheck::assert_witnesses_confirmed(validated)?;
-
     // BtcRelay agreement and source-block bind.
     // The calldata `proof` must name headers that the enclave holds.
     // Its `source` pair must be the block of the last consignment witness tx.
@@ -966,7 +963,6 @@ mod funds_out_depth {
         let mut internal = WITNESS;
         internal.reverse();
         let validated = ValidatedConsignment {
-            witness_txids: vec![WITNESS],
             settling_witness_txid: Some(bitcoin::Txid::from_byte_array(internal)),
             witness_blocks: vec![WitnessBlock {
                 txid: WITNESS,

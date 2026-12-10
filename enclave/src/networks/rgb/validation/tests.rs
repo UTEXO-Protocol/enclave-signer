@@ -197,7 +197,6 @@ pub(super) fn mined(txids: &[bitcoin::Txid]) -> MinedBlocks {
 pub(super) fn assert_same(got: &ValidatedConsignment, want: &ValidatedConsignment) {
     assert_eq!(got.contract_id, want.contract_id);
     assert_eq!(got.chain_net, want.chain_net);
-    assert_eq!(got.witness_txids, want.witness_txids);
     assert_eq!(got.witness_blocks, want.witness_blocks);
     assert_eq!(got.settling_witness_txid, want.settling_witness_txid);
     assert_eq!(got.settling_transition, want.settling_transition);
@@ -278,7 +277,7 @@ fn accepts_a_burn_a_real_rgb_lib_wallet_exported() {
         validated.contract_id,
         "rgb:m7OAJ5DV-1j3~wDk-Ue9zPZQ-uwLtQc1-DltZupb-UqfXm2s"
     );
-    assert_eq!(validated.witness_txids.len(), 3);
+    assert_eq!(validated.witness_blocks.len(), 3);
     let burn = validated.settling_transition.expect("the settling burn");
     assert_eq!(burn.burned_asset_amount, Some(10_000));
     let payee = hex::decode("436365AaB93332ad6555c78b6ab000FcEa95C2eB").unwrap();
@@ -872,7 +871,7 @@ fn validates_rgb_libs_split_burn_shape() {
 
     assert_eq!(validated.contract_id, history.contract_id.to_string());
     assert_eq!(validated.chain_net, "bcrt");
-    assert_eq!(validated.witness_txids.len(), 2);
+    assert_eq!(validated.witness_blocks.len(), 2);
     let witness = burn.tx.compute_txid();
     assert_eq!(validated.settling_witness_txid, Some(witness));
 
@@ -946,7 +945,7 @@ fn a_burn_after_a_rights_send_binds_only_its_mint() {
         Some(gen::burn_reason_for(PAYEE)),
     );
     let validated = validate(&history.consignment()).expect("the burn is valid");
-    assert_eq!(validated.witness_txids.len(), 3);
+    assert_eq!(validated.witness_blocks.len(), 3);
     let locked: Vec<[u8; 32]> = validated.mint_locks.iter().map(|l| l.lock_id).collect();
     assert_eq!(locked, vec![history.mints[0].lock_id()]);
 }
@@ -969,7 +968,7 @@ fn inspects_the_terminal_bundle_alone() {
     let validated = validate(&history.consignment()).expect("the burn is valid");
 
     assert_eq!(
-        validated.witness_txids.len(),
+        validated.witness_blocks.len(),
         3,
         "the rights send, the mint and the burn"
     );
@@ -1369,7 +1368,7 @@ fn refuses_a_lock_not_keyed_by_the_mint_lock_id() {
     }
 }
 
-/// The two upstream vectors (rgb-ops 0.11.2-rc.2 `claim.rs`). The txid bytes are in
+/// The two upstream vectors (rgb-ops 0.11.2-rc.3 `claim.rs`). The txid bytes are in
 /// internal order, and the digest is the ABI word with no byte reversal.
 #[test]
 fn lock_id_matches_the_upstream_vectors() {
@@ -2022,16 +2021,23 @@ fn display_bytes(txid: bitcoin::Txid) -> [u8; 32] {
 fn a_fully_mined_history_passes() {
     let bytes = burn_after_transfer();
     let validated = validate(&bytes).expect("every witness is mined");
-    assert_eq!(validated.witness_txids.len(), 3);
+    // The witnesses of the consignment, in display byte order, sorted.
+    let mut witnesses: Vec<[u8; 32]> = witness_ids(&bytes)
+        .iter()
+        .map(|txid| {
+            let mut display = txid.to_byte_array();
+            display.reverse();
+            display
+        })
+        .collect();
+    witnesses.sort_unstable();
+    assert_eq!(witnesses.len(), 3);
+    let placed: Vec<[u8; 32]> = validated.witness_blocks.iter().map(|b| b.txid).collect();
+    assert_eq!(placed, witnesses);
     // Each witness is placed in the block the generator proved it in.
     let chain = mined(&witness_ids(&bytes));
     let mut heights = Vec::new();
-    for (block, txid) in validated
-        .witness_blocks
-        .iter()
-        .zip(&validated.witness_txids)
-    {
-        assert_eq!(block.txid, *txid);
+    for block in &validated.witness_blocks {
         let header = chain.headers[&block.height];
         assert_eq!(block.hash, header.block_hash().to_byte_array());
         heights.push(block.height);
@@ -2477,10 +2483,6 @@ mod source_path {
         let id = asset_id();
         let validated = run(&burn_source(), &pinned_config(&id)).unwrap();
         assert_eq!(validated.contract_id, id);
-        assert_eq!(
-            validated.witness_blocks.len(),
-            validated.witness_txids.len()
-        );
     }
 
     /// A history witness the consignment does not prove is unmined to
@@ -2521,7 +2523,12 @@ mod source_path {
     fn confirmation_depth_comes_from_the_config() {
         let id = asset_id();
         let source = burn_source();
-        let witnesses = validate(&source.consignment).unwrap().witness_txids;
+        let witnesses: Vec<[u8; 32]> = validate(&source.consignment)
+            .unwrap()
+            .witness_blocks
+            .iter()
+            .map(|block| block.txid)
+            .collect();
         let chain = crate::test_support::chain_with_witnesses(&witnesses, 1);
 
         let mut config = pinned_config(&id);
@@ -2755,7 +2762,7 @@ fn consignment_validation_stays_within_the_request_memory_factor() {
         || long_history(2_000).consignment(),
         |consignment| validate(consignment),
     );
-    assert_eq!(validated.unwrap().witness_txids.len(), 2_002);
+    assert_eq!(validated.unwrap().witness_blocks.len(), 2_002);
     peak::assert_within_factor("consignment validation", consignment.len(), peak);
 }
 
@@ -3042,7 +3049,7 @@ fn consignment_validation_of_10_000_transfers_stays_within_the_factor() {
         || long_history(10_000).consignment(),
         |consignment| validate(consignment),
     );
-    assert_eq!(validated.unwrap().witness_txids.len(), 10_002);
+    assert_eq!(validated.unwrap().witness_blocks.len(), 10_002);
     peak::assert_within_factor("consignment validation", consignment.len(), peak);
 }
 
@@ -3131,7 +3138,6 @@ fn a_history_of_10_000_transfers_fits_the_default_limits() {
         )
         .unwrap();
     let validate_ms = start.elapsed().as_millis();
-    assert_eq!(validated.witness_txids.len(), TRANSFERS + 2);
     // Each witness is placed in the block its proof holds in.
     assert_eq!(validated.witness_blocks.len(), TRANSFERS + 2);
     for block in &validated.witness_blocks {

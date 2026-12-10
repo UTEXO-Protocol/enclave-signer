@@ -254,8 +254,9 @@ gives the header rules and the limits of each network.
 - **B3.2** Validation must place every witness transaction of the
   consignment in a block. None missing. The block of a witness is the one
   rgb-lib reports for it: the header its SPV proof holds against. The enclave
-  refuses a witness that rgb-lib reports without the hash of its block. A
-  consignment may list one witness in more than one entry, each with an SPV
+  refuses a witness that rgb-lib reports as not mined, or without the hash of
+  its block. It makes this check on rgb-lib's report, in the validator child.
+  A consignment may list one witness in more than one entry, each with an SPV
   proof of its own. rgb-lib then verifies the proof of the first entry and
   reports the block of that proof. It does not verify the proofs of the other
   entries.
