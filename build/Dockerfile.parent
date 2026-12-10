@@ -19,6 +19,11 @@ COPY . /build/
 
 WORKDIR /build/parent
 ARG CARGO_ARGS=--release
+# `test-utils` compiles a setter that only the tests of the parent call. It is
+# test support only, so an image build refuses it.
+RUN case " $CARGO_ARGS " in *test-utils*) \
+        echo "CARGO_ARGS must not include test-utils in an image build" >&2; exit 1;; \
+    esac
 RUN --mount=type=secret,id=federated_key \
     sh /build/build/with-private-deps.sh parent cargo build $CARGO_ARGS
 

@@ -141,7 +141,8 @@ impl std::fmt::Display for AssetPin {
     }
 }
 
-#[cfg(feature = "rgb-validation")]
+/// Test support: the pin of the asset a fixture issued.
+#[cfg(all(feature = "rgb-validation", any(test, feature = "test-utils")))]
 impl From<rgb_lib::ContractId> for AssetPin {
     fn from(contract: rgb_lib::ContractId) -> Self {
         Self {
@@ -299,6 +300,9 @@ impl BtcRelayMode {
     }
 }
 
+/// Test support: a config with no pin set, for a fixture to fill in. The
+/// enclave reads its config from the environment (`from_env`).
+#[cfg(any(test, feature = "test-utils"))]
 impl Default for BridgeConfig {
     fn default() -> Self {
         Self {

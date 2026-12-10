@@ -92,8 +92,12 @@ vsock = []
 # DANGER: dev only. The parent serves plaintext gRPC with no client auth on
 # any bind address. A release build with it fails to compile.
 insecure-dev = []
+# Test support: a setter for the enclave deadline that the parent assumes.
+test-utils = []
 
 [dev-dependencies]
+# Turns on `test-utils` for the integration tests.
+utexo-bridge-parent = { path = ".", features = ["test-utils"] }
 tonic-prost = "0.14"
 # Build real BFA consignments with the same crates as the enclave test fixture.
 amplify = "=4.8.1"

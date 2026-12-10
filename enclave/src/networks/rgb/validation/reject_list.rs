@@ -23,6 +23,8 @@ pub struct OpoutKey {
     pub no: u16,
 }
 
+/// The tests build list entries from the opouts of their fixtures.
+#[cfg(test)]
 impl From<Opout> for OpoutKey {
     fn from(opout: Opout) -> Self {
         Self {
@@ -36,12 +38,6 @@ impl From<Opout> for OpoutKey {
 impl From<OpoutKey> for Opout {
     fn from(key: OpoutKey) -> Self {
         Opout::new(OpId::from(key.op), AssignmentType::with(key.ty), key.no)
-    }
-}
-
-impl std::fmt::Display for OpoutKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "0x{}/{}/{}", hex::encode(self.op), self.ty, self.no)
     }
 }
 

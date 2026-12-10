@@ -32,7 +32,7 @@
 //!   measured, one propagate of 4 400 rights (`rgb::psbt_commit`). The core
 //!   drops its own fascia first, so only one decoded fascia is live at a time.
 //!   The inspection also builds the BFA schema rules, whose heap does not
-//!   depend on the fascia ([`FASCIA_SCHEMA_BYTES`]). A small request with a
+//!   depend on the fascia (`FASCIA_SCHEMA_BYTES`). A small request with a
 //!   fascia therefore takes more than the factor, and the baseline counts
 //!   that heap for each worker.
 //! - Attestation documents, at most `attestation_verify::MAX_DOCUMENT_BYTES`:
@@ -187,7 +187,9 @@ pub const fn request_bound(frame: usize) -> usize {
 /// schema rules and at 33 304 bytes without them
 /// (`server::rights_refill::tests::a_refill_through_dispatch_stays_within_the_request_bound`).
 /// A request of the mint signer runs one inspection at a time, so
-/// [`BASELINE_BYTES`] counts one for each worker.
+/// [`BASELINE_BYTES`] counts one for each worker. No formula reads this value:
+/// the test named above compares the peak of a refill with it.
+#[cfg(test)]
 pub const FASCIA_SCHEMA_BYTES: usize = 448 * 1024;
 
 /// Memory the enclave uses with no request in flight. This covers the binary
@@ -195,7 +197,7 @@ pub const FASCIA_SCHEMA_BYTES: usize = 448 * 1024;
 /// replay guards, the request queue and the forwarder connections (two
 /// threads each, at most `MAX_CONNECTIONS` for each forwarder). On the mint
 /// signer, it also covers the schema rules of one fascia inspection for each
-/// worker ([`FASCIA_SCHEMA_BYTES`]), which a request holds beyond its request
+/// worker (`FASCIA_SCHEMA_BYTES`), which a request holds beyond its request
 /// bound. On the burn signer, each validator child builds its own schema rules
 /// ([`VALIDATOR_BASELINE_BYTES`]). It also covers allocator overhead and
 /// fragmentation, which the tests do not count because they count requested

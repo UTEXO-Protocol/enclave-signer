@@ -147,6 +147,8 @@ impl Drop for ExportQuotaReservation<'_> {
     }
 }
 
+/// Test support: a mainnet state.
+#[cfg(any(test, feature = "test-utils"))]
 impl Default for EnclaveState {
     fn default() -> Self {
         Self::new(Network::Bitcoin)
@@ -268,8 +270,8 @@ impl EnclaveState {
         self.network
     }
 
-    /// Set the persistent seed source before the request listener starts.
-    #[cfg(feature = "kms-persistence")]
+    /// Test support: this state with `source` as its persistent seed source.
+    #[cfg(all(feature = "kms-persistence", any(test, feature = "test-utils")))]
     pub fn with_seed_source(
         mut self,
         source: Box<dyn crate::seed_persistence::SeedSource>,
@@ -289,14 +291,17 @@ impl EnclaveState {
             .map_err(|_| EnclaveError::Internal("the seed source is already set".into()))
     }
 
-    /// Activate only after durable persistence and attested recovery succeed.
-    #[cfg(feature = "kms-persistence")]
+    /// Test support: [`Self::initialize_from_persistence_until`] with the
+    /// recovery timeout as the deadline.
+    #[cfg(all(feature = "kms-persistence", any(test, feature = "test-utils")))]
     pub fn initialize_from_persistence(&self) -> Result<()> {
         self.initialize_from_persistence_until(
             Instant::now() + crate::seed_persistence::RECOVERY_TIMEOUT,
         )
     }
 
+    /// Activates the seed only after durable persistence and attested
+    /// recovery succeed.
     /// `deadline` is the absolute request deadline minus response time.
     /// The phase lock is not held during external I/O, so other workers can
     /// refuse initialization or signing immediately.

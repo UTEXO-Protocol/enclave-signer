@@ -284,7 +284,9 @@ impl ParentAdapterService {
         *self.limits.read().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Sets the socket deadline that the parent assumes.
+    /// Test support: sets the socket deadline that the parent assumes. The
+    /// parent reads it from the limits that the enclave reports.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_enclave_deadline_secs(self, secs: u64) -> Self {
         self.deadline_secs.store(secs, Ordering::Relaxed);
         self

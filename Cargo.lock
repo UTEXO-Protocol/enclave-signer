@@ -1102,7 +1102,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "ciborium",
- "der 0.8.2",
  "hex",
  "p384",
  "rcgen",

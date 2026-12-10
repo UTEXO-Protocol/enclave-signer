@@ -174,7 +174,8 @@ allow-debug-pcrs = ["attestation-verify/allow-debug-pcrs"]
 mint-signer = ["rgb-validation", "kms-persistence"]
 # `burn-signer` = RGB -> EVM: signs the `fundsOut` release (and its gas tx).
 burn-signer = ["rgb-validation"]
-# Preset launch and launch-slot access for test fixtures.
+# Test support for fixtures: the preset launch, launch-slot access, default
+# config and state values, and the seed-source setters.
 test-utils = []
 
 [dev-dependencies]
