@@ -147,5 +147,5 @@ flowchart TB
     BCfg -->|"gas-tx to-pin"| NEG
     BCfg -->|"BTC total-sats cap"| NRB
     BCfg --> EPol
-    EPol -.->|"user_data = sha256(pubkey_bundle ‖<br/>policy commitment)"| AF
+    EPol -.->|"user_data = sha256(pubkey_bundle ‖<br/>attested_policy)"| AF
 ```

@@ -462,8 +462,11 @@ fails to compile in a release build. A build with both signer roles, or with
 `rgb-validation` and no role, fails to compile. A `vsock` build needs one
 attestation source: `nsm-attestation` or `mock-attestation`, not both.
 
-**Commitment.** The attestation carries
-`user_data = sha256(canonical_pubkey_bundle || attested_policy)`. The
+**Commitment.** When the enclave has keys, the attestation carries
+`user_data = sha256(canonical_pubkey_bundle || attested_policy)`. Before
+keys exist, it attests the policy only, and `user_data` is
+`attestation_verify::policy_commitment(attested_policy)`, which `verify-launch`
+checks ([pubkey-attestation.md](pubkey-attestation.md#protocol)). The
 encoding is versioned and shared (`attestation-verify/src/policy.rs`), so the
 enclave and every verifier produce the same bytes
 ([pubkey-attestation.md](pubkey-attestation.md#security-policy-commitment)).
