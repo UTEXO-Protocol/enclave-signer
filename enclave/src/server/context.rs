@@ -58,7 +58,7 @@ pub struct ServerContext {
     /// `HeaderChain::submit_headers` has the per-call cap.
     /// This limit stops a flood of small batches from keeping the enclave busy.
     #[cfg(feature = "rgb-validation")]
-    pub submit_rate_limiter: std::sync::Mutex<SubmitRateLimiter>,
+    pub submit_rate_limiter: SubmitRateLimiter,
 }
 
 impl ServerContext {
@@ -81,7 +81,7 @@ impl ServerContext {
             #[cfg(feature = "rgb-validation")]
             header_chain,
             #[cfg(feature = "rgb-validation")]
-            submit_rate_limiter: std::sync::Mutex::new(SubmitRateLimiter::default()),
+            submit_rate_limiter: SubmitRateLimiter::default(),
         }
     }
 

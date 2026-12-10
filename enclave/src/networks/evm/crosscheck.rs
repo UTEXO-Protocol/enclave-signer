@@ -331,8 +331,8 @@ pub fn verify_btc_relay_agreement(
 
     assert_header_present(chain, &latest, "latest")?;
     // Pin the relay's `latest` header too. A reorg that replaces it removes
-    // the freshness this check proved. The check proved presence: depth 1.
-    pins.pin(chain, latest.height, 1)?;
+    // the freshness this check proved. The check proved presence only.
+    pins.pin(chain, latest.height, ChainPins::PRESENCE)?;
 
     // `latest` must be near the tip. Else it proves only that a block existed,
     // and the relay can be far behind.
@@ -378,7 +378,7 @@ pub fn verify_btc_relay_agreement(
             assert_relay_commitment(chain, &source, "source")?;
             assert_relay_commitment(chain, &latest, "latest")?;
             // After the `latest` compare, so that a wrong word is named as such.
-            assert_witnesses_within_relay(validated, &latest, min_confirmations)
+            assert_witnesses_within_relay(validated, chain, &latest, min_confirmations)
         }
         BtcRelayMode::None => {
             for (block, label) in [(&source, "source"), (&latest, "latest")] {
@@ -415,18 +415,20 @@ pub fn verify_btc_relay_agreement(
 /// an older transfer can sit in such a block, or have its confirmations
 /// there, mined in private. RGBVerifier bounds the depth of `latest` from
 /// above only, so it can be the relay tip, and the enclave counts each
-/// confirmation within it. A later relay block in the proof covers more.
+/// confirmation within it, as [`HeaderChain::confirmations`] counts them. A
+/// later relay block in the proof covers more.
 fn assert_witnesses_within_relay(
     validated: &ValidatedConsignment,
+    chain: &HeaderChain,
     latest: &ProofBlock,
     min_confirmations: u32,
 ) -> Result<()> {
-    let deepest_allowed = u64::from(latest.height) + 1;
-    if let Some(block) = validated
+    let uncovered = validated
         .witness_blocks
         .iter()
-        .find(|block| u64::from(block.height) + u64::from(min_confirmations) > deepest_allowed)
-    {
+        .map(|block| (block, chain.buried_height(block.height, min_confirmations)))
+        .find(|&(_, buried_at)| buried_at > latest.height);
+    if let Some((block, buried_at)) = uncovered {
         // The bridge matches "at height N, above the relay latest height M" and
         // waits for the relay to reach N.
         return Err(EnclaveError::CrossCheck(format!(
@@ -435,7 +437,7 @@ fn assert_witnesses_within_relay(
              sign (a proof with a later latest block covers it)",
             hex::encode(block.txid),
             block.height,
-            (u64::from(block.height) + u64::from(min_confirmations)).saturating_sub(1),
+            buried_at,
             latest.height
         )));
     }

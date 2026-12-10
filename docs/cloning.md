@@ -51,8 +51,10 @@ Three messages. Each side verifies the other's attestation document
    the age.
 2. **`GetClone`** on the donor, through the gRPC `Clone` RPC of the donor's
    parent. The donor checks the HMAC, the requester's attestation, the PCRs
-   and its export cap. Then it records the attestation nonce and encrypts the
-   seed to the requester's key. The donor stays `Active`.
+   and its export cap. Then it reserves the attestation nonce, encrypts the
+   seed to the requester's key and counts the export. It records the nonce
+   after it writes the reply, so a failed write lets the requester retry with
+   the same attestation; the export still counts. The donor stays `Active`.
 3. **`SetClone`** on the requester. It verifies the donor's attestation and
    PCRs, decrypts the seed, and checks that the derived EVM address is the
    cluster key and that the donor committed to the same key bundle, policy

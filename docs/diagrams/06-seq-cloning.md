@@ -43,14 +43,15 @@ sequenceDiagram
     Don->>Don: verified.user_data == cloning_digest (digest binding)
     Don->>Don: reserve_export_quota() (optional CLONE_EXPORT_HARD_CAP)
     Don->>Don: replay_guard.reserve(verified.nonce)
-    Note right of Don: The nonce is reserved only AFTER all auth checks<br/>pass, and committed after the seal succeeds.<br/>A rejected handshake never consumes guard<br/>capacity. Guard is TTL-bounded: 1 h, oldest-first eviction.
+    Note right of Don: The nonce is reserved only AFTER all auth checks<br/>pass, and committed after the reply is written.<br/>A rejected handshake never consumes guard<br/>capacity. Guard is TTL-bounded: 1 h, oldest-first eviction.
     Don->>Don: with_seed: (ct, donor_pubkey) :=<br/>encrypt_seed_for_peer(encryption_pubkey, seed)
     Note right of Don: encrypt_seed_for_peer:<br/>our_eph := EphemeralSecret::random<br/>shared := our_eph * encryption_pubkey<br/>reject_non_contributory(shared) - small-order guard<br/>key := HKDF-SHA256(shared, salt="utexo-cloning-v1",<br/>  info="seed-encryption" || donor_pub || requester_pub)<br/>ct := ChaCha20Poly1305(key, nonce=[0,12]).encrypt(seed)
     Don->>Don: donor_nonce := getrandom_32()<br/>commitment := clone_commitment(bundle, policy,<br/>requester_pub, donor_pub, sha256(ct))
     Don->>DN: NSM Attestation(donor_nonce, public_key=donor_pubkey, user_data=commitment)
     DN-->>Don: donor_attestation
-    Don->>Don: commit nonce + export count
+    Don->>Don: commit export count
     Don-->>DP: GetCloneResponse{encrypted_seed, donor_pubkey, donor_attestation}
+    Don->>Don: commit nonce (a failed write releases it)
     DP-->>Cli: CloneResponse
 
     Note over Cli,DP: Before SetClone the CLI reads the donor bundle<br/>(gRPC AttestedPublicKey) and requires evm_address == --donor-evm

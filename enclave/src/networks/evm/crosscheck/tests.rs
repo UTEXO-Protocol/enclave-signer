@@ -1064,6 +1064,63 @@ mod btc_relay {
         }
     }
 
+    /// Real testnet4 headers 155_233 to 155_262. Four prove work: 155_238,
+    /// 155_244, 155_248 and 155_256; the others are at the minimum difficulty.
+    fn testnet4_chain() -> HeaderChain {
+        let raws: Vec<Vec<u8>> = include_str!("../../rgb/spv/chain/testnet4_155233_155262.hex")
+            .lines()
+            .map(|line| hex::decode(line).unwrap())
+            .collect();
+        let mut chain = HeaderChain::new(
+            Network::Testnet4,
+            crate::networks::rgb::spv::checkpoint::TESTNET4_CHECKPOINT,
+        );
+        chain
+            .submit_headers(155_233, &raws, ANY_HEADER_CLOCK)
+            .unwrap();
+        chain
+    }
+
+    /// The relay's `latest` block is pinned for presence: a `latest` at the
+    /// minimum difficulty passes the re-check before the key is used.
+    #[test]
+    fn a_latest_block_at_the_minimum_difficulty_passes_the_recheck() {
+        let chain = testnet4_chain();
+        let pins = ChainPins::new();
+        verify_btc_relay_agreement(
+            &params_of(&calldata(155_244, [0u8; 32], 155_257, [0u8; 32])),
+            &anchored_at(&chain, 155_244),
+            &chain,
+            &pins,
+            BtcRelayMode::None,
+            3,
+        )
+        .unwrap();
+        pins.assert_unchanged(&chain).unwrap();
+    }
+
+    /// On a testnet the relay must cover the confirmations that prove work.
+    /// A witness at 155_244 has its third at 155_256; the blocks between are
+    /// at the minimum difficulty.
+    #[test]
+    fn the_relay_must_cover_the_blocks_that_prove_work() {
+        let chain = testnet4_chain();
+        let validated = anchored_at(&chain, 155_244);
+        let latest = |height| ProofBlock {
+            height,
+            commitment: [0u8; 32],
+        };
+
+        let err =
+            assert_witnesses_within_relay(&validated, &chain, &latest(155_255), 3).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("at height 155256, above the relay latest height 155255"),
+            "{err}"
+        );
+        assert_witnesses_within_relay(&validated, &chain, &latest(155_256), 3).unwrap();
+    }
+
     /// With no relay there is nothing to cover a witness, so `none` keeps its
     /// height, anchor and freshness checks only.
     #[test]

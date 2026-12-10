@@ -266,7 +266,8 @@ mod tests {
         let pins = ChainPins::new();
         {
             let chain = ctx.header_chain.lock().unwrap();
-            pins.pin(&chain, chain.tip_height(), 1).unwrap();
+            pins.pin(&chain, chain.tip_height(), ChainPins::PRESENCE)
+                .unwrap();
         }
         (ctx, pins)
     }

@@ -191,22 +191,28 @@ fn no_header_is_served_at_the_checkpoint() {
     assert_eq!(err.error_code(), 3);
 }
 
-/// Min-difficulty blocks count on the testnets. The tip (155_262) is one, so
-/// 155_257 is exactly six deep and 155_258 is five.
+/// On the testnets only blocks that prove work make a witness deep. Four
+/// fixture blocks do: 155_238, 155_244, 155_248 and 155_256.
 #[test]
-fn min_difficulty_blocks_make_a_witness_deep() {
+fn only_blocks_that_prove_work_make_a_witness_deep_on_testnets() {
     let chain = testnet4_chain();
-    buried_header(&chain, 155_257, MIN_CONFIRMATIONS).unwrap();
-    assert_eq!(
-        safe_height(&chain, MIN_CONFIRMATIONS),
-        NonZeroU32::new(155_257)
-    );
+    buried_header(&chain, 155_244, 3).unwrap();
+    assert_eq!(safe_height(&chain, 3), NonZeroU32::new(155_244));
+    assert_eq!(safe_height(&chain, MIN_CONFIRMATIONS), None);
 
-    let err = buried_header(&chain, 155_258, MIN_CONFIRMATIONS).unwrap_err();
+    let err = buried_header(&chain, 155_245, 3).unwrap_err();
     assert!(
-        err.to_string().contains("insufficient confirmations"),
+        matches!(
+            err,
+            EnclaveError::HeadersPending {
+                required_tip: 155_263,
+                tip: 155_262,
+                ..
+            }
+        ),
         "got: {err}"
     );
+    assert!(err.to_string().contains("(2 < 3)"), "got: {err}");
 }
 
 /// The depth is a parameter: the same header is served at 1 and not at 2.

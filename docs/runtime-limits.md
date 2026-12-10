@@ -192,11 +192,17 @@ This guard is not the safety control of a mint. Each signature for one deposit i
 for the one transaction that its lockId names (M6), so at most one can reach the
 chain ([mint-flow.md](mint-flow.md), section 6). A restart clears the guard. So a
 change gives the host nothing that it does not have already. The guard reads the two
-limits at each call, so a change applies to the entries that it holds.
+limits at each record. A key keeps the `mint_replay_ttl_secs` in force when it was
+recorded, so a lower value does not release the keys that the guard holds. A full
+guard removes the keys closest to expiry first, so a lower
+`mint_replay_max_entries` removes them at the next record.
 
 Keep `SIGNED_RESPONSE_TTL_SECS` on the parent at the same value or higher. If the
 parent drops a reply first, the enclave refuses the retry until the window ends.
-The parent logs a warning when its value is below the value in force.
+After a lower `mint_replay_ttl_secs`, the keys recorded before the change keep the
+previous value. So keep `SIGNED_RESPONSE_TTL_SECS` at or above the previous value
+until that much time has passed since the change. The parent logs a warning only
+when its value is below the value in force, so it does not warn in that time.
 
 ## Measured times
 

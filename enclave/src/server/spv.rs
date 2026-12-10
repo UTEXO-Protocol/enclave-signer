@@ -2,7 +2,7 @@
 //!
 //! `server/mod.rs` gates this module on `rgb-validation`.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use super::context::ServerContext;
 use crate::error::{EnclaveError, Result};
@@ -15,12 +15,8 @@ pub(super) fn handle_submit_headers(
     ctx: &ServerContext,
     req: SubmitHeadersRequest,
 ) -> Result<EnclaveResponse> {
-    let now = SystemTime::now();
     // Total rate limit across calls. `submit_headers` has the per-call cap.
-    ctx.submit_rate_limiter
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .check(req.headers.len() as u64, now)?;
+    let now = ctx.submit_rate_limiter.admit(req.headers.len() as u64)?;
     let now_unix = now
         .duration_since(UNIX_EPOCH)
         .map_err(|e| EnclaveError::Internal(format!("system clock is before UNIX_EPOCH: {e}")))?

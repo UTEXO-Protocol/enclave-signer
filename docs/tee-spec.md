@@ -661,7 +661,8 @@ The mint signer checks no witness.
    proof against the header the enclave serves from this chain: the path has
    at most 32 levels and uses up the transaction position, one bit per level.
    The enclave serves a header only when its block is at least
-   `SPV_MIN_CONFIRMATIONS` deep, and looks no transaction up. The enclave
+   `SPV_MIN_CONFIRMATIONS` deep, and looks no transaction up. On the
+   testnets a block at the minimum difficulty adds no depth. The enclave
    serves no header above the height that was that deep when the validation
    began, which is also the safe height rgb-lib checks each witness against.
    A block that gets that deep while the validation runs refuses it. rgb-lib
@@ -702,7 +703,7 @@ on a dev build; a production-shaped build refuses to start when it is set.
 | Network | Checkpoint | Header checks |
 |---------|------------|---------------|
 | `bitcoin` | Block 951,552 | Full: linkage, version, proof of work, `nBits`, time. |
-| `testnet4` | Block 155,232, without chainwork | Full, with the testnet rules. Test-grade: min-difficulty blocks count for depth and freshness. |
+| `testnet4` | Block 155,232, without chainwork | Full, with the testnet rules. Test-grade: min-difficulty blocks count for freshness, not for depth. |
 | `testnet3` | Placeholder. A release build refuses to boot. | Full, with the 20-minute rule. |
 | `signet` | Block 320,544 of public Signet, without chainwork | No proof of work, `nBits` or signet challenge signature. Linkage, time, reorganization, rate and freshness rules only. |
 | `signetcustom` | Block 334,000 of the UTEXO signet, without chainwork | As `signet`. |
@@ -899,8 +900,8 @@ deployed.
   a year old. A larger hashrate drop than in 2021, or an older checkpoint,
   refuses every burn until a new image ships.
 - **Test networks.** Testnet4 SPV is test-grade: a host can make
-  min-difficulty blocks at almost no cost, and they count for depth and
-  freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
+  min-difficulty blocks at almost no cost. They add no depth, but they count
+  for freshness. Run it with `BTC_RELAY_MODE=required` and a relay that applies
   the same rule. The signets and regtest check no proof of work (section 7),
   so they never resolve to `Production`.
 - **Request deadline.** Apart from the validator child and the EVM RPC calls,

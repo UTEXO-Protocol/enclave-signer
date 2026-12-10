@@ -13,10 +13,15 @@
 
 mod common;
 
-use common::{send_request, start_test_server_with};
+use std::io::{self, Cursor, Read, Write};
+
+use common::{send_request, start_test_server_with, test_context};
+use utexo_bridge_enclave::config::BridgeConfig;
+use utexo_bridge_enclave::framing;
 use utexo_bridge_enclave::proto::enclave_request::Request as Req;
 use utexo_bridge_enclave::proto::enclave_response::Response as Resp;
 use utexo_bridge_enclave::proto::*;
+use utexo_bridge_enclave::server::{self, ServerContext};
 
 // Known BIP-39 test vector. It gives a stable seed that is not secret.
 const DONOR_MNEMONIC: &str =
@@ -311,6 +316,104 @@ fn clone_rejects_duplicate_requester_attestation_nonce_on_donor() {
         "unexpected error: {}",
         err.message
     );
+}
+
+/// One in-process connection: the framed request, and the reply bytes. With
+/// `fail_writes` every write fails, as on a dropped socket.
+struct Connection {
+    request: Cursor<Vec<u8>>,
+    reply: Vec<u8>,
+    fail_writes: bool,
+}
+
+impl Connection {
+    fn new(req: &EnclaveRequest, fail_writes: bool) -> Self {
+        let mut request = Vec::new();
+        framing::write_message(&mut request, req).unwrap();
+        Self {
+            request: Cursor::new(request),
+            reply: Vec::new(),
+            fail_writes,
+        }
+    }
+}
+
+impl Read for Connection {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.request.read(buf)
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.fail_writes {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "caller gone"));
+        }
+        self.reply.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn call(ctx: &ServerContext, req: &EnclaveRequest) -> EnclaveResponse {
+    let mut conn = Connection::new(req, false);
+    server::handle_connection(&mut conn, ctx);
+    framing::read_message(&mut Cursor::new(conn.reply)).unwrap()
+}
+
+/// A failed reply write releases the donor's nonce, so the requester can
+/// retry with the same attestation; the export still counts.
+#[test]
+fn clone_failed_reply_write_releases_the_nonce_and_counts_the_export() {
+    let donor = test_context(
+        |state| {
+            state
+                .set_donor_cloning_secret(CLONING_SECRET.into())
+                .expect("set_donor_cloning_secret");
+        },
+        BridgeConfig::from_env(),
+    );
+    let initialized = call(
+        &donor,
+        &EnclaveRequest {
+            request: Some(Req::InitializeKey(InitializeKeyRequest {
+                seed: vec![],
+                mnemonic: DONOR_MNEMONIC.into(),
+                cloning_secret: String::new(),
+            })),
+        },
+    );
+    let Some(Resp::InitializeKey(keys)) = initialized.response else {
+        panic!("expected InitializeKey response, got {initialized:?}");
+    };
+    let requester_port = start_requester();
+    let init = initiate_cloning(requester_port, CLONING_SECRET, &keys.evm_address);
+    let get_clone = EnclaveRequest {
+        request: Some(Req::GetClone(GetCloneRequest {
+            cluster_public_key: keys.evm_address.clone(),
+            cloning_digest: init.cloning_digest.clone(),
+            encryption_pubkey: init.encryption_pubkey.clone(),
+            requester_attestation: init.requester_attestation.clone(),
+        })),
+    };
+
+    server::handle_connection(&mut Connection::new(&get_clone, true), &donor);
+    assert_eq!(donor.state.seed_export_count(), 1);
+
+    let retried = call(&donor, &get_clone);
+    assert!(
+        matches!(retried.response, Some(Resp::GetClone(_))),
+        "the same attestation is served again after a failed write: {retried:?}"
+    );
+    assert_eq!(donor.state.seed_export_count(), 2);
+
+    let replayed = call(&donor, &get_clone);
+    match replayed.response {
+        Some(Resp::Error(e)) => assert_eq!(e.code, 6, "{}", e.message),
+        other => panic!("a delivered nonce must be a replay, got {other:?}"),
+    }
 }
 
 #[test]
