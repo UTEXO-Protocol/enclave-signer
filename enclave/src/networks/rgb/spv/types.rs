@@ -3,7 +3,7 @@
 use thiserror::Error;
 
 /// Bitcoin block height.
-pub type BlockHeight = u32;
+pub(crate) type BlockHeight = u32;
 
 /// Block hash in Bitcoin internal byte order (32 bytes).
 pub type BlockHash = [u8; 32];
@@ -82,7 +82,7 @@ impl Network {
     }
 
     /// Maps to the `bitcoin` crate's network parameters.
-    pub fn as_bitcoin_params(self) -> &'static bitcoin::consensus::params::Params {
+    pub(crate) fn as_bitcoin_params(self) -> &'static bitcoin::consensus::params::Params {
         match self {
             Self::Mainnet => &bitcoin::consensus::params::MAINNET,
             Self::Signet | Self::SignetCustom => &bitcoin::consensus::params::SIGNET,
@@ -94,24 +94,24 @@ impl Network {
 
     /// True when PoW is enforced (mainnet, testnets). Signet PoW is trivial
     /// because its real check is the BIP-325 signature. Regtest is local only.
-    pub fn enforces_pow(self) -> bool {
+    pub(crate) fn enforces_pow(self) -> bool {
         matches!(self, Self::Mainnet | Self::Testnet3 | Self::Testnet4)
     }
 
     /// True when a block more than 20 minutes after its parent may be mined
     /// at the minimum difficulty (testnet3 and testnet4).
-    pub fn allows_min_difficulty(self) -> bool {
+    pub(crate) fn allows_min_difficulty(self) -> bool {
         self.enforces_pow() && self.as_bitcoin_params().allow_min_difficulty_blocks
     }
 
     /// True when BIP94 applies: retarget from the period's first block, and
     /// the timewarp rule on its first block.
-    pub fn bip94(self) -> bool {
+    pub(crate) fn bip94(self) -> bool {
         matches!(self, Self::Testnet4)
     }
 
     /// `nBits` of a block mined at the minimum difficulty.
-    pub fn pow_limit_bits(self) -> u32 {
+    pub(crate) fn pow_limit_bits(self) -> u32 {
         self.as_bitcoin_params()
             .max_attainable_target
             .to_compact_lossy()

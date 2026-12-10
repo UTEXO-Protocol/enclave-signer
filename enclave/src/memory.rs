@@ -162,21 +162,21 @@ use crate::policy::{BuildContext, SignerRole};
 /// requested bytes on the calling thread. The baseline includes allocator
 /// overhead and fragmentation, and a parser that moves work to other threads
 /// needs its own meter.
-pub const REQUEST_MEMORY_FACTOR: usize = 24;
+pub(crate) const REQUEST_MEMORY_FACTOR: usize = 24;
 
 /// Heap one decoded protobuf element may use beyond its wire bytes. This
 /// covers the struct in its vector, a vector header, and the copy a growing
 /// vector holds during a move. The measured value is about 38 bytes per
 /// occurrence, in a frame of [`MAX_WIRE_ELEMENTS`] empty headers
 /// (`framing::tests::the_wire_element_limit_is_exact`).
-pub const WIRE_ELEMENT_BYTES: usize = 128;
+pub(crate) const WIRE_ELEMENT_BYTES: usize = 128;
 
 /// The second term of the request bound: the most the protobuf decode of one
 /// request can add beyond the factor.
-pub const ELEMENTS_BYTES: usize = MAX_WIRE_ELEMENTS * WIRE_ELEMENT_BYTES;
+pub(crate) const ELEMENTS_BYTES: usize = MAX_WIRE_ELEMENTS * WIRE_ELEMENT_BYTES;
 
 /// The most heap one request of `frame` bytes may use.
-pub const fn request_bound(frame: usize) -> usize {
+pub(crate) const fn request_bound(frame: usize) -> usize {
     REQUEST_MEMORY_FACTOR * frame + ELEMENTS_BYTES
 }
 
@@ -203,11 +203,11 @@ pub const FASCIA_SCHEMA_BYTES: usize = 448 * 1024;
 /// fragmentation, which the tests do not count because they count requested
 /// bytes. The value is an estimate with headroom. The binary, the root file
 /// system and a mainnet header chain are each well under 200 MiB.
-pub const BASELINE_BYTES: usize = 512 * 1024 * 1024;
+pub(crate) const BASELINE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Usable memory the enclave needs to serve `WORKER_THREADS` largest requests
 /// at once. The boot check requires at least this much in `MemTotal`.
-pub const MIN_ENCLAVE_MEMORY_BYTES: usize =
+pub(crate) const MIN_ENCLAVE_MEMORY_BYTES: usize =
     BASELINE_BYTES + WORKER_THREADS * request_bound(MAX_MESSAGE_SIZE as usize);
 
 /// The least `nitro-cli run-enclave --memory` value, in MiB. `MemTotal` in
@@ -236,7 +236,7 @@ pub const MIN_ENCLAVE_MEMORY_BYTES: usize =
 /// carry this value and the minimum as literals, and a test pins them to the
 /// constants. The deploy scripts refuse a smaller `ENCLAVE_MEMORY`, or one
 /// that is not a whole number of GiB, and check the hugepage pool.
-pub const RUN_ENCLAVE_MEMORY_MIB: usize = 4096;
+pub(crate) const RUN_ENCLAVE_MEMORY_MIB: usize = 4096;
 
 // The largest four requests fit in the part above the baseline. After the
 // scratch files of `WORKER_THREADS` requests at the image consignment limit,
@@ -269,21 +269,21 @@ pub const VALIDATOR_BASELINE_BYTES: usize = 48 * 1024 * 1024;
 
 /// The main-thread stack limit a validator child sets; above a worker
 /// thread's default stack.
-pub const VALIDATOR_STACK_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const VALIDATOR_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The part of a validator child's largest frame that does not grow with its
 /// consignment.
-pub const VALIDATOR_FRAME_FIXED_BYTES: usize = 64 * 1024;
+pub(crate) const VALIDATOR_FRAME_FIXED_BYTES: usize = 64 * 1024;
 
 /// The largest frame the enclave reads from a validator child: a verdict,
 /// whose records take fewer bytes than its consignment.
-pub fn validator_frame_bytes(limits: &Limits) -> u64 {
+pub(crate) fn validator_frame_bytes(limits: &Limits) -> u64 {
     limits.max_consignment_bytes.min(limits.max_message_bytes) + VALIDATOR_FRAME_FIXED_BYTES as u64
 }
 
 /// What a burn holds beyond its request bound because rgb-lib runs in a
 /// child; zero for a build without validator children.
-pub fn validator_reserve(limits: &Limits, build: &BuildContext) -> u64 {
+pub(crate) fn validator_reserve(limits: &Limits, build: &BuildContext) -> u64 {
     if !runs_validator_children(build) {
         return 0;
     }
@@ -375,7 +375,7 @@ fn check(total: Option<usize>, limits: &Limits, ctx: &BuildContext) -> Result<()
 /// memory. EVM RPC response bodies are outside the model, and its allowance
 /// for allocator overhead and fragmentation is an estimate. A debug build only
 /// logs a warning.
-pub fn check_limits(limits: &Limits, ctx: &BuildContext) -> Result<(), String> {
+pub(crate) fn check_limits(limits: &Limits, ctx: &BuildContext) -> Result<(), String> {
     check_limits_against(limits, total_memory_bytes(), ctx)
 }
 

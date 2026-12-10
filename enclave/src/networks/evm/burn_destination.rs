@@ -22,7 +22,7 @@ sol! {
 }
 
 /// Wire value of `version` for [`UtexoBurnDestinationV1`].
-pub const VERSION_V1: u32 = 1;
+pub(crate) const VERSION_V1: u32 = 1;
 
 /// The record fields, from proto `EvmDestination.burn_destination`.
 /// Transport only: never hashed as bytes.
@@ -57,7 +57,7 @@ impl BurnDestinationRecord {
     }
 
     /// The V1 hash that goes into `burnReason`.
-    pub fn hash_v1(&self) -> [u8; HASH_LEN] {
+    pub(crate) fn hash_v1(&self) -> [u8; HASH_LEN] {
         self.to_sol_v1().eip712_hash_struct().0
     }
 

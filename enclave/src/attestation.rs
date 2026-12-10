@@ -84,7 +84,7 @@ pub fn get_own_pcrs() -> Result<ExpectedPcrs> {
 /// Read the enclave's own PCR3: the measurement of the parent instance IAM
 /// role. All zero when the instance has no role. Clone peers must have the
 /// same value ([`check_clone_peer_pcr3`]).
-pub fn get_own_pcr3() -> Result<[u8; 48]> {
+pub(crate) fn get_own_pcr3() -> Result<[u8; 48]> {
     #[cfg(feature = "mock-attestation")]
     {
         Ok(attestation_verify::MOCK_PCR3)

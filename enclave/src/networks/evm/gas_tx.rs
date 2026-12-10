@@ -58,7 +58,8 @@ const MAX_RLP_ITEMS: usize = crate::limits::Limits::DEFAULTS.max_rlp_items as us
 /// decoder's input, and so its heap, far below the request memory model
 /// (`memory.rs`).
 #[cfg(test)]
-pub const MAX_GAS_TX_BYTES: usize = crate::limits::Limits::DEFAULTS.max_gas_tx_bytes as usize;
+pub(crate) const MAX_GAS_TX_BYTES: usize =
+    crate::limits::Limits::DEFAULTS.max_gas_tx_bytes as usize;
 
 fn reject(msg: impl Into<String>) -> EnclaveError {
     EnclaveError::CrossCheck(msg.into())
@@ -102,7 +103,10 @@ struct GasTx<'a> {
 /// chain id or destination mismatch, contract creation, a non-zero value that
 /// fails the LayerZero carve-out, `gasLimit` or fee above its runtime limit, or a
 /// selector not in the operator allowlist.
-pub fn validate_gas_tx_request(req: &SignRawDigestRequest, cfg: &BridgeConfig) -> Result<[u8; 32]> {
+pub(crate) fn validate_gas_tx_request(
+    req: &SignRawDigestRequest,
+    cfg: &BridgeConfig,
+) -> Result<[u8; 32]> {
     if req.unsigned_tx.is_empty() {
         return Err(reject(
             "gas tx signing requires the unsigned transaction preimage (unsigned_tx); \

@@ -112,15 +112,15 @@ pub fn verify_cloning_digest(
 }
 
 /// Minimum cloning-secret length in bytes.
-pub const MIN_CLONING_SECRET_BYTES: usize = 32;
+pub(crate) const MIN_CLONING_SECRET_BYTES: usize = 32;
 
 /// Minimum number of distinct secret bytes. This rejects repeated values. It
 /// does not measure entropy.
-pub const MIN_CLONING_SECRET_DISTINCT_BYTES: usize = 8;
+pub(crate) const MIN_CLONING_SECRET_DISTINCT_BYTES: usize = 8;
 
 /// Reject weak secrets before donor init or InitiateCloning.
 /// The operator generates a random secret and rotates it.
-pub fn validate_cloning_secret(secret: &str) -> Result<()> {
+pub(crate) fn validate_cloning_secret(secret: &str) -> Result<()> {
     let bytes = secret.as_bytes();
     if bytes.is_empty() {
         return Err(EnclaveError::InvalidRequest(

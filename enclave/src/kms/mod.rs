@@ -50,7 +50,7 @@ mod recipient;
 mod tests;
 
 /// Upper bound on the `CiphertextBlob` KMS returns for a 64-byte data key.
-pub const MAX_CIPHERTEXT_BYTES: usize = 6144;
+pub(crate) const MAX_CIPHERTEXT_BYTES: usize = 6144;
 const SEED_BYTES: usize = 64;
 /// Max time of one KMS round trip. A shorter caller deadline wins.
 const CALL_TIMEOUT: Duration = Duration::from_secs(12);
@@ -69,12 +69,12 @@ const AMAZON_TRUST_ROOTS: &[u8] = include_bytes!("amazon_trust_roots.pem");
 
 /// The `flow` entry of the encryption context. It is compiled into the
 /// measured image. Host requests and env cannot change it.
-pub const CUSTODY_FLOW: &str = "rgb-mint";
+pub(crate) const CUSTODY_FLOW: &str = "rgb-mint";
 
 /// Public KMS config. The operator sets it once at launch (`SetEndpoints`).
 /// The attested policy commits it.
 #[derive(Debug, Clone)]
-pub struct KmsConfig {
+pub(crate) struct KmsConfig {
     pub key_arn: String,
     pub region: String,
     pub seed_id: String,
@@ -146,7 +146,7 @@ impl KmsConfig {
     /// could name a key in its own account and decrypt the seed it is given.
     /// With no list, `allow_unpinned` (a dev or test build) skips the check and
     /// a release build refuses.
-    pub fn validate_account(&self, allowed: &[String], allow_unpinned: bool) -> Result<()> {
+    pub(crate) fn validate_account(&self, allowed: &[String], allow_unpinned: bool) -> Result<()> {
         if allowed.is_empty() {
             if allow_unpinned {
                 return Ok(());
@@ -177,14 +177,16 @@ pub fn endpoint_host(region: &str) -> String {
 /// request. Only the attested enclave can open the KMS response.
 /// No `Debug`, so logs never show credentials.
 #[derive(Clone)]
-pub struct AwsCredentials {
+pub(crate) struct AwsCredentials {
     access_key_id: Zeroizing<String>,
     secret_access_key: Zeroizing<String>,
     session_token: Zeroizing<String>,
 }
 
 impl AwsCredentials {
-    pub fn new(
+    /// The tests build credentials from plain strings.
+    #[cfg(test)]
+    pub(crate) fn new(
         access_key_id: String,
         secret_access_key: String,
         session_token: String,
@@ -248,7 +250,7 @@ pub(crate) fn deserialize_secret<'de, D: serde::Deserializer<'de>>(
     String::deserialize(deserializer).map(Zeroizing::new)
 }
 
-pub struct KmsClient {
+pub(crate) struct KmsClient {
     config: KmsConfig,
     credentials: AwsCredentials,
     network: Network,
@@ -292,7 +294,7 @@ impl KmsClient {
     /// is opened only to verify the envelope, then dropped. Returns the
     /// `CiphertextBlob` for storage in S3.
     #[cfg(feature = "kms-recipient")]
-    pub fn generate_ciphertext(&self, deadline: Instant) -> Result<Vec<u8>> {
+    pub(crate) fn generate_ciphertext(&self, deadline: Instant) -> Result<Vec<u8>> {
         // RSA key generation and NSM attestation are slow, so compute the
         // network budget after them.
         let recipient = self.recipient()?;
@@ -335,7 +337,7 @@ impl KmsClient {
     /// without recipient encryption. Its length is checked and it is dropped.
     /// The `CiphertextBlob` is returned for S3, as in the attested path.
     #[cfg(feature = "mock-attestation")]
-    pub fn generate_ciphertext(&self, deadline: Instant) -> Result<Vec<u8>> {
+    pub(crate) fn generate_ciphertext(&self, deadline: Instant) -> Result<Vec<u8>> {
         let budget = call_budget(deadline)?;
         let client = self.sdk_client(budget)?;
         let key_arn = self.config.key_arn.clone();
@@ -368,7 +370,7 @@ impl KmsClient {
 
     /// `Decrypt(CiphertextBlob)` with NSM recipient attestation; returns the seed.
     #[cfg(feature = "kms-recipient")]
-    pub fn decrypt_seed(
+    pub(crate) fn decrypt_seed(
         &self,
         ciphertext_blob: &[u8],
         deadline: Instant,
@@ -411,7 +413,7 @@ impl KmsClient {
     /// KMS returns the plaintext data key directly. See `generate_ciphertext`
     /// (mock variant) for the rationale.
     #[cfg(feature = "mock-attestation")]
-    pub fn decrypt_seed(
+    pub(crate) fn decrypt_seed(
         &self,
         ciphertext_blob: &[u8],
         deadline: Instant,

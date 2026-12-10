@@ -69,7 +69,7 @@ pub(super) struct Start {
 pub(super) mod start {
     /// The one job of a child.
     #[derive(Clone, PartialEq, prost::Oneof)]
-    pub enum Job {
+    pub(crate) enum Job {
         /// Validate one consignment file.
         #[prost(message, tag = "2")]
         Validate(super::Validate),

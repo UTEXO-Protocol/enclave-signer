@@ -29,7 +29,7 @@ use crate::keys::{AccountType, KeyManager};
 /// to an output. The path must be a wallet path, so the wallet can find the
 /// output again.
 /// `allowed_account` is `Some(_)` for one BIP-86 account, `None` for either.
-pub fn output_is_self_derived(
+pub(crate) fn output_is_self_derived(
     psbt: &Psbt,
     index: usize,
     keys: &KeyManager,
@@ -79,7 +79,7 @@ pub fn output_is_self_derived(
 /// Sats that the outputs pay to scripts the enclave cannot prove its own. An
 /// output that [`output_is_self_derived`] accepts is exempt in full. `None` on
 /// overflow.
-pub fn unowned_output_sats(psbt: &Psbt, keys: &KeyManager) -> Option<u64> {
+pub(crate) fn unowned_output_sats(psbt: &Psbt, keys: &KeyManager) -> Option<u64> {
     unowned_sats(psbt, keys, None)
 }
 

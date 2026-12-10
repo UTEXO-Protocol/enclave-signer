@@ -23,7 +23,7 @@ pub use attestation_verify::{
 
 /// EVM mainnets the bridge is deployed on: Ethereum and Arbitrum One. A
 /// production policy pinned to one of them must use Bitcoin mainnet.
-pub const MAINNET_EVM_CHAIN_IDS: [u64; 2] = [1, 42161];
+pub(crate) const MAINNET_EVM_CHAIN_IDS: [u64; 2] = [1, 42161];
 
 /// The resolved security policy. See the module docs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,7 +228,7 @@ impl SecurityPolicy {
     /// `read_pcr3` reads this enclave's own PCR3 (NSM); it runs only for such a
     /// policy. A development policy, or a mint signer (cloning is off), does
     /// not change.
-    pub fn with_clone_peer_pcr3(
+    pub(crate) fn with_clone_peer_pcr3(
         mut self,
         read_pcr3: impl FnOnce() -> crate::error::Result<[u8; 48]>,
     ) -> crate::error::Result<Self> {
@@ -350,7 +350,7 @@ fn checks_proof_of_work(network: BitcoinNetwork) -> bool {
 impl ProductionPolicy {
     /// Invariants that must hold before a production enclave signs. Bitcoin
     /// anchors are SPV-verified and the EVM RPC is authenticated.
-    pub fn check_invariants(&self) -> Result<(), String> {
+    pub(crate) fn check_invariants(&self) -> Result<(), String> {
         self.check_build_invariants()?;
         if self.evm_source == EvmDataSource::PinnedTlsRpc && self.evm_rpc_tls.is_none() {
             return Err(

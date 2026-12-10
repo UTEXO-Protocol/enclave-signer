@@ -282,7 +282,7 @@ impl EnclaveState {
 
     /// Install the seed source once. A second call is refused.
     #[cfg(feature = "kms-persistence")]
-    pub fn set_seed_source(
+    pub(crate) fn set_seed_source(
         &self,
         source: Box<dyn crate::seed_persistence::SeedSource>,
     ) -> Result<()> {
@@ -368,7 +368,7 @@ impl EnclaveState {
     }
 
     /// True only when the state holds an active `KeyManager`.
-    pub fn is_initialized(&self) -> bool {
+    pub(crate) fn is_initialized(&self) -> bool {
         matches!(self.inner.lock().as_deref(), Ok(Phase::Active(_)))
     }
 
@@ -423,7 +423,7 @@ impl EnclaveState {
     /// Run `f` on the live `CloningSession` while the state lock is held.
     /// Returns `NotReady` if the phase is not `Cloning`.
     #[cfg(test)]
-    pub fn with_cloning_session<T>(
+    pub(crate) fn with_cloning_session<T>(
         &self,
         f: impl FnOnce(&CloningSession) -> Result<T>,
     ) -> Result<T> {
@@ -538,7 +538,7 @@ impl EnclaveState {
     /// Run `f` on the active `KeyManager`, or return `KeyNotInitialized`.
     /// For validators that need the derivation, such as the plain-BTC output
     /// ownership proof ([`crate::networks::rgb::btc_ownership`]).
-    pub fn with_keys<T>(&self, f: impl FnOnce(&KeyManager) -> Result<T>) -> Result<T> {
+    pub(crate) fn with_keys<T>(&self, f: impl FnOnce(&KeyManager) -> Result<T>) -> Result<T> {
         self.with_active(f)
     }
 

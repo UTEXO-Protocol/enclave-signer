@@ -18,9 +18,9 @@ use rustls::pki_types::ServerName;
 
 /// Limit for one session: name lookup, connect, TLS handshake and every read
 /// and write.
-pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// Maximum headers per call.
-pub const MAX_HEADERS: u32 = 2016;
+pub(crate) const MAX_HEADERS: u32 = 2016;
 /// Maximum bytes per call. It holds `MAX_HEADERS` headers in hex.
 const MAX_READ_BYTES: usize = 1 << 20;
 

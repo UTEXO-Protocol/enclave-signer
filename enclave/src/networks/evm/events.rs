@@ -88,7 +88,7 @@ const BFI_MIN_DATA_LEN: usize = 9 * 32;
 
 /// Bridge `FundsIn` signature. The sender and the RGB lockId are indexed; the
 /// uint64 amount is the one data word.
-pub const FUNDS_IN_SIG: &str = "FundsIn(address,uint256,uint64)";
+pub(crate) const FUNDS_IN_SIG: &str = "FundsIn(address,uint256,uint64)";
 
 /// One decoded EVM log. It is enclave-local, so no RPC-client types leave this
 /// module, and unit tests need no live RPC.
@@ -608,7 +608,7 @@ pub fn rgb_mint_deposit_id(
 }
 
 /// The lock of a mint: its deposit id, with the minted units as net amount.
-pub fn derived_lock(
+pub(crate) fn derived_lock(
     cfg: &crate::config::BridgeConfig,
     lock_id: [u8; 32],
     minted: u64,
@@ -737,7 +737,7 @@ pub fn verify_rgb_funds_in(
 
 /// The node must report the pinned chain. A receipt from a node on another
 /// chain (for example a testnet Bridge at the same address) backs nothing.
-pub fn check_node_chain_id(provider: &dyn EvmReceiptProvider, pinned: u64) -> Result<u64> {
+pub(crate) fn check_node_chain_id(provider: &dyn EvmReceiptProvider, pinned: u64) -> Result<u64> {
     let node = provider.get_chain_id()?;
     if node != pinned {
         return Err(EnclaveError::CrossCheck(format!(
@@ -758,7 +758,7 @@ std::thread_local! {
 /// Runs `work` with each EVM JSON-RPC call of this thread ending by `end`: a
 /// call still open then fails as a request out of time. A burn signer answers
 /// the questions of its validator child so.
-pub fn with_calls_ending_by<T>(end: std::time::Instant, work: impl FnOnce() -> T) -> T {
+pub(crate) fn with_calls_ending_by<T>(end: std::time::Instant, work: impl FnOnce() -> T) -> T {
     /// Sets the end of the calls back, also on an unwinding panic.
     struct Restore(Option<std::time::Instant>);
     impl Drop for Restore {

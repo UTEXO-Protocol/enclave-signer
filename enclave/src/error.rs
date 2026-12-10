@@ -139,7 +139,7 @@ impl From<crate::networks::rgb::spv::SpvError> for EnclaveError {
 
 impl EnclaveError {
     /// Map error to a proto error code.
-    pub fn error_code(&self) -> u32 {
+    pub(crate) fn error_code(&self) -> u32 {
         match self {
             #[cfg(feature = "kms-persistence")]
             EnclaveError::Custody {

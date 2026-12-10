@@ -13,8 +13,7 @@ pub mod checkpoint;
 pub mod types;
 pub mod validation;
 
-pub use chain::{HeaderChain, SubmitOutcome};
-pub use checkpoint::{
-    checkpoint_for, resolve_checkpoint, Checkpoint, CheckpointSource, CHECKPOINT_ENV,
-};
-pub use types::{BlockHash, BlockHeight, Network, SpvError};
+pub use chain::HeaderChain;
+pub use checkpoint::{checkpoint_for, Checkpoint};
+pub use checkpoint::{resolve_checkpoint, CheckpointSource, CHECKPOINT_ENV};
+pub use types::{BlockHash, Network, SpvError};

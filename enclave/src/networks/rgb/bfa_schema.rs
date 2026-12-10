@@ -21,39 +21,39 @@ use rgbstd::{GlobalStateType, MetaType};
 
 /// The schema the pinned asset is issued on. A contract id is the genesis
 /// commitment, which commits `schema_id`, so `RGB_ASSET_ID` fixes it.
-pub const BFA_SCHEMA_ID: SchemaId = SchemaId::from_array([
+pub(crate) const BFA_SCHEMA_ID: SchemaId = SchemaId::from_array([
     0xdc, 0x8d, 0x31, 0x65, 0x51, 0x10, 0x9d, 0x0c, 0x58, 0x56, 0x4e, 0xef, 0x0e, 0x78, 0x79, 0xb8,
     0xdb, 0x50, 0xc9, 0x47, 0xec, 0x99, 0x38, 0x70, 0xe9, 0xd5, 0xfd, 0x9f, 0xe1, 0xaf, 0x6f, 0x9a,
 ]);
 
 /// Units a mint issues.
-pub const GS_ISSUED_SUPPLY: GlobalStateType = GlobalStateType::with(2010);
+pub(crate) const GS_ISSUED_SUPPLY: GlobalStateType = GlobalStateType::with(2010);
 /// Units a burn destroys. It sets the EVM release amount.
 pub const GS_BURNED_ASSET: GlobalStateType = GlobalStateType::with(2015);
 /// A burn's 32-byte destination: a V1 record hash.
-pub const GS_BURN_REASON: GlobalStateType = GlobalStateType::with(3009);
+pub(crate) const GS_BURN_REASON: GlobalStateType = GlobalStateType::with(3009);
 
 /// The EVM block a mint's lock must be included before.
-pub const MS_BEFORE_BLOCK: MetaType = MetaType::with(1003);
+pub(crate) const MS_BEFORE_BLOCK: MetaType = MetaType::with(1003);
 
 /// Fungible asset units.
-pub const OS_ASSET: AssignmentType = AssignmentType::with(4000);
+pub(crate) const OS_ASSET: AssignmentType = AssignmentType::with(4000);
 /// A mint right. Only the bridge holds these.
-pub const OS_MINT: AssignmentType = AssignmentType::with(4013);
+pub(crate) const OS_MINT: AssignmentType = AssignmentType::with(4013);
 
-pub const TS_INFLATION: u16 = 8000;
-pub const TS_BURN: u16 = 8010;
-pub const TS_LINK: u16 = 8012;
-pub const TS_MINT: u16 = 8013;
-pub const TS_PROPAGATE: u16 = 8014;
-pub const TS_TRANSFER_INFLATION: u16 = 8015;
-pub const TS_TRANSFER_LINK: u16 = 8016;
-pub const TS_TRANSFER: u16 = 10000;
+pub(crate) const TS_INFLATION: u16 = 8000;
+pub(crate) const TS_BURN: u16 = 8010;
+pub(crate) const TS_LINK: u16 = 8012;
+pub(crate) const TS_MINT: u16 = 8013;
+pub(crate) const TS_PROPAGATE: u16 = 8014;
+pub(crate) const TS_TRANSFER_INFLATION: u16 = 8015;
+pub(crate) const TS_TRANSFER_LINK: u16 = 8016;
+pub(crate) const TS_TRANSFER: u16 = 10000;
 
 /// The type name rgb-lib reports for a BFA transition id. The tests read a
 /// consignment's types by number and compare with what production reads, so
 /// this table must not come from rgb-lib's own conversion.
-pub fn type_of(transition_type: u16) -> TypeOfTransition {
+pub(crate) fn type_of(transition_type: u16) -> TypeOfTransition {
     match transition_type {
         TS_INFLATION => TypeOfTransition::Inflate,
         TS_BURN => TypeOfTransition::Burn,

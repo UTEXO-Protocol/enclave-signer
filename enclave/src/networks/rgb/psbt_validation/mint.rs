@@ -17,17 +17,18 @@ use crate::keys::KeyManager;
 
 /// Most fee inputs a mint may spend beside its right (F7). Each input can
 /// destroy the state it carries (`docs/mint-flow.md`, F7).
-pub const MAX_MINT_FEE_INPUTS: usize = 1;
+pub(crate) const MAX_MINT_FEE_INPUTS: usize = 1;
 
 // The limits of the image, for the tests. `Limits` holds them and says why.
 #[cfg(test)]
-pub const MINT_MAX_INPUTS: usize = crate::limits::Limits::DEFAULTS.mint_max_inputs as usize;
+pub(crate) const MINT_MAX_INPUTS: usize = crate::limits::Limits::DEFAULTS.mint_max_inputs as usize;
 #[cfg(test)]
-pub const MINT_MAX_OUTPUTS: usize = crate::limits::Limits::DEFAULTS.mint_max_outputs as usize;
+pub(crate) const MINT_MAX_OUTPUTS: usize =
+    crate::limits::Limits::DEFAULTS.mint_max_outputs as usize;
 
 /// M0: the mint tx has a bounded number of inputs and outputs. Cheap, so it
 /// runs before any fascia is decoded.
-pub fn assert_mint_shape(psbt: &Psbt) -> Result<()> {
+pub(crate) fn assert_mint_shape(psbt: &Psbt) -> Result<()> {
     let tx = &psbt.unsigned_tx;
     let limits = crate::limits::get();
     if tx.input.len() as u64 > limits.mint_max_inputs {
@@ -72,10 +73,10 @@ pub enum MintRecipient {
 }
 
 /// M6: binds the mint to the request's verified EVM deposit, or refuses.
-pub type MintBinder<'a> = &'a dyn Fn(&MintFacts) -> Result<()>;
+pub(crate) type MintBinder<'a> = &'a dyn Fn(&MintFacts) -> Result<()>;
 
 /// M8 with the enclave keys and the pinned witness amount, or refuses.
-pub type MintSatsCheck<'a> = &'a dyn Fn(&Psbt, &MintRecipient) -> Result<()>;
+pub(crate) type MintSatsCheck<'a> = &'a dyn Fn(&Psbt, &MintRecipient) -> Result<()>;
 
 /// M1-M5 and M7: a `mint` that consumes one right and issues exactly its
 /// `issuedSupply` to one recipient seal, nothing else.
@@ -87,7 +88,7 @@ pub type MintSatsCheck<'a> = &'a dyn Fn(&Psbt, &MintRecipient) -> Result<()>;
 /// schema leaves open, or enforces only in a script that rgb-lib does not run
 /// without a wallet: the transition is a mint, its units equal its
 /// `issuedSupply`, which is not 0, and it pays one seal.
-pub fn mint_facts(committed: &Committed) -> Result<MintFacts> {
+pub(crate) fn mint_facts(committed: &Committed) -> Result<MintFacts> {
     let transition = &committed.transition;
     assert_mint_type(transition)?;
     let (issued, before_block) = mint_globals(transition)?;
@@ -107,13 +108,17 @@ pub fn mint_facts(committed: &Committed) -> Result<MintFacts> {
 }
 
 /// M5: the minted units are the net deposit, no more and no less.
-pub fn assert_mints_net_deposit(mint: &MintFacts, amount: u64, commission: u64) -> Result<()> {
+pub(crate) fn assert_mints_net_deposit(
+    mint: &MintFacts,
+    amount: u64,
+    commission: u64,
+) -> Result<()> {
     flow::assert_group_amount(mint.issued, amount, commission)
 }
 
 /// M8: a blinded mint keeps every sat. A witness mint pays exactly
 /// `witness_sat` to its seal's output and keeps every other sat.
-pub fn assert_mint_sats(
+pub(crate) fn assert_mint_sats(
     psbt: &Psbt,
     keys: &KeyManager,
     recipient: &MintRecipient,

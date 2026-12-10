@@ -84,7 +84,7 @@ pub struct KeyManager {
 impl KeyManager {
     /// Generate a KeyManager from 256-bit entropy. Also returns the BIP-39
     /// mnemonic. `entropy` is zeroized.
-    pub fn generate(entropy: &mut [u8; 32], network: Network) -> Result<(Self, Mnemonic)> {
+    pub(crate) fn generate(entropy: &mut [u8; 32], network: Network) -> Result<(Self, Mnemonic)> {
         let mnemonic = Mnemonic::from_entropy(entropy)
             .map_err(|e| EnclaveError::InvalidKey(format!("mnemonic generation failed: {}", e)))?;
         entropy.zeroize();
@@ -95,7 +95,7 @@ impl KeyManager {
     }
 
     /// Create a KeyManager from a BIP-39 mnemonic phrase.
-    pub fn from_mnemonic(mnemonic_str: &str, network: Network) -> Result<Self> {
+    pub(crate) fn from_mnemonic(mnemonic_str: &str, network: Network) -> Result<Self> {
         let mnemonic = Mnemonic::from_str(mnemonic_str)
             .map_err(|e| EnclaveError::InvalidKey(format!("invalid mnemonic: {}", e)))?;
         let seed = mnemonic.to_seed("");

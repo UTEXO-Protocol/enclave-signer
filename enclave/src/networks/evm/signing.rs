@@ -28,7 +28,7 @@ pub struct Eip712Domain {
 
 impl Eip712Domain {
     /// Computes the EIP-712 domain separator hash.
-    pub fn separator_hash(&self) -> [u8; HASH_LEN] {
+    pub(crate) fn separator_hash(&self) -> [u8; HASH_LEN] {
         let type_hash = Keccak256::digest(DOMAIN_TYPE_HASH_STR.as_bytes());
         let name_hash = Keccak256::digest(self.name.as_bytes());
         let version_hash = Keccak256::digest(self.version.as_bytes());
@@ -45,7 +45,7 @@ impl Eip712Domain {
 }
 
 /// Builds the EIP-712 domain from the request fields.
-pub fn build_evm_domain(req: &EvmDestination) -> Result<Eip712Domain> {
+pub(crate) fn build_evm_domain(req: &EvmDestination) -> Result<Eip712Domain> {
     if req.chain_id == 0 {
         return Err(EnclaveError::CrossCheck("chain_id must be > 0".into()));
     }
@@ -77,7 +77,7 @@ pub fn build_evm_domain(req: &EvmDestination) -> Result<Eip712Domain> {
 ///
 /// Returns `Result`, not `assert!`: with `panic = "abort"`, bad input would
 /// stop the enclave.
-pub fn funds_out_digest(
+pub(crate) fn funds_out_digest(
     domain: &Eip712Domain,
     params: &FundsOutParams,
     nonce: u64,
@@ -124,7 +124,7 @@ const TEE_LZ_FUNDS_OUT_TYPE_HASH_STR: &str = "TeeLzFundsOut(uint256 amount,uint2
 /// fourteen fields, dynamic fields pre-hashed, `dstEid` (uint32) padded to 32
 /// bytes, `sourceBurnTxId` (bytes32) as-is. The `lz_release` proto fields must
 /// match the decoded calldata before the digest is built.
-pub fn lz_funds_out_digest(
+pub(crate) fn lz_funds_out_digest(
     domain: &Eip712Domain,
     call_data: &[u8],
     lz_release: &LzReleaseParams,

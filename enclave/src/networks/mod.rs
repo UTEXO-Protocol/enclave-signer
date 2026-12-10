@@ -9,7 +9,5 @@ pub mod evm;
 pub mod rgb;
 mod route;
 
-pub use route::{
-    validate_destination, validate_route_proofs, validate_source, DestinationProof, RouteProof,
-    SourceProof, ValidationContext,
-};
+pub(crate) use route::{validate_destination, validate_route_proofs, validate_source, RouteProof};
+pub use route::{DestinationProof, SourceProof, ValidationContext};

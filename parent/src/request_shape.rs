@@ -57,7 +57,7 @@ const GRPC_PREFIX: usize = 5;
 
 /// The field occurrences of the protobuf message of a request, or the
 /// refusal. Only the top level counts.
-pub fn count_request_elements(message: &[u8]) -> Result<usize, Status> {
+pub(crate) fn count_request_elements(message: &[u8]) -> Result<usize, Status> {
     let mut buf = message;
     let mut count = 0;
     while buf.has_remaining() {

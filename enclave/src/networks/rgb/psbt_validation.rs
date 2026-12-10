@@ -9,9 +9,9 @@ mod mint;
 #[cfg(feature = "rgb-validation")]
 mod refill;
 #[cfg(feature = "rgb-validation")]
-pub use mint::*;
+pub(crate) use mint::*;
 #[cfg(feature = "rgb-validation")]
-pub use refill::*;
+pub(crate) use refill::*;
 
 /// Soft-dedup key for an EVM->RGB bridge PSBT operation.
 ///
@@ -27,7 +27,7 @@ pub use refill::*;
 /// The in-memory replay guard
 /// ([`crate::state::EnclaveState::op_replay_guard`]) uses it. That guard is
 /// defense in depth only, not a full double-spend control.
-pub fn psbt_operation_key(
+pub(crate) fn psbt_operation_key(
     chain_id: u64,
     bridge_contract: &[u8; 20],
     evm_tx_hash: &[u8],
@@ -76,14 +76,14 @@ pub(crate) fn parse_psbt_shape(psbt_bytes: &[u8]) -> Result<Psbt> {
 }
 
 /// Validates the shape of a serialized PSBT for an RGB destination.
-pub fn validate_psbt_bytes(psbt_bytes: &[u8]) -> Result<()> {
+pub(crate) fn validate_psbt_bytes(psbt_bytes: &[u8]) -> Result<()> {
     parse_psbt_shape(psbt_bytes).map(|_| ())
 }
 
 /// F2: the txid the enclave signs is the txid that confirms, and no signature
 /// can be spliced into another tx.
 #[cfg(feature = "rgb-validation")]
-pub fn assert_txid_and_sighash_fixed(psbt: &Psbt) -> Result<()> {
+pub(crate) fn assert_txid_and_sighash_fixed(psbt: &Psbt) -> Result<()> {
     assert_native_segwit_inputs(psbt)?;
     assert_sighash_all(psbt)
 }
@@ -130,7 +130,7 @@ fn assert_sighash_all(psbt: &Psbt) -> Result<()> {
 /// F7 and RR10: every input is one of `colored`, our Colored key-path inputs.
 /// The sats rules see only our inputs' value.
 #[cfg(feature = "rgb-validation")]
-pub fn assert_only_colored_inputs(psbt: &Psbt, colored: &[usize], path: &str) -> Result<()> {
+pub(crate) fn assert_only_colored_inputs(psbt: &Psbt, colored: &[usize], path: &str) -> Result<()> {
     if let Some(i) = (0..psbt.inputs.len()).find(|i| !colored.contains(i)) {
         return Err(EnclaveError::CrossCheck(format!(
             "{path} PSBT input {i} is not a Colored key-path input of this enclave - it spends \
@@ -143,7 +143,7 @@ pub fn assert_only_colored_inputs(psbt: &Psbt, colored: &[usize], path: &str) ->
 /// M8 of a blinded mint and RR12: no sat leaves. Each output must be a key-path
 /// output the enclave derives, or carry 0 sat, as the OP_RETURN must.
 #[cfg(feature = "rgb-validation")]
-pub fn assert_keeps_all_sats(
+pub(crate) fn assert_keeps_all_sats(
     psbt: &Psbt,
     keys: &crate::keys::KeyManager,
     path: &str,
@@ -166,7 +166,7 @@ pub fn assert_keeps_all_sats(
 /// It is high on purpose: a safety limit against fee burn, not a fee estimator.
 /// The bridge checks the real rate before it locks user funds, so a fee market
 /// move before signing cannot strand a mint.
-pub const MAX_FEE_RATE_SAT_VB: u64 = 200;
+pub(crate) const MAX_FEE_RATE_SAT_VB: u64 = 200;
 
 /// Pinned maximum absolute miner fee (sats) for every PSBT this enclave signs.
 /// It bounds the fee of one request at any transaction size.
@@ -175,11 +175,11 @@ pub const MAX_FEE_RATE_SAT_VB: u64 = 200;
 /// [`MAX_FEE_CAP_CROSSOVER_VB`] unsigned vB. A `create_utxos` batch above that
 /// size at a high rate must be split. The error names the crossover, so the
 /// operator can tell a size problem from a rate problem.
-pub const MAX_FEE_SATS: u64 = 100_000;
+pub(crate) const MAX_FEE_SATS: u64 = 100_000;
 
 /// Unsigned vsize above which [`MAX_FEE_SATS`] applies before
 /// [`MAX_FEE_RATE_SAT_VB`].
-pub const MAX_FEE_CAP_CROSSOVER_VB: u64 = MAX_FEE_SATS / MAX_FEE_RATE_SAT_VB;
+pub(crate) const MAX_FEE_CAP_CROSSOVER_VB: u64 = MAX_FEE_SATS / MAX_FEE_RATE_SAT_VB;
 
 /// Minimum signed fee rate for bridge PSBTs. The caller cannot change it.
 const MIN_FEE_RATE_SAT_VB: u64 = 1;
@@ -236,7 +236,7 @@ pub(crate) fn fee_key_path_inputs_of(
 /// finalizer uses a different witness or spend path, it must check the fee
 /// rate again. `key_path_inputs` must come from [`fee_key_path_inputs_scoped`]
 /// or [`fee_key_path_inputs_of`], never from the request.
-pub fn check_psbt_fee(psbt: &Psbt, key_path_inputs: &[usize], path: &str) -> Result<()> {
+pub(crate) fn check_psbt_fee(psbt: &Psbt, key_path_inputs: &[usize], path: &str) -> Result<()> {
     let fee = psbt
         .fee()
         .map_err(|e| {

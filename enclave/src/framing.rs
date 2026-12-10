@@ -102,7 +102,7 @@ impl Schema {
 /// `max_wire_elements`, the limit in force. Every occurrence counts, at every
 /// depth the schema knows. The shape check or the decode refuses a frame that
 /// is not valid protobuf.
-pub fn check_request_shape(frame: &[u8]) -> Result<()> {
+pub(crate) fn check_request_shape(frame: &[u8]) -> Result<()> {
     count_request_elements(frame).map(|_| ())
 }
 

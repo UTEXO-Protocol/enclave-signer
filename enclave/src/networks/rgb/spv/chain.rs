@@ -70,14 +70,14 @@ pub const MAX_REORG_DEPTH: BlockHeight = 100;
 /// The worst case is this many headers at about 112 B each. The UTEXO signet
 /// makes blocks faster than mainnet, so it reaches the cap sooner. Tune it to
 /// the enclave memory reservation.
-pub const MAX_STORED_HEADERS: usize = 1_000_000;
+pub(crate) const MAX_STORED_HEADERS: usize = 1_000_000;
 
 /// The image value of `max_headers_per_submit`, for the tests: the most
 /// headers in one `submit_headers` call. It bounds per-call work. The frame
 /// size limit (`max_message_bytes`) alone allows about one header for each 80
 /// bytes.
 #[cfg(test)]
-pub const MAX_HEADERS_PER_SUBMIT: usize =
+pub(crate) const MAX_HEADERS_PER_SUBMIT: usize =
     crate::limits::Limits::DEFAULTS.max_headers_per_submit as usize;
 
 /// Outcome of pushing a batch of headers.
@@ -150,12 +150,12 @@ impl HeaderChain {
     }
 
     /// Height of the last validated header, or the checkpoint height.
-    pub fn tip_height(&self) -> BlockHeight {
+    pub(crate) fn tip_height(&self) -> BlockHeight {
         self.base_height + self.headers.len() as BlockHeight
     }
 
     /// Hash of the last validated header, or the checkpoint hash.
-    pub fn tip_hash(&self) -> BlockHash {
+    pub(crate) fn tip_hash(&self) -> BlockHash {
         if let Some(last) = self.hashes.last() {
             *last
         } else {
@@ -250,7 +250,7 @@ impl HeaderChain {
 
     /// Stored header at `height`. Returns `None` at or below the checkpoint,
     /// because the chain keeps only the checkpoint metadata.
-    pub fn header_at(&self, height: BlockHeight) -> Option<&Header> {
+    pub(crate) fn header_at(&self, height: BlockHeight) -> Option<&Header> {
         if height <= self.base_height {
             return None;
         }
@@ -260,7 +260,7 @@ impl HeaderChain {
 
     /// Stored hash at `height`. Returns the checkpoint hash at the checkpoint
     /// height, for linkage checks across the base. Returns `None` below it.
-    pub fn hash_at(&self, height: BlockHeight) -> Option<BlockHash> {
+    pub(crate) fn hash_at(&self, height: BlockHeight) -> Option<BlockHash> {
         if height == self.base_height {
             return Some(self.base_hash);
         }

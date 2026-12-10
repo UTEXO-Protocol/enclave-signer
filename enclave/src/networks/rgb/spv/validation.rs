@@ -28,26 +28,26 @@ use bitcoin::pow::CompactTarget;
 use crate::networks::rgb::spv::types::{BlockHeight, Network, Result, SpvError};
 
 /// Bitcoin's difficulty-retarget interval: every 2016 blocks.
-pub const RETARGET_INTERVAL: BlockHeight = 2016;
+pub(crate) const RETARGET_INTERVAL: BlockHeight = 2016;
 
 /// BIP94: how far a period's first block may be older than its parent.
-pub const MAX_TIMEWARP_SECS: u32 = 600;
+pub(crate) const MAX_TIMEWARP_SECS: u32 = 600;
 
 /// How far a header may be ahead of the enclave clock, as Bitcoin Core's
 /// `MAX_FUTURE_BLOCK_TIME`.
-pub const MAX_FUTURE_BLOCK_TIME_SECS: u64 = 2 * 60 * 60;
+pub(crate) const MAX_FUTURE_BLOCK_TIME_SECS: u64 = 2 * 60 * 60;
 
 /// Blocks in Bitcoin Core's median-time-past window (`nMedianTimeSpan`).
-pub const MEDIAN_TIME_SPAN: usize = 11;
+pub(crate) const MEDIAN_TIME_SPAN: usize = 11;
 
 /// Returns true when `height` is the start of a new retarget epoch.
-pub fn is_retarget_height(height: BlockHeight) -> bool {
+pub(crate) fn is_retarget_height(height: BlockHeight) -> bool {
     height.is_multiple_of(RETARGET_INTERVAL)
 }
 
 /// Verifies that `header.prev_blockhash` equals `expected_prev_hash`
 /// (internal byte order).
-pub fn check_linkage(
+pub(crate) fn check_linkage(
     header: &Header,
     expected_prev_hash: &[u8; 32],
     height: BlockHeight,
@@ -62,7 +62,7 @@ pub fn check_linkage(
 /// Bitcoin Core's `bad-version` rule: from the activation heights of BIP34,
 /// BIP66 and BIP65 a header needs a version of at least 2, 3 and 4. Only the
 /// networks with proof of work check it.
-pub fn check_version(header: &Header, height: BlockHeight, network: Network) -> Result<()> {
+pub(crate) fn check_version(header: &Header, height: BlockHeight, network: Network) -> Result<()> {
     if !network.enforces_pow() {
         return Ok(());
     }
@@ -89,7 +89,7 @@ pub fn check_version(header: &Header, height: BlockHeight, network: Network) -> 
 
 /// PoW check: `block_hash <= target_from_nBits(header.bits)`. Skipped on
 /// signet and regtest (see module docs).
-pub fn check_pow(header: &Header, height: BlockHeight, network: Network) -> Result<()> {
+pub(crate) fn check_pow(header: &Header, height: BlockHeight, network: Network) -> Result<()> {
     if !network.enforces_pow() {
         return Ok(());
     }
@@ -102,7 +102,7 @@ pub fn check_pow(header: &Header, height: BlockHeight, network: Network) -> Resu
 
 /// What the `nBits` rule of a header reads from the chain below it.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct BitsInput {
+pub(crate) struct BitsInput {
     pub height: BlockHeight,
     pub header_time: u32,
     /// `nBits` and `time` of the block at `height - 1`.
@@ -127,7 +127,7 @@ pub struct BitsInput {
 ///
 /// Returns `None` on signet and regtest. The caller then skips the `nBits`
 /// check.
-pub fn expected_bits(input: &BitsInput, network: Network) -> Option<u32> {
+pub(crate) fn expected_bits(input: &BitsInput, network: Network) -> Option<u32> {
     if !network.enforces_pow() {
         return None;
     }
@@ -161,7 +161,7 @@ pub fn expected_bits(input: &BitsInput, network: Network) -> Option<u32> {
 
 /// BIP94 timewarp rule: a period's first block may not be more than
 /// [`MAX_TIMEWARP_SECS`] older than its parent.
-pub fn check_timewarp(
+pub(crate) fn check_timewarp(
     height: BlockHeight,
     time: u32,
     prev_time: u32,
@@ -183,7 +183,7 @@ pub fn check_timewarp(
 /// Core's `time-too-new` rule against the enclave clock (`now_unix`). On the
 /// testnets it also bounds how fast a host fork can retarget down: free
 /// blocks cannot be dated ahead, so a 4x drop needs 8 weeks of real time.
-pub fn check_future_time(height: BlockHeight, time: u32, now_unix: u64) -> Result<()> {
+pub(crate) fn check_future_time(height: BlockHeight, time: u32, now_unix: u64) -> Result<()> {
     if u64::from(time) > now_unix.saturating_add(MAX_FUTURE_BLOCK_TIME_SECS) {
         return Err(SpvError::TimeTooNew {
             height,
@@ -197,7 +197,7 @@ pub fn check_future_time(height: BlockHeight, time: u32, now_unix: u64) -> Resul
 /// The median time past of one window of block times, as Bitcoin Core
 /// computes it: the middle value of the sorted times. `times` holds at most
 /// [`MEDIAN_TIME_SPAN`] values and at least one.
-pub fn median_time_past(times: &mut [u32]) -> u32 {
+pub(crate) fn median_time_past(times: &mut [u32]) -> u32 {
     times.sort_unstable();
     times[times.len() / 2]
 }
@@ -209,7 +209,7 @@ pub fn median_time_past(times: &mut [u32]) -> u32 {
 /// that is not genesis, the chain has no times below the checkpoint. A median
 /// of fewer blocks could then be stricter than Core's. So there the rule
 /// starts where the chain holds all eleven times.
-pub fn check_time_too_old(
+pub(crate) fn check_time_too_old(
     height: BlockHeight,
     time: u32,
     median_time_past: Option<u32>,
@@ -228,7 +228,7 @@ pub fn check_time_too_old(
 
 /// The block below a header: its hash (internal byte order) and time.
 #[derive(Debug, Clone, Copy)]
-pub struct Predecessor {
+pub(crate) struct Predecessor {
     pub hash: [u8; 32],
     pub time: u32,
 }
@@ -236,7 +236,7 @@ pub struct Predecessor {
 /// Checks linkage, the version rule, the timewarp rule, the clock bound, the
 /// median-time-past bound (if given), then `nBits` (if given), then PoW (if
 /// the network enforces it). `HeaderChain::submit_headers` calls it.
-pub fn validate_header_full(
+pub(crate) fn validate_header_full(
     header: &Header,
     height: BlockHeight,
     prev: Predecessor,

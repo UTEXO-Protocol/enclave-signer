@@ -30,7 +30,11 @@ pub fn is_signing_transition(ty: TypeOfTransition) -> bool {
 /// prior allocation to return as change, so the credit must cover every
 /// minted unit. A surplus is an over-mint: supply with no deposit.
 #[cfg(evm_to_rgb)]
-pub fn assert_group_amount(minted: u64, source_amount: u64, source_commission: u64) -> Result<()> {
+pub(crate) fn assert_group_amount(
+    minted: u64,
+    source_amount: u64,
+    source_commission: u64,
+) -> Result<()> {
     let net_credited = source_amount.saturating_sub(source_commission);
     if minted != net_credited {
         return Err(EnclaveError::CrossCheck(format!(
@@ -48,7 +52,7 @@ pub fn assert_group_amount(minted: u64, source_amount: u64, source_commission: u
 /// change is in a split transfer of the same bundle. A burn without the global
 /// destroys no asset units, so it cannot back a release.
 #[cfg(rgb_to_evm)]
-pub fn funds_out_source_amount(last: &TransitionSummary) -> Result<u64> {
+pub(crate) fn funds_out_source_amount(last: &TransitionSummary) -> Result<u64> {
     if last.transition_type != TypeOfTransition::Burn {
         return Err(EnclaveError::CrossCheck(format!(
             "fundsOut requires a burn transition (the settling transition is a {:?}) - this \
@@ -70,7 +74,7 @@ pub fn funds_out_source_amount(last: &TransitionSummary) -> Result<u64> {
 /// commission on-chain. A release below the burn strands units. A release
 /// above it is unbacked.
 #[cfg(rgb_to_evm)]
-pub fn assert_funds_out_amount(source_amount: u64, calldata_amount: u64) -> Result<()> {
+pub(crate) fn assert_funds_out_amount(source_amount: u64, calldata_amount: u64) -> Result<()> {
     if source_amount != calldata_amount {
         return Err(EnclaveError::CrossCheck(format!(
             "fundsOut amount mismatch: consignment proves {source_amount} asset units were \

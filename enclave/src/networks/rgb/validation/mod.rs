@@ -41,19 +41,23 @@ mod witness;
 mod tests;
 
 pub use asset_bind::pinned_asset;
-pub use bfa::{decode_opid, lock_id, AnchorBinder, BoundAnchors, MintAnchor, VerifiedLock};
+pub use bfa::lock_id;
+pub(crate) use bfa::VerifiedLock;
+pub use bfa::{decode_opid, AnchorBinder, BoundAnchors, MintAnchor};
 #[cfg(all(rgb_to_evm, unix, any(test, debug_assertions, not(feature = "vsock"))))]
 pub use child::run_if_test_child;
 #[cfg(all(rgb_to_evm, unix))]
 pub use child::{serve as serve_validator_child, CHILD_ARG};
-pub use reject_list::{
-    ListAccess, OpoutKey, RejectListContract, RejectListEntry, RejectListLog, RejectListReader,
-};
+pub use reject_list::{ListAccess, RejectListContract, RejectListReader};
+pub(crate) use reject_list::{OpoutKey, RejectListEntry, RejectListLog};
 #[cfg(all(rgb_to_evm, unix))]
-pub use runner::{probe as probe_validator_child, ChildProgram, ChildReport};
+pub(crate) use runner::ChildReport;
+#[cfg(all(rgb_to_evm, unix))]
+pub use runner::{probe as probe_validator_child, ChildProgram};
 pub use source::assert_consignment_size;
 #[cfg(rgb_to_evm)]
-pub use source::validate_source;
-pub use types::{TransitionSummary, ValidatedConsignment, WitnessBlock};
+pub(crate) use source::validate_source;
+pub(crate) use types::ValidatedConsignment;
+pub use types::{TransitionSummary, WitnessBlock};
 pub use validator::RgbValidator;
 pub use witness::BuriedHeaders;

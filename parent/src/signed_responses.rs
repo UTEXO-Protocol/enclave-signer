@@ -32,16 +32,16 @@ use crate::enclave_proto::{EnclaveRequest, SignedPsbtResponse};
 
 /// Default age limit of a stored reply. It matches the enclave's replay
 /// window; after that window a repeated request is signed again anyway.
-pub const DEFAULT_TTL: Duration = Duration::from_secs(60 * 60);
+pub(crate) const DEFAULT_TTL: Duration = Duration::from_secs(60 * 60);
 
 /// Default count limit. A mint reply is small, so the count bounds memory loosely.
-pub const DEFAULT_MAX_ENTRIES: usize = 1_024;
+pub(crate) const DEFAULT_MAX_ENTRIES: usize = 1_024;
 
 /// Default byte limit over all stored replies.
-pub const DEFAULT_MAX_BYTES: usize = 16 << 20;
+pub(crate) const DEFAULT_MAX_BYTES: usize = 16 << 20;
 
 /// The parent's answer to a claim on a request key.
-pub enum Claim {
+pub(crate) enum Claim {
     /// This exact request was signed before, or its exchange has just
     /// finished: answer with these bytes.
     Serve(SignedPsbtResponse),
@@ -101,7 +101,7 @@ pub struct SignedResponses {
 /// [`Lead::complete`] when the exchange failed: waiters are released and the
 /// next of them leads.
 #[must_use = "complete the lead with the reply, or drop it to release the waiters"]
-pub struct Lead {
+pub(crate) struct Lead {
     cache: Arc<SignedResponses>,
     key: [u8; 32],
     done: Option<watch::Sender<Option<SignedPsbtResponse>>>,
@@ -161,7 +161,7 @@ impl SignedResponses {
     /// Claim `key`: a stored reply, or the lead on a new exchange. A claim on a
     /// key whose exchange is in flight waits for it and gets its reply; if the
     /// exchange fails, the claim looks again and may lead.
-    pub async fn claim(self: &Arc<Self>, key: [u8; 32]) -> Claim {
+    pub(crate) async fn claim(self: &Arc<Self>, key: [u8; 32]) -> Claim {
         loop {
             let mut waiter = {
                 let mut c = self.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -215,7 +215,7 @@ impl SignedResponses {
 
     /// Finished replies currently stored.
     #[cfg(test)]
-    pub fn stored(&self) -> usize {
+    pub(crate) fn stored(&self) -> usize {
         let c = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         c.order.len()
     }

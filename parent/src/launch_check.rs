@@ -14,7 +14,7 @@ use crate::attest_verify::{refuse_mock_production, VerifyMode};
 use crate::enclave_proto::{GetAttestedPublicKeyResponse, SetEndpointsRequest};
 
 /// Parses one `CHAIN_ID:EID` route, as `--lz-route` takes it. Both numbers must be above 0.
-pub fn parse_lz_route(value: &str) -> Result<(u64, u32), String> {
+pub(crate) fn parse_lz_route(value: &str) -> Result<(u64, u32), String> {
     let (chain, eid) = value
         .split_once(':')
         .ok_or_else(|| format!("route {value:?} is not CHAIN_ID:EID"))?;
@@ -166,7 +166,7 @@ pub fn expected_policy(
 
 /// `expected` with the clone-peer PCR3 taken from the verified document PCRs,
 /// as [`crate::attest_verify`] does. A cloning role needs a non-zero PCR3.
-pub fn with_document_pcr3(
+pub(crate) fn with_document_pcr3(
     expected: &AttestedPolicy,
     doc_pcrs: &HashMap<u32, Vec<u8>>,
 ) -> Result<AttestedPolicy> {
@@ -231,7 +231,7 @@ fn check_launch_with(
 
 /// Decode `attested` and compare it with `expected`, field by field. The
 /// error names the first field that differs.
-pub fn compare_policy(expected: &AttestedPolicy, attested: &[u8]) -> Result<AttestedPolicy> {
+pub(crate) fn compare_policy(expected: &AttestedPolicy, attested: &[u8]) -> Result<AttestedPolicy> {
     let decoded = AttestedPolicy::from_bytes(attested)?;
     for ((field, want), (_, got)) in fields(expected).into_iter().zip(fields(&decoded)) {
         if want != got {

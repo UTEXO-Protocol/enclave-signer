@@ -27,7 +27,7 @@ pub(crate) const IMAGE_DEADLINE_SECS: u64 = 90;
 /// True when the gRPC handler timeout outlasts the wait for the enclave. A
 /// handler that times out first drops a reply after the enclave has committed
 /// its replay key.
-pub fn handler_timeout_covers_enclave_wait(handler_secs: u64, deadline_secs: u64) -> bool {
+pub(crate) fn handler_timeout_covers_enclave_wait(handler_secs: u64, deadline_secs: u64) -> bool {
     handler_secs > deadline_secs.saturating_add(ENCLAVE_WAIT_MARGIN_SECS)
 }
 

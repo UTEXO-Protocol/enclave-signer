@@ -36,7 +36,7 @@ use std::time::SystemTime;
 /// checks the burn and companion transfers for rejected ancestry.
 /// Destination checks run separately.
 #[cfg(rgb_to_evm)]
-pub fn validate_source(
+pub(crate) fn validate_source(
     source: &RgbSource,
     ctx: &ValidationContext<'_>,
 ) -> Result<ValidatedConsignment> {
