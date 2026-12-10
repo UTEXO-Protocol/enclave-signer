@@ -53,7 +53,7 @@ fn canonical_bundle(keys: &PublicKeysResponse) -> Vec<u8> {
     out
 }
 
-/// The enclave commitment: sha256(pubkey_bundle || policy_commitment).
+/// The enclave commitment: sha256(pubkey_bundle || attested_policy).
 /// A debug build with `mock-attestation` resolves to the `Development`
 /// policy, so this helper uses the same policy.
 fn expected_user_data(keys: &PublicKeysResponse) -> [u8; 32] {
@@ -101,7 +101,7 @@ fn attested_pubkey_happy_path_binds_evm_pubkey_and_commitment() {
     assert_eq!(
         verified.user_data.as_deref(),
         Some(expected_commitment.as_slice()),
-        "user_data must be sha256(canonical_bundle || policy_commitment)"
+        "user_data must be sha256(canonical_bundle || attested_policy)"
     );
 
     assert_eq!(verified.nonce, nonce.to_vec());

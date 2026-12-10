@@ -62,8 +62,9 @@ See the [sequence diagram](diagrams/05-seq-attested-pubkey.md).
 Until `SetEndpoints`, the enclave refuses the request. Before keys exist it
 attests the policy only: `public_keys` is empty, the document has no
 `public_key`, and `user_data` is
-`sha256("utexo/attested-policy/v1\0" || policy_bytes)`. The deploy reads
-this answer through the CLI for its
+`sha256("utexo/attested-policy/v1\0" || attested_policy)`, which
+`attestation_verify::policy_commitment` computes. The deploy reads this
+answer through the CLI for its
 [launch check](operations.md#launch-check). The parent's gRPC
 `AttestedPublicKey` refuses an answer without keys.
 
@@ -74,7 +75,7 @@ The enclave fills the three caller fields of the NSM document:
 | NSM field | Value |
 |-----------|-------|
 | `public_key` | `evm_uncompressed_pub`: the bridge signing key, 64 bytes, X \|\| Y |
-| `user_data` | `sha256(canonical_bundle \|\| policy_commitment)`: 32 bytes over the key bundle and the security policy |
+| `user_data` | `sha256(canonical_bundle \|\| attested_policy)`: 32 bytes over the key bundle and the security policy |
 | `nonce` | The 32-byte nonce of the verifier |
 
 A verifier that needs only the signing address can stop at `public_key`. A
@@ -125,7 +126,7 @@ which the enclave and every verifier share. The response carries the bytes
 (`attested_policy`).
 
 ```
-policy_commitment =
+attested_policy =
     u8(POLICY_COMMITMENT_V1 = 1)                    // version tag
     // Production (release, fully pinned bridge signer):
     u8(0x01)                                        // production discriminant

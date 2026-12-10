@@ -30,7 +30,7 @@ sequenceDiagram
 
     Srv->>Srv: merge boot-pinned BridgeConfig<br/>(chain_id, bridge_contract, rgb_asset_id)<br/>into PublicKeysResponse
     Srv->>Srv: bundle := canonical_pubkey_bundle(keys)<br/>(10 length-prefixed fields, proto order)
-    Srv->>Srv: commitment := sha256(bundle || policy_commitment)<br/>policy = SecurityPolicy resolved once at SetEndpoints
+    Srv->>Srv: commitment := sha256(bundle || attested_policy)<br/>policy = SecurityPolicy resolved once at SetEndpoints
 
     Srv->>Att: get_attestation(nonce, pubkey=evm_uncompressed_pub, user_data=commitment)
     alt mock-attestation feature
