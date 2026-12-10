@@ -288,9 +288,8 @@ pub struct EvmDestination {
     #[prost(message, optional, tag="8")]
     pub lz_release: ::core::option::Option<LzReleaseParams>,
     /// burn_destination is the preimage of the hash in the burn's burnReason
-    /// global (GS_BURN_REASON). Required for a V1+ burn. Absent for a V0 burn,
-    /// whose burnReason holds the EVM address itself. Transport only: the enclave
-    /// hashes the typed fields, never these protobuf bytes.
+    /// global (GS_BURN_REASON). Required for every burn release. Transport only:
+    /// the enclave hashes the typed fields, never these protobuf bytes.
     #[prost(message, optional, tag="9")]
     pub burn_destination: ::core::option::Option<BurnDestination>,
 }

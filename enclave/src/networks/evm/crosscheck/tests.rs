@@ -210,37 +210,20 @@ mod burn {
         v
     }
 
+    /// A burn naming the calldata recipient behind 12 zero bytes, with no
+    /// record, is not released.
     #[test]
-    fn passes_when_the_burn_names_the_calldata_recipient() {
+    fn rejects_a_burn_that_names_a_left_padded_address() {
         let cd = mock_funds_out_calldata_to(Address::from(RECIPIENT), 1000, Bytes::new());
         let validated = validated_with_last(burn_transition(Some(1000), Some(padded(RECIPIENT))));
-        assert!(validate_funds_out_burn_recipient(&params_of(&cd), &validated, None).is_ok());
+        let err = validate_funds_out_burn_recipient(&params_of(&cd), &validated, None).unwrap_err();
+        assert!(err.to_string().contains("no burn_destination"), "{err}");
     }
 
     #[test]
     fn rejects_a_burn_that_names_no_recipient() {
         let cd = mock_funds_out_calldata_to(Address::from(RECIPIENT), 1000, Bytes::new());
         let validated = validated_with_last(burn_transition(Some(1000), None));
-        assert!(validate_funds_out_burn_recipient(&params_of(&cd), &validated, None).is_err());
-    }
-
-    /// The purpose of the field: a release must go only to the burner's
-    /// committed target.
-    #[test]
-    fn rejects_a_recipient_the_burn_did_not_commit_to() {
-        let cd = mock_funds_out_calldata_to(Address::from([0x99; 20]), 1000, Bytes::new());
-        let validated = validated_with_last(burn_transition(Some(1000), Some(padded(RECIPIENT))));
-        assert!(validate_funds_out_burn_recipient(&params_of(&cd), &validated, None).is_err());
-    }
-
-    /// A non-zero high part is a V1 hash, not this address. With no record it
-    /// fails. Truncation to the low 20 bytes would pay a target nobody signed.
-    #[test]
-    fn rejects_a_recipient_with_a_dirty_high_half() {
-        let cd = mock_funds_out_calldata_to(Address::from(RECIPIENT), 1000, Bytes::new());
-        let mut dirty = padded(RECIPIENT);
-        dirty[0] = 1;
-        let validated = validated_with_last(burn_transition(Some(1000), Some(dirty)));
         assert!(validate_funds_out_burn_recipient(&params_of(&cd), &validated, None).is_err());
     }
 
@@ -297,15 +280,6 @@ mod burn {
         let rec = BurnDestinationRecord::v1(HOME, 0, &RECIPIENT);
         assert!(
             validate_funds_out_burn_recipient(&direct_release(), &v1_burn(&rec), None).is_err()
-        );
-    }
-
-    #[test]
-    fn v0_rejects_a_record() {
-        let validated = validated_with_last(burn_transition(Some(1000), Some(padded(RECIPIENT))));
-        let rec = BurnDestinationRecord::v1(HOME, 0, &RECIPIENT);
-        assert!(
-            validate_funds_out_burn_recipient(&direct_release(), &validated, Some(&rec)).is_err()
         );
     }
 }
@@ -669,15 +643,6 @@ mod lz_route {
             err.to_string().contains("destinationChainId mismatch"),
             "{err}"
         );
-    }
-
-    /// A V0 burn names no chain, so it cannot leave via LayerZero.
-    #[test]
-    fn rejects_a_v0_burn_on_the_lz_route() {
-        let r = release(honest());
-        let validated = burn_with_reason(padded_recipient());
-        let err = validate_funds_out_burn_recipient(&r, &validated, None).unwrap_err();
-        assert!(err.to_string().contains("dstEid mismatch"), "{err}");
     }
 
     fn lz_route(chain_id: u64, eid: u32) -> crate::config::LzRoute {

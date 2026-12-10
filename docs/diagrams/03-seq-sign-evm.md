@@ -99,9 +99,9 @@ sequenceDiagram
     Srv->>Cx: verify_btc_relay_agreement (proof REQUIRED, empty => REFUSE):<br/>decode (sourceHeight, sourceCommit, latestHeight, latestCommit),<br/>latestHeight ≥ sourceHeight,<br/>enclave holds header at latestHeight,<br/>tip - latestHeight <= MAX_RELAY_TIP_LAG_BLOCKS,<br/>sourceHeight == block anchoring the settling burn's witness tx<br/>(the block validation placed it in, confirmed under one lock),<br/>BTC_RELAY_MODE=required: sourceCommit, latestCommit == keccak256 of the relay record the enclave rebuilds (zero word => REFUSE),<br/>BTC_RELAY_MODE=none (local stand or public-Signet image, never production): both words must be zero
     Srv->>Cx: validate_funds_out_amount:<br/>settling transition == TS_BURN AND<br/>burned amount == calldata amount
     Srv->>Cx: validate_funds_out_source_burn_tx_id:<br/>calldata sourceBurnTxId == settling transition OpId (non-zero)
-    Srv->>Cx: validate_funds_out_burn_recipient:<br/>burn_destination::resolve(burnReason, record)<br/>V0: burnReason[12..] == calldata recipient, direct only<br/>V1: hash_v1(record) == burnReason, then<br/>destinationChainId, dstEid, recipient == record<br/>both: last 20 bytes of the padded recipient non-zero
+    Srv->>Cx: validate_funds_out_burn_recipient:<br/>burn_destination::resolve(burnReason, record)<br/>hash_v1(record) == burnReason, then<br/>destinationChainId, dstEid, recipient == record<br/>last 20 bytes of the padded recipient non-zero
     Srv->>Cx: validate_funds_out_settlement:<br/>settlementData operationIds ==<br/>BridgeFundsIn records of the verified ancestry locks,<br/>set equality, canonical, non-empty
-    Note right of Cx: LayerZero route: recipient = the LayerZero recipient.<br/>Only a V1 burn can leave via LayerZero.
+    Note right of Cx: LayerZero route: recipient = the LayerZero recipient.<br/>The record binds dstEid and destinationChainId.
     Cx-->>Srv: Ok / CrossCheck err
 
     Note over Srv,Sign: 5 — Sign

@@ -94,24 +94,17 @@ fn vectors_match_independent_manual_abi_words() {
     }
 }
 
+/// An EVM address behind 12 zero bytes is a hash like any other: it pays
+/// nobody without a record that hashes to it.
 #[test]
-fn v0_resolves_without_record() {
+fn a_left_padded_address_is_refused() {
     let reason = padded(&[0xab; 20]);
-    assert_eq!(
-        resolve(&reason, None).unwrap(),
-        BurnTarget {
-            destination_chain_id: None,
-            dst_eid: None,
-            recipient: reason,
-        }
-    );
-}
+    let err = resolve(&reason, None).unwrap_err().to_string();
+    assert!(err.contains("no burn_destination"), "{err}");
 
-#[test]
-fn v0_with_record_fails() {
-    let reason = padded(&[0xab; 20]);
-    let rec = BurnDestinationRecord::v1(1, 30101, &[0xab; 20]);
-    assert!(resolve(&reason, Some(&rec)).is_err());
+    let rec = BurnDestinationRecord::v1(42161, 0, &[0xab; 20]);
+    let err = resolve(&reason, Some(&rec)).unwrap_err().to_string();
+    assert!(err.contains("!= burn burnReason"), "{err}");
 }
 
 #[test]
@@ -120,7 +113,7 @@ fn v1_lz_resolves() {
     assert_eq!(
         resolve(&reason, Some(&rec)).unwrap(),
         BurnTarget {
-            destination_chain_id: Some(1),
+            destination_chain_id: 1,
             dst_eid: Some(30101),
             recipient: padded(&[0x22; 20]),
         }
@@ -205,14 +198,6 @@ fn v1_zero_account_fails() {
     }
 }
 
-/// The Bridge reverts a release to the zero address, so a V0 burn that
-/// names it is refused before it is signed.
-#[test]
-fn v0_zero_address_fails() {
-    let err = resolve(&[0u8; 32], None).unwrap_err().to_string();
-    assert!(err.contains("zero account"), "{err}");
-}
-
 /// `sign.rs` builds the record from the wire type. Every field differs in
 /// this vector, so a swapped or dropped field changes the hash.
 #[test]
@@ -245,6 +230,6 @@ fn wire_record_maps_every_field_and_hashes_to_the_vector() {
     let hash: [u8; 32] = unhex(v["hash"].as_str().unwrap()).try_into().unwrap();
     assert_eq!(rec.hash_v1(), hash);
     let target = resolve(&hash, Some(&rec)).unwrap();
-    assert_eq!(target.destination_chain_id, Some(728126428));
+    assert_eq!(target.destination_chain_id, 728126428);
     assert_eq!(target.dst_eid, Some(30420));
 }

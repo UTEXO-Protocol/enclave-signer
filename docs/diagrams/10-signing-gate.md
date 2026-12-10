@@ -69,7 +69,7 @@ flowchart TD
         p4t -->|no| p4tr[REFUSE — fundsOut amount bind]:::refuse
         p4t -->|yes| p4id{"sourceBurnTxId == settling transition OpId<br/>(non-zero)?"}
         p4id -->|no| p4idr[REFUSE — burn identity bind]:::refuse
-        p4id -->|yes| p4rc{"burnReason present. V0: no record, direct only,<br/>low 20 bytes == calldata recipient.<br/>V1: record hash == burnReason, record dstEid,<br/>destinationChainId and padded recipient == calldata?"}
+        p4id -->|yes| p4rc{"burnReason present, record hash == burnReason,<br/>record dstEid, destinationChainId and<br/>padded recipient == calldata?"}
         p4rc -->|no| p4rcr[REFUSE - burn destination]:::refuse
         p4rc -->|yes| p4st{"settlementData ids == the deposit ids derived<br/>from the mint anchors, non-empty,<br/>strictly ascending?"}
         p4st -->|no| p4str[REFUSE — settlement bind]:::refuse
@@ -96,8 +96,8 @@ flowchart TD
   `sourceBurnTxId` to the burn OpId, amount and recipient to the burn
   globals `burnedAsset` and `burnReason`, `settlementData` to the deposit
   ids derived from the mint ancestry.
-- LayerZero route: the recipient is the LayerZero `recipient`. Only a V1
-  burn can use it: its record binds `dstEid` and `destinationChainId`.
+- LayerZero route: the recipient is the LayerZero `recipient`. The record
+  binds `dstEid` and `destinationChainId`.
 - Step 1 from rgb-lib's load of the file to the verdict runs in the
   validator child of the burn signer. The enclave answers each resolver
   question, keeps its own error when it refuses one, and checks the verdict

@@ -265,8 +265,7 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   Use the shared destination vectors across components; do not reconstruct a
   length-sensitive record from padded calldata.
 - A burn on RGB is permanent. Never change a published burn destination version
-  or remove the enclave's check for it, V0 included. A new format needs a new
-  version.
+  or remove the enclave's check for it. A new format needs a new version.
 - Treat gas transaction signing as its own restricted capability. Validate the
   unsigned transaction, digest, destination, selector, value, gas and fee
   limits. Never add arbitrary EVM digest or raw-message signing.

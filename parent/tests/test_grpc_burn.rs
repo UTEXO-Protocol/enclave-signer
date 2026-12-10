@@ -12,21 +12,20 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy_primitives::U256;
 use bitcoin::Network;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tonic::transport::{Endpoint, Server};
 use tonic::{Code, Status};
 
-use burn_fixture::{destination, digest, recover, Fixture, Route, CHAIN_ID, PAYEE, SEED};
+use burn_fixture::{destination, digest, recover, Fixture, Route, PAYEE, SEED};
 use utexo_bridge_enclave::framing;
 use utexo_bridge_enclave::keys::KeyManager;
 use utexo_bridge_enclave::proto::enclave_request::Request;
 use utexo_bridge_enclave::proto::enclave_response::Response;
 use utexo_bridge_enclave::proto::sign_request::{DestinationNetwork, SourceNetwork};
 use utexo_bridge_enclave::proto::{
-    BurnDestination, EnclaveResponse, EvmDestination, SignRequest as EnclaveSignRequest,
+    EnclaveResponse, EvmDestination, SignRequest as EnclaveSignRequest,
 };
 use utexo_bridge_enclave::server;
 use utexo_bridge_parent::enriched;
@@ -306,11 +305,11 @@ async fn grpc_direct_burn_returns_a_signature_for_the_forwarded_intent() {
 }
 
 #[tokio::test]
-async fn grpc_legacy_direct_burn_signs_without_a_destination_record() {
-    let fixture = Arc::new(Fixture::v0(Route::Direct));
+async fn grpc_burn_to_a_left_padded_address_is_refused() {
+    let fixture = Arc::new(Fixture::left_padded_address(Route::Direct));
     let request = fixture.request(fixture.params.clone());
     assert!(destination(&request).burn_destination.is_none());
-    assert_signed(fixture, request).await;
+    assert_rejected(fixture, request, "no burn_destination").await;
 }
 
 #[tokio::test]
@@ -330,39 +329,6 @@ async fn grpc_layerzero_burn_preserves_the_original_recipient_bytes() {
     padded.extend_from_slice(&PAYEE);
     assert_eq!(destination.lz_release.as_ref().unwrap().recipient, padded);
     assert_signed(fixture, request).await;
-}
-
-#[tokio::test]
-async fn grpc_legacy_burn_rejects_a_destination_record() {
-    let fixture = Arc::new(Fixture::v0(Route::Direct));
-    let mut request = fixture.request(fixture.params.clone());
-    assert_signed(fixture.clone(), request.clone()).await;
-    destination_mut(&mut request).burn_destination = Some(BurnDestination {
-        version: 1,
-        destination_chain_id: CHAIN_ID,
-        dst_eid: 0,
-        recipient: PAYEE.to_vec(),
-    });
-    assert_rejected(fixture, request, "burn_destination sent for a V0 burn").await;
-}
-
-#[tokio::test]
-async fn grpc_legacy_burn_rejects_the_layerzero_route() {
-    let mut fixture = Fixture::v0(Route::LayerZero);
-    // Keep the LayerZero payload admissible so the burn's direct-only rule rejects it.
-    let layerzero_request = fixture.request(fixture.params.clone());
-    fixture.route = Route::Direct;
-    let mut direct_params = fixture.params.clone();
-    direct_params.destinationChainId = U256::from(CHAIN_ID);
-    let direct_request = fixture.request(direct_params);
-    let fixture = Arc::new(fixture);
-    assert_signed(fixture.clone(), direct_request).await;
-    assert_rejected(
-        fixture,
-        layerzero_request,
-        "dstEid mismatch: burn names None, calldata sends to Some(30109)",
-    )
-    .await;
 }
 
 #[tokio::test]
