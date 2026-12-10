@@ -294,7 +294,8 @@ pub fn assert_chain_not_stale(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Pin {
     hash: [u8; 32],
-    /// Confirmations the check required. `1` pins presence only.
+    /// Confirmations the check required. [`ChainPins::PRESENCE`] pins
+    /// presence only.
     depth: u32,
 }
 
@@ -317,6 +318,10 @@ pub struct ChainPins {
 }
 
 impl ChainPins {
+    /// The depth of a pin on a block whose check needed it present, not
+    /// deep. The re-check counts no confirmations for it.
+    pub const PRESENCE: u32 = 0;
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -379,12 +384,7 @@ impl ChainPins {
                     )));
                 }
             }
-            // The checkpoint has no stored header; it counts as one confirmation.
-            let depth = if height == chain.checkpoint().height {
-                1 + chain.confirmations(height + 1, pin.depth.saturating_sub(1))
-            } else {
-                chain.confirmations(height, pin.depth)
-            };
+            let depth = chain.confirmations(height, pin.depth);
             if depth < pin.depth {
                 return Err(EnclaveError::Spv(format!(
                     "chain reorg after validation: height {height} had at least {} confirmations \

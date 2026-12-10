@@ -818,8 +818,8 @@ fn a_mint_entry_keeps_the_ttl_it_was_recorded_with() {
     ));
     assert!(guard.check_at(&nonce(1), t0 + image_ttl).is_ok());
 
-    // Nonce 2 expired behind the live nonce 1, so a new record replaces it,
-    // and its old queue slot does not remove the new record.
+    // Nonce 2 expired before the older nonce 1, so a new record of it is
+    // admitted, and nonce 1 expiring later does not remove it.
     let late = t0 + image_ttl - Duration::from_secs(100);
     guard.check_and_record_at(nonce(2), late).unwrap();
     guard.check_and_record_at(nonce(3), t0 + image_ttl).unwrap();
@@ -834,6 +834,34 @@ fn a_mint_entry_keeps_the_ttl_it_was_recorded_with() {
         guard.check_and_record_at(nonce(i), t0 + image_ttl).unwrap();
     }
     assert_eq!(guard.seen_count(), 1_024);
+}
+
+/// After a lower TTL, the newer entries expire first. A full guard drops them,
+/// not an older deposit still inside the TTL it was recorded with.
+#[test]
+fn a_full_mint_guard_drops_expired_entries_before_an_older_live_one() {
+    use crate::limits::change_for_test;
+
+    let guard = NonceReplayGuard::for_mint_operations();
+    let t0 = Instant::now();
+    guard.check_and_record_at(nonce(0), t0).unwrap();
+
+    change_for_test(|l| {
+        l.mint_replay_max_entries = 1_024;
+        l.mint_replay_ttl_secs = 300;
+    });
+    for i in 1..1_024 {
+        guard.check_and_record_at(nonce(i), t0).unwrap();
+    }
+    assert_eq!(guard.seen_count(), 1_024);
+
+    let later = t0 + Duration::from_secs(300);
+    guard.check_and_record_at(nonce(5_000), later).unwrap();
+    assert!(matches!(
+        guard.check_at(&nonce(0), later),
+        Err(EnclaveError::NonceReplay)
+    ));
+    assert_eq!(guard.seen_count(), 2);
 }
 
 #[test]

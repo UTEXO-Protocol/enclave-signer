@@ -333,8 +333,8 @@ pub fn verify_btc_relay_agreement(
 
     assert_header_present(chain, &latest, "latest")?;
     // Pin the relay's `latest` header too. A reorg that replaces it removes
-    // the freshness this check proved. The check proved presence: depth 1.
-    pins.pin(chain, latest.height, 1)?;
+    // the freshness this check proved. The check proved presence only.
+    pins.pin(chain, latest.height, ChainPins::PRESENCE)?;
 
     // `latest` must be near the tip. Else it proves only that a block existed,
     // and the relay can be far behind.

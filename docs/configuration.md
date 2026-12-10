@@ -178,7 +178,7 @@ The TLS and ACL settings are in
 | `USE_VSOCK` | `false` | `true` or `1` selects vsock (Linux only). |
 | `ENCLAVE_VSOCK_CID` | `16` | Enclave CID. With `USE_VSOCK`, a set value that is not a number stops the parent at start. |
 | `ENCLAVE_VSOCK_PORT` | `5000` | Enclave vsock port. With `USE_VSOCK`, a set value that is not a number stops the parent at start. |
-| `SIGNED_RESPONSE_TTL_SECS` | `3600` | How long the parent keeps the reply of an EVM -> RGB sign and answers a retry of the same request from it. Keep it at or above the enclave's `mint_replay_ttl_secs`. The parent logs a warning when it is below the value in force. With `0`, no retry gets a kept reply. |
+| `SIGNED_RESPONSE_TTL_SECS` | `3600` | How long the parent keeps the reply of an EVM -> RGB sign and answers a retry of the same request from it. Keep it at or above the enclave's `mint_replay_ttl_secs`. After the enclave lowers that value, keep it at or above the previous value for that many seconds ([runtime-limits.md](runtime-limits.md#the-mint-replay-guard)). The parent logs a warning when it is below the value in force. With `0`, no retry gets a kept reply. |
 | `SIGNED_RESPONSE_MAX_ENTRIES` | `1024` | Count limit of kept replies. `0` still keeps one reply. |
 | `SIGNED_RESPONSE_MAX_BYTES` | `16777216` | Byte limit over all kept replies. The parent does not keep a larger reply. `0` keeps none. |
 | `HEADER_ELECTRUM_URL` | unset | `ssl://host:port` (WebPKI roots, host name checked, so no private or self-signed certificate), or `tcp://` to a loopback IP. The header sync of the parent reads Bitcoin headers here. Unset or malformed: the parent still serves, and `header_sync.state` is `unconfigured`. The deploy passes it through. |

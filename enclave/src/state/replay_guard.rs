@@ -4,7 +4,7 @@
 //! cannot block cloning permanently. Both are in-memory and per instance.
 //! They are defense in depth, not the durable record.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -18,7 +18,8 @@ pub(super) const DEFAULT_NONCE_MAX: usize = 10_000;
 
 /// In-memory nonce set for one enclave.
 /// It refuses duplicate nonces. A restart clears the set.
-/// Entries expire after the TTL. When the set is full, the oldest entry goes.
+/// Entries expire after the TTL. When the set is full, the entry closest to
+/// expiry goes.
 /// A replay still needs valid attestation, PCRs, key binding, and HMAC.
 /// The HMAC binds the request to the same recipient key and donor.
 /// Persistent or shared replay protection needs a separate policy decision.
@@ -52,35 +53,37 @@ impl Bounds {
     }
 }
 
-/// Membership map plus an insertion-ordered queue for TTL and capacity eviction.
-/// A generation identifies the owner of each entry. Thus a stale rollback or
-/// queue slot cannot remove a replacement reservation.
+/// Membership map plus the same entries by expiry, for TTL and capacity
+/// eviction. A generation identifies the owner of each entry. Thus a stale
+/// rollback cannot remove a replacement reservation.
 struct GuardState {
     seen: HashMap<[u8; 32], Entry>,
     next_generation: u64,
-    order: VecDeque<(u64, [u8; 32])>,
+    by_expiry: BTreeMap<(Instant, u64), [u8; 32]>,
 }
 
-/// One recorded key: its owner and the TTL in force when it was recorded.
+/// One recorded key: its owner, and its expiry by the TTL in force when it was
+/// recorded.
 #[derive(Clone, Copy)]
 struct Entry {
     generation: u64,
-    recorded_at: Instant,
-    ttl: Duration,
-}
-
-impl Entry {
-    fn live_at(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.recorded_at) < self.ttl
-    }
+    expires: Instant,
 }
 
 impl GuardState {
-    /// True when a queue slot belongs to the entry stored for its key.
-    fn owns(&self, (generation, key): &(u64, [u8; 32])) -> bool {
-        self.seen
-            .get(key)
-            .is_some_and(|e| e.generation == *generation)
+    /// Remove the entry closest to expiry. False when the guard is empty.
+    fn evict_first(&mut self) -> bool {
+        let Some((_, key)) = self.by_expiry.pop_first() else {
+            return false;
+        };
+        self.seen.remove(&key);
+        true
+    }
+
+    fn first_expired_at(&self, now: Instant) -> bool {
+        self.by_expiry
+            .first_key_value()
+            .is_some_and(|(&(expires, _), _)| expires <= now)
     }
 }
 
@@ -105,7 +108,7 @@ impl NonceReplayGuard {
             inner: Mutex::new(GuardState {
                 seen: HashMap::new(),
                 next_generation: 0,
-                order: VecDeque::new(),
+                by_expiry: BTreeMap::new(),
             }),
             bounds,
         }
@@ -122,7 +125,7 @@ impl NonceReplayGuard {
             .inner
             .lock()
             .map_err(|e| EnclaveError::Internal(format!("replay guard poisoned: {e}")))?;
-        if g.seen.get(nonce).is_some_and(|e| e.live_at(now)) {
+        if g.seen.get(nonce).is_some_and(|e| now < e.expires) {
             return Err(EnclaveError::NonceReplay);
         }
         Ok(())
@@ -137,55 +140,35 @@ impl NonceReplayGuard {
             .lock()
             .map_err(|e| EnclaveError::Internal(format!("replay guard poisoned: {}", e)))?;
 
-        // Evict expired entries and stale slots from the oldest end. An entry
-        // recorded under a longer TTL keeps the later entries behind it, live
-        // or not, until it expires.
-        while let Some(&slot) = g.order.front() {
-            let owned = g.owns(&slot);
-            if owned && g.seen[&slot.1].live_at(now) {
-                break;
-            }
-            g.order.pop_front();
-            if owned {
-                g.seen.remove(&slot.1);
-            }
+        // Evict every expired entry, whatever TTL it was recorded with.
+        while g.first_expired_at(now) {
+            g.evict_first();
         }
 
-        match g.seen.get(&nonce) {
-            Some(e) if e.live_at(now) => return Err(EnclaveError::NonceReplay),
-            // Expired behind a live entry: the new record replaces it.
-            Some(_) => {
-                g.seen.remove(&nonce);
-            }
-            None => {}
+        if g.seen.contains_key(&nonce) {
+            return Err(EnclaveError::NonceReplay);
         }
 
+        let expires = now.checked_add(ttl).ok_or_else(|| {
+            EnclaveError::Internal("replay guard expiry is past the clock range".into())
+        })?;
         let generation = g.next_generation;
         g.next_generation = generation.checked_add(1).ok_or_else(|| {
             EnclaveError::Internal("replay reservation generation exhausted".into())
         })?;
 
-        // Capacity limit: evict the oldest slots so a burst cannot block cloning.
-        while g.order.len() >= max {
-            match g.order.pop_front() {
-                Some(slot) => {
-                    if g.owns(&slot) {
-                        g.seen.remove(&slot.1);
-                    }
-                }
-                None => break,
-            }
-        }
+        // Capacity limit: evict the entries closest to expiry, so a burst
+        // cannot block cloning.
+        while g.seen.len() >= max && g.evict_first() {}
 
         g.seen.insert(
             nonce,
             Entry {
                 generation,
-                recorded_at: now,
-                ttl,
+                expires,
             },
         );
-        g.order.push_back((generation, nonce));
+        g.by_expiry.insert((expires, generation), nonce);
         Ok(generation)
     }
 
@@ -217,14 +200,10 @@ impl NonceReplayGuard {
     /// Rollback must not fail, so it recovers a poisoned lock.
     fn remove(&self, nonce: &[u8; 32], generation: u64) {
         let mut g = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if g.owns(&(generation, *nonce)) {
-            g.seen.remove(nonce);
-            if let Some(pos) = g
-                .order
-                .iter()
-                .position(|&slot| slot == (generation, *nonce))
-            {
-                g.order.remove(pos);
+        if let Some(entry) = g.seen.get(nonce).copied() {
+            if entry.generation == generation {
+                g.seen.remove(nonce);
+                g.by_expiry.remove(&(entry.expires, generation));
             }
         }
     }
