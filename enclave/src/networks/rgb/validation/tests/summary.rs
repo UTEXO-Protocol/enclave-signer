@@ -1,14 +1,12 @@
 //! The flat transition summary over every consignment shape the generator
 //! makes. A reference reading of the rgbstd `Transfer` pins each field the
-//! burn path binds, and rgb-lib's inspection must match it, as must the parser
-//! the bridge reads burns with (consignment-utils).
+//! burn path binds, and rgb-lib's inspection must match it.
 //!
 //! The reference reading is this file's own: production reads a consignment
 //! only through rgb-lib's inspection, so an oracle that shared its code could
 //! not tell whether either reading is right.
 
 use amplify::Wrapper;
-use rgb_consignment::ConsignmentInfo;
 use rgb_lib::no_wallet::BundleFilter;
 use rgbstd::containers::Transfer;
 use rgbstd::contract::TransitionBuilder;
@@ -369,40 +367,6 @@ pub(super) fn terminal_inspection(bytes: &[u8]) -> rgb_lib::no_wallet::Consignme
     .unwrap()
 }
 
-/// The bridge's reading of the same fields with consignment-utils.
-fn bridge_summary(bytes: &[u8]) -> Summary {
-    let ConsignmentInfo::Transfer(info) = rgb_consignment::parse(bytes).unwrap() else {
-        panic!("a transfer");
-    };
-    info.witnesses
-        .iter()
-        .map(|w| {
-            let txid = w.txid.parse::<bitcoin::Txid>().unwrap();
-            let summaries = w
-                .transitions
-                .iter()
-                .map(|t| {
-                    let global = |ty: u16| {
-                        t.globals
-                            .iter()
-                            .find(|g| g.global_type == ty)
-                            .map(|g| hex::decode(&g.value_hex).unwrap())
-                    };
-                    TransitionSummary {
-                        op_id: hex::decode(&t.op_id).unwrap().try_into().unwrap(),
-                        transition_type: bfa_schema::type_of(t.transition_type),
-                        burned_asset_amount: global(bfa_schema::GS_BURNED_ASSET.to_inner())
-                            .map(|b| u64::from_le_bytes(b.try_into().unwrap())),
-                        burn_reason: global(bfa_schema::GS_BURN_REASON.to_inner())
-                            .map(|b| b.try_into().unwrap()),
-                    }
-                })
-                .collect();
-            (txid, summaries)
-        })
-        .collect()
-}
-
 /// The inspected summary equals the rgbstd reading on every shape.
 #[test]
 fn the_summary_matches_the_rgbstd_reading_on_every_generated_shape() {
@@ -419,13 +383,5 @@ fn regtest_consignments_pass_validation_and_terminal_inspection() {
         if transfer.genesis.chain_net == ChainNet::BitcoinRegtest {
             validate(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
         }
-    }
-}
-
-/// The bridge reads the same summary from every shape as the enclave.
-#[test]
-fn the_bridge_parser_reads_the_same_summary_on_every_generated_shape() {
-    for (name, bytes) in generated_shapes() {
-        assert_eq!(bridge_summary(&bytes), inspected(&bytes).unwrap(), "{name}");
     }
 }

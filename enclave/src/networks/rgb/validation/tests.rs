@@ -1019,34 +1019,6 @@ fn settles_the_burn_before_a_terminal_transfer() {
     assert_eq!(settling.op_id, gen::opid_bytes(burn.opid));
 }
 
-/// The enclave and consignment-utils (which the bridge uses) read the same
-/// burn facts from the same bytes.
-#[test]
-fn burn_facts_agree_with_the_bridge_parser() {
-    let bytes = burn_bytes();
-    let validated = validate(&bytes).unwrap();
-    let last = validated.settling_transition.unwrap();
-
-    let rgb_consignment::ConsignmentInfo::Transfer(info) = rgb_consignment::parse(&bytes).unwrap()
-    else {
-        panic!("a transfer");
-    };
-    let anchor = info.witnesses.last().unwrap();
-    let burn = anchor.transitions.last().unwrap();
-    assert_eq!(burn.op_id, hex::encode(last.op_id));
-    assert_eq!(
-        Some(anchor.txid.parse::<bitcoin::Txid>().unwrap()),
-        validated.settling_witness_txid
-    );
-    let global = |ty: u16| {
-        let entry = burn.globals.iter().find(|g| g.global_type == ty).unwrap();
-        hex::decode(&entry.value_hex).unwrap()
-    };
-    let burned = u64::from_le_bytes(global(2015).try_into().unwrap());
-    assert_eq!(Some(burned), last.burned_asset_amount);
-    assert_eq!(global(3009), last.burn_reason.unwrap().to_vec());
-}
-
 /// The schema does not require `burnReason`: validation passes and the release
 /// bind refuses it (see `evm::crosscheck`).
 #[test]

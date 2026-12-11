@@ -4677,19 +4677,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rgb-consignment"
-version = "0.1.0"
-source = "git+https://github.com/UTEXO-Protocol/consignment-utils.git?rev=0e10006d4d2337f1fd8e65db8d0b8335e1c3e5c8#0e10006d4d2337f1fd8e65db8d0b8335e1c3e5c8"
-dependencies = [
- "amplify",
- "rgb-ops",
- "rgb-strict-types",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "rgb-invoicing"
 version = "0.11.2-rc.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6153,7 +6140,6 @@ dependencies = [
  "pkcs1 0.7.5",
  "prost",
  "rand 0.10.3",
- "rgb-consignment",
  "rgb-lib",
  "rgb-ops",
  "rgb-psbt-utils",
