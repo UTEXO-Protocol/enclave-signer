@@ -53,7 +53,7 @@ pub(super) fn transition_summary_of(
 
 /// The summary of the bundles `filter` selects in the file at `path`, without
 /// validation, for the tests that compare each bundle with their own reading
-/// of the rgbstd types and of the bridge's parser. Production reads the
+/// of the rgbstd types. Production reads the
 /// inspection of [`INSPECTED_BUNDLES`] that validation reports.
 #[cfg(test)]
 pub(super) fn summary_of_file(

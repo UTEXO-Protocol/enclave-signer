@@ -208,6 +208,3 @@ rgb-strict-encoding = "=1.0.7"
 # The generator commits its PSBTs with psbtu's `rgb_commit` and strips their
 # RGB keys, as rgb-lib does.
 rgb-psbt-utils = { version = "=0.11.2-rc.3", default-features = false }
-# The parser the bridge and fsn read burns with. The parity tests compare the
-# enclave's summary with it.
-rgb-consignment = { git = "https://github.com/UTEXO-Protocol/consignment-utils.git", rev = "0e10006d4d2337f1fd8e65db8d0b8335e1c3e5c8", default-features = false }
