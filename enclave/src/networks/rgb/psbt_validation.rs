@@ -10,6 +10,9 @@ mod mint;
 mod refill;
 #[cfg(feature = "rgb-validation")]
 pub(crate) use mint::*;
+// The types that a public field of `ValidationContext` holds.
+#[cfg(feature = "rgb-validation")]
+pub use mint::{MintFacts, MintRecipient};
 #[cfg(feature = "rgb-validation")]
 pub(crate) use refill::*;
 

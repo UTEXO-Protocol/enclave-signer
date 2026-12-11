@@ -280,4 +280,4 @@ dev images only (`make build_parent_dev`); a release build with it does not
 compile. The `test-utils` parent feature compiles
 `ParentAdapterService::with_enclave_deadline_secs` for the tests of the
 parent: its dev-dependencies turn it on, and `build/Dockerfile.parent`
-refuses a `CARGO_ARGS` that includes it.
+refuses a `CARGO_ARGS` that includes it or `--all-features`.

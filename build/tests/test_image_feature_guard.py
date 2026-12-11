@@ -3,6 +3,11 @@
 Each recipe has one `RUN case ... esac` step that names `test-utils`. The test
 runs that step with `sh`, as `docker build` does, with the build argument in
 the environment.
+
+`build/Dockerfile.parent` passes `CARGO_ARGS` to `cargo build` as arguments, so
+its step also refuses `--all-features`, which turns `test-utils` on without
+naming it. The enclave recipes pass `ENCLAVE_FEATURES` as the value of
+`--features`, which cannot hold a flag.
 """
 import pathlib
 import re
@@ -20,6 +25,8 @@ RECIPES = [
     ('Dockerfile.parent', 'CARGO_ARGS', '--release', '--release --features test-utils'),
     ('Dockerfile.parent', 'CARGO_ARGS', '--features insecure-dev',
      '--features insecure-dev,test-utils'),
+    ('Dockerfile.parent', 'CARGO_ARGS', '--features vsock', '--all-features'),
+    ('Dockerfile.parent', 'CARGO_ARGS', '--release', '--release --all-features'),
 ]
 
 
