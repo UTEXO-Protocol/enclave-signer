@@ -12,7 +12,6 @@ path = "src/lib.rs"
 ciborium = "0.2"
 p384 = { version = "0.14", features = ["ecdsa", "pem"] }
 x509-cert = { version = "0.3", features = ["pem"] }
-der = { version = "0.8", features = ["alloc"] }
 base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 hex = "0.4"

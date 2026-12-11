@@ -72,6 +72,9 @@ impl CloningSession {
     }
 }
 
+/// The tests print a session in a failed assertion. No other code formats
+/// one, and this form keeps the cloning secret out of the text.
+#[cfg(test)]
 impl std::fmt::Debug for CloningSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CloningSession")

@@ -5,20 +5,20 @@ pub mod burn_destination;
 #[cfg(feature = "rgb-validation")]
 pub mod capped_http;
 #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
-pub mod crosscheck;
+pub(crate) mod crosscheck;
 #[cfg(feature = "rgb-validation")]
 pub mod events;
 #[cfg(rgb_to_evm)]
-pub mod gas_tx;
+pub(crate) mod gas_tx;
 #[cfg(rgb_to_evm)]
-pub mod lz_options;
+pub(crate) mod lz_options;
 #[cfg(feature = "rgb-validation")]
 pub mod reject_list;
 #[cfg(rgb_to_evm)]
 pub mod signing;
 pub mod validation;
 
-pub const HASH_LEN: usize = 32;
+pub(crate) const HASH_LEN: usize = 32;
 
 /// Chain id of the RGB network in the bridge routes (`<evm> <-> 827166`). It is
 /// a protocol constant, so code pins it and PCR0 measures it.
@@ -31,4 +31,4 @@ pub const HASH_LEN: usize = 32;
 pub const RGB_CHAIN_ID: u64 = 827166;
 
 #[cfg(rgb_to_evm)]
-pub const ADDRESS_LEN: usize = 20;
+pub(crate) const ADDRESS_LEN: usize = 20;

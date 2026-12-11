@@ -99,7 +99,7 @@ impl NonceReplayGuard {
     }
 
     /// The guard of the mint signer. The operator sets its limits.
-    pub fn for_mint_operations() -> Self {
+    pub(crate) fn for_mint_operations() -> Self {
         Self::with_bounds(Bounds::MintReplay)
     }
 
@@ -178,7 +178,7 @@ impl NonceReplayGuard {
     /// Reserve before the fallible work. Commit after it succeeds.
     /// A failure between them releases the key, so a legitimate retry can run.
     /// A concurrent duplicate is still refused at reserve time.
-    pub fn reserve(&self, nonce: [u8; 32]) -> Result<ReplayReservation<'_>> {
+    pub(crate) fn reserve(&self, nonce: [u8; 32]) -> Result<ReplayReservation<'_>> {
         self.reserve_at(nonce, Instant::now())
     }
 
@@ -209,7 +209,7 @@ impl NonceReplayGuard {
     }
 
     #[cfg(test)]
-    pub fn seen_count(&self) -> usize {
+    pub(crate) fn seen_count(&self) -> usize {
         self.inner.lock().map(|g| g.seen.len()).unwrap_or(0)
     }
 }
@@ -218,7 +218,7 @@ impl NonceReplayGuard {
 /// nonce, unless [`Self::commit`] was called. A failed operation does not
 /// consume the key.
 #[must_use = "an un-committed reservation rolls back on drop"]
-pub struct ReplayReservation<'a> {
+pub(crate) struct ReplayReservation<'a> {
     guard: &'a NonceReplayGuard,
     nonce: [u8; 32],
     generation: u64,

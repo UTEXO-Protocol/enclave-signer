@@ -42,7 +42,7 @@ pub fn validator_child() -> Option<i32> {
 /// Install the tracing subscriber of a validator child: the filter of
 /// [`init_tracing`], written to stderr, as the child's stdout goes nowhere.
 #[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
-pub fn init_child_tracing() {
+pub(crate) fn init_child_tracing() {
     let filter = alloy_http_off(tracing_subscriber::EnvFilter::from_default_env());
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)

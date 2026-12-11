@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// Time a client has to send the first three bytes. A TLS client sends its
 /// ClientHello at once.
-pub const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// True for the header of a TLS handshake record: content type 22, protocol
 /// major version 3. A ClientHello record uses minor version 1 to 3, and TLS

@@ -51,7 +51,7 @@ pub struct Checkpoint {
 /// boundary (`951_552 = 472 x 2016`), so the first boundary above it can find
 /// its epoch start. See [`Checkpoint::assert_retarget_aligned`].
 /// hash (display): 00000000000000000001b472f1922f86148c8286609fb14be39e12b8bd14bb64
-pub const MAINNET_CHECKPOINT: Checkpoint = Checkpoint {
+pub(crate) const MAINNET_CHECKPOINT: Checkpoint = Checkpoint {
     height: 951_552,
     hash: [
         0x64, 0xbb, 0x14, 0xbd, 0xb8, 0x12, 0x9e, 0xe3, 0x4b, 0xb1, 0x9f, 0x60, 0x86, 0x82, 0x8c,
@@ -73,7 +73,7 @@ pub const MAINNET_CHECKPOINT: Checkpoint = Checkpoint {
 /// Public Signet checkpoint: block 320_544 (2026-09-03), on a retarget boundary.
 /// It must stay below the first witness of the stage asset.
 /// hash (display): 000000049b3569afce7d8c61809c26c08a37cd181b8717bdf6648943b8316c31
-pub const SIGNET_CHECKPOINT: Checkpoint = Checkpoint {
+pub(crate) const SIGNET_CHECKPOINT: Checkpoint = Checkpoint {
     height: 320_544,
     hash: [
         0x31, 0x6c, 0x31, 0xb8, 0x43, 0x89, 0x64, 0xf6, 0xbd, 0x17, 0x87, 0x1b, 0x18, 0xcd, 0x37,
@@ -90,7 +90,7 @@ pub const SIGNET_CHECKPOINT: Checkpoint = Checkpoint {
 
 /// UTEXO custom signet checkpoint: block 334_000 (2026-06-02).
 /// hash (display): 000000ac5fccb8a26d3bf859952e164b4fb65190c8f29c8339c6a2c39f3aeb66
-pub const SIGNET_CUSTOM_CHECKPOINT: Checkpoint = Checkpoint {
+pub(crate) const SIGNET_CUSTOM_CHECKPOINT: Checkpoint = Checkpoint {
     height: 334_000,
     hash: [
         0x66, 0xeb, 0x3a, 0x9f, 0xc3, 0xa2, 0xc6, 0x39, 0x83, 0x9c, 0xf2, 0xc8, 0x90, 0x51, 0xb6,
@@ -107,7 +107,7 @@ pub const SIGNET_CUSTOM_CHECKPOINT: Checkpoint = Checkpoint {
 
 /// Testnet3 checkpoint. PLACEHOLDER: testnet3 is not a target environment.
 /// It exists to match the `Network` enum.
-pub const TESTNET3_CHECKPOINT: Checkpoint = Checkpoint {
+pub(crate) const TESTNET3_CHECKPOINT: Checkpoint = Checkpoint {
     height: 0,
     hash: [0u8; 32],
     bits: 0,
@@ -120,7 +120,7 @@ pub const TESTNET3_CHECKPOINT: Checkpoint = Checkpoint {
 /// (`155_232 = 77 x 2016`). Height, hash, bits and time come from a public
 /// explorer; the tests replay the real headers that follow it.
 /// hash (display): 0000000000000002314dc5b90175408b22d2c80dfe99979629b40e572d40345b
-pub const TESTNET4_CHECKPOINT: Checkpoint = Checkpoint {
+pub(crate) const TESTNET4_CHECKPOINT: Checkpoint = Checkpoint {
     height: 155_232,
     hash: [
         0x5b, 0x34, 0x40, 0x2d, 0x57, 0x0e, 0xb4, 0x29, 0x96, 0x97, 0x99, 0xfe, 0x0d, 0xc8, 0xd2,
@@ -138,7 +138,7 @@ pub const TESTNET4_CHECKPOINT: Checkpoint = Checkpoint {
 /// Regtest checkpoint: the regtest genesis block (height 0). Headers start at
 /// height 1 and chain to this hash.
 /// hash (display): 0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206
-pub const REGTEST_CHECKPOINT: Checkpoint = Checkpoint {
+pub(crate) const REGTEST_CHECKPOINT: Checkpoint = Checkpoint {
     height: 0,
     hash: [
         0x06, 0x22, 0x6e, 0x46, 0x11, 0x1a, 0x0b, 0x59, 0xca, 0xaf, 0x12, 0x60, 0x43, 0xeb, 0x5b,

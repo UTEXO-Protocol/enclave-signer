@@ -44,14 +44,14 @@ pub const SPV_MAX_TIP_AGE_SECS: u64 = 2 * 60 * 60;
 /// Bitcoin consensus allows a block `time` up to approx 2 hours ahead of
 /// network-adjusted time. The check accepts that. A larger skew fails, because
 /// `time = far_future` would defeat the staleness check.
-pub const SPV_MAX_TIP_FUTURE_SECS: u64 = 2 * 60 * 60;
+pub(crate) const SPV_MAX_TIP_FUTURE_SECS: u64 = 2 * 60 * 60;
 
 /// Validates the Bitcoin anchoring of the RGB source before signing.
 ///
 /// Takes the validated consignment. Checks chain freshness, and that every block validation placed a witness in is still in the chain
 /// at the required depth.
 #[cfg(rgb_to_evm)]
-pub fn validate_source_chain(
+pub(crate) fn validate_source_chain(
     chain: &HeaderChain,
     validated_consignment: Option<&ValidatedConsignment>,
     now: SystemTime,
@@ -88,7 +88,11 @@ pub fn validate_source_chain(
 /// The header at `height`, if it is `min_confirmations` deep. rgb-lib checks
 /// the SPV proofs of the consignment against the headers this serves.
 #[cfg(rgb_to_evm)]
-pub fn buried_header(chain: &HeaderChain, height: u32, min_confirmations: u32) -> Result<Header> {
+pub(crate) fn buried_header(
+    chain: &HeaderChain,
+    height: u32,
+    min_confirmations: u32,
+) -> Result<Header> {
     let tip = chain.tip_height();
     // The lowest tip that can bury `height`.
     let buried_at = chain.buried_height(height, min_confirmations);
@@ -128,7 +132,7 @@ pub fn buried_header(chain: &HeaderChain, height: u32, min_confirmations: u32) -
 /// began: at or below `safe`, the safe height read then. rgb-lib refuses a
 /// witness above that height, so no header above it is served either.
 #[cfg(rgb_to_evm)]
-pub fn buried_header_within(
+pub(crate) fn buried_header_within(
     chain: &HeaderChain,
     height: u32,
     safe: Option<NonZeroU32>,
@@ -153,7 +157,7 @@ pub fn safe_height(chain: &HeaderChain, min_confirmations: u32) -> Option<NonZer
 /// Confirms, in this view of the chain, the block validation placed a witness
 /// in: the header its SPV proof was checked against, at the required depth.
 #[cfg(rgb_to_evm)]
-pub fn confirm_witness_block(
+pub(crate) fn confirm_witness_block(
     chain: &HeaderChain,
     block: &WitnessBlock,
     min_confirmations: u32,
@@ -177,7 +181,7 @@ pub fn confirm_witness_block(
 /// Chain-freshness part of the signing precondition, with this module's
 /// bounds. Signing calls it before the proof checks. The readiness probe calls
 /// it too, so the two cannot drift apart.
-pub fn assert_chain_fresh(chain: &HeaderChain, now: SystemTime) -> Result<()> {
+pub(crate) fn assert_chain_fresh(chain: &HeaderChain, now: SystemTime) -> Result<()> {
     assert_chain_not_stale(
         chain,
         now,
@@ -192,13 +196,13 @@ pub fn assert_chain_fresh(chain: &HeaderChain, now: SystemTime) -> Result<()> {
 /// random lag a year after the checkpoint (~1,100) plus the 2021 China ban
 /// lag (~1,140), with margin, for a checkpoint under a year old. An image
 /// constant, so a host cannot raise it.
-pub const SPV_MAX_TIP_HEIGHT_LAG_BLOCKS: u32 = 2_500;
+pub(crate) const SPV_MAX_TIP_HEIGHT_LAG_BLOCKS: u32 = 2_500;
 
 /// Refuses a mainnet tip more than [`SPV_MAX_TIP_HEIGHT_LAG_BLOCKS`] below
 /// the predicted height. A host can serve a fork of a stale BtcRelay tip with
 /// fresh timestamps; this catches it once the relay is ~17 days stale, longer
 /// if blocks came faster than every 600 seconds since the checkpoint.
-pub fn assert_tip_height_plausible(chain: &HeaderChain, now: SystemTime) -> Result<()> {
+pub(crate) fn assert_tip_height_plausible(chain: &HeaderChain, now: SystemTime) -> Result<()> {
     if chain.network() != Network::Mainnet {
         return Ok(());
     }
@@ -227,7 +231,7 @@ pub fn assert_tip_height_plausible(chain: &HeaderChain, now: SystemTime) -> Resu
 /// `buried_header` serves no shallower header. A chain one block past the
 /// checkpoint is fresh but cannot confirm anything. A freshness-only probe
 /// would then report ready while every signing request fails.
-pub fn assert_chain_ready(
+pub(crate) fn assert_chain_ready(
     chain: &HeaderChain,
     now: SystemTime,
     min_confirmations: u32,
@@ -252,7 +256,7 @@ pub fn assert_chain_ready(
 ///
 /// Threat model: a host that sends real but old headers makes a valid chain
 /// with an old tip. An old block then looks well confirmed.
-pub fn assert_chain_not_stale(
+pub(crate) fn assert_chain_not_stale(
     chain: &HeaderChain,
     now: SystemTime,
     max_age: Duration,
@@ -360,7 +364,7 @@ impl ChainPins {
     /// Check every pinned block against `chain`: the same hash, and at least
     /// the required depth. Call it under a fresh lock, just before the signing
     /// key is used.
-    pub fn assert_unchanged(&self, chain: &HeaderChain) -> Result<()> {
+    pub(crate) fn assert_unchanged(&self, chain: &HeaderChain) -> Result<()> {
         let pinned = self.lock()?;
 
         for (&height, pin) in pinned.iter() {
@@ -410,7 +414,7 @@ impl ChainPins {
     }
 
     /// Fails on a poisoned lock, so a caller cannot read it as "no pins".
-    pub fn none_pinned(&self) -> Result<bool> {
+    pub(crate) fn none_pinned(&self) -> Result<bool> {
         Ok(self.lock()?.is_empty())
     }
 

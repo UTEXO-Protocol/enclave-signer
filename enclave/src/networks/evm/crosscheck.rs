@@ -23,7 +23,7 @@ use crate::networks::rgb::validation::ValidatedConsignment;
 ///
 /// `ReleaseIdentity` exists only after a successful `fundsOut` or
 /// `lzFundsOut` decode, so no selector check is necessary.
-pub fn validate_funds_out_amount(
+pub(crate) fn validate_funds_out_amount(
     release: &ReleaseIdentity,
     validated: &ValidatedConsignment,
 ) -> Result<()> {
@@ -57,7 +57,7 @@ pub fn validate_funds_out_amount(
 /// The schema does not require `burnReason`, so this is its only guard. The
 /// caller must run [`validate_funds_out_amount`] first. It rejects anything
 /// that is not a burn of exactly the released amount.
-pub fn validate_funds_out_burn_recipient(
+pub(crate) fn validate_funds_out_burn_recipient(
     release: &ReleaseIdentity,
     validated: &ValidatedConsignment,
     record: Option<&BurnDestinationRecord>,
@@ -106,7 +106,7 @@ pub fn validate_funds_out_burn_recipient(
 /// both values and the holder picks them, so nothing else ties the chain that
 /// selects the Bridge's route and commission policy to the endpoint that
 /// receives the send. A direct release has no `dstEid` and needs no pair.
-pub fn validate_lz_route(
+pub(crate) fn validate_lz_route(
     release: &ReleaseIdentity,
     routes: &[crate::config::LzRoute],
 ) -> Result<()> {
@@ -137,7 +137,7 @@ pub fn validate_lz_route(
 /// one validated burn to one id.
 ///
 /// The calldata word must equal the 32 bytes of the OpId.
-pub fn validate_funds_out_source_burn_tx_id(
+pub(crate) fn validate_funds_out_source_burn_tx_id(
     release: &ReleaseIdentity,
     validated: &ValidatedConsignment,
 ) -> Result<()> {
@@ -193,7 +193,7 @@ pub fn validate_funds_out_source_burn_tx_id(
 /// `settlementData`, so replay safety does not rest on this order.
 /// An empty lock set refuses: each signable
 /// asset is bridged, so such a burn settles nothing.
-pub fn validate_funds_out_settlement(
+pub(crate) fn validate_funds_out_settlement(
     release: &ReleaseIdentity,
     locks: &[crate::networks::rgb::validation::VerifiedLock],
 ) -> Result<()> {
@@ -294,7 +294,7 @@ struct ProofBlock {
 /// before the anchor resolution, which reads the chain and confirms the
 /// witness block again. The commitment checks run last, because they sum the work of
 /// each header above the checkpoint.
-pub fn verify_btc_relay_agreement(
+pub(crate) fn verify_btc_relay_agreement(
     release: &ReleaseIdentity,
     validated: &ValidatedConsignment,
     chain: &HeaderChain,

@@ -24,7 +24,7 @@ use crate::proto::EvmSource;
 
 /// `keccak256("fundsOut((address,uint256,uint256,uint256,uint256,string,bytes,bytes,bytes32))")[0..4]`.
 #[cfg(rgb_to_evm)]
-pub const FUNDS_OUT_SELECTOR_DIRECT: [u8; 4] = [0x34, 0x02, 0x76, 0xaa];
+pub(crate) const FUNDS_OUT_SELECTOR_DIRECT: [u8; 4] = [0x34, 0x02, 0x76, 0xaa];
 
 /// `keccak256("lzFundsOut(uint256,uint256,uint256,uint256,string,bytes,bytes,uint32,bytes32,uint256,bytes,bytes32)")[0..4]`.
 ///
@@ -32,21 +32,21 @@ pub const FUNDS_OUT_SELECTOR_DIRECT: [u8; 4] = [0x34, 0x02, 0x76, 0xaa];
 /// params and no struct. The selector identifies this release path in the
 /// allowlist and selects the `TeeLzFundsOut` digest.
 #[cfg(rgb_to_evm)]
-pub const LZ_FUNDS_OUT_SELECTOR: [u8; 4] = lzFundsOutCall::SELECTOR;
+pub(crate) const LZ_FUNDS_OUT_SELECTOR: [u8; 4] = lzFundsOutCall::SELECTOR;
 
 /// The image value of the runtime limit `max_funds_out_call_data_bytes`, for
 /// the tests. It leaves room for the Bridge's 90_000-byte settlement cap
 /// (`MAX_SETTLEMENT_DATA_OUT_LENGTH`) and the other fields. The operator can
 /// change the limit ([`crate::limits`]).
 #[cfg(all(test, rgb_to_evm))]
-pub const MAX_FUNDS_OUT_CALL_DATA_LEN: usize =
+pub(crate) const MAX_FUNDS_OUT_CALL_DATA_LEN: usize =
     crate::limits::Limits::DEFAULTS.max_funds_out_call_data_bytes as usize;
 
 /// Latest `deadline` the enclave signs, in seconds after now. Same value as
 /// `MultisigProxy.MAX_TEE_DEADLINE`, which the contract checks only at
 /// execution. Here it bounds how long each signature stays valid.
 #[cfg(rgb_to_evm)]
-pub const MAX_TEE_DEADLINE_SECS: u64 = 24 * 60 * 60;
+pub(crate) const MAX_TEE_DEADLINE_SECS: u64 = 24 * 60 * 60;
 
 #[cfg(rgb_to_evm)]
 const ALLOWED_SELECTORS: &[[u8; 4]] = &[FUNDS_OUT_SELECTOR_DIRECT, LZ_FUNDS_OUT_SELECTOR];
@@ -101,7 +101,7 @@ sol! {
 /// The destination and route validators own the destination payload and the
 /// cross-network amount check.
 #[cfg(evm_to_rgb)]
-pub fn validate_source(amount: u64, source: &EvmSource) -> Result<RouteProof> {
+pub(crate) fn validate_source(amount: u64, source: &EvmSource) -> Result<RouteProof> {
     if source.tx_hash.len() != TX_HASH_LEN {
         return Err(EnclaveError::CrossCheck(format!(
             "evm_tx_hash must be {TX_HASH_LEN} bytes, got {}",
@@ -202,7 +202,7 @@ const BURN_TYPEHASH_STR: &str = "UtexoBurnId(address bridge,uint256 chainId,addr
 /// is the pinned `TOKEN_CONTRACT`. All eight words are static, so `abi.encode`
 /// is concatenation.
 #[cfg(rgb_to_evm)]
-pub fn expected_burn_id(cfg: &BridgeConfig, release: &ReleaseIdentity) -> U256 {
+pub(crate) fn expected_burn_id(cfg: &BridgeConfig, release: &ReleaseIdentity) -> U256 {
     use sha3::{Digest, Keccak256};
 
     let mut buf = Vec::with_capacity(32 * 8);
@@ -227,7 +227,7 @@ pub fn expected_burn_id(cfg: &BridgeConfig, release: &ReleaseIdentity) -> U256 {
 /// production policy cannot boot without it
 /// ([`crate::policy::ProductionPolicy::check_invariants`]).
 #[cfg(rgb_to_evm)]
-pub fn validate_burn_id(cfg: &BridgeConfig, release: &ReleaseIdentity) -> Result<()> {
+pub(crate) fn validate_burn_id(cfg: &BridgeConfig, release: &ReleaseIdentity) -> Result<()> {
     if cfg.token_contract == [0u8; ADDRESS_LEN] {
         return Ok(());
     }
@@ -254,7 +254,7 @@ pub fn validate_burn_id(cfg: &BridgeConfig, release: &ReleaseIdentity) -> Result
 ///
 /// The sign handler calls it only for an RGB source.
 #[cfg(rgb_to_evm)]
-pub fn validate_rgb_source_identity(source: &ReleaseIdentity) -> Result<()> {
+pub(crate) fn validate_rgb_source_identity(source: &ReleaseIdentity) -> Result<()> {
     if source.source_chain_id != U256::from(RGB_CHAIN_ID) {
         return Err(EnclaveError::CrossCheck(format!(
             "calldata sourceChainId {} != RGB network id {RGB_CHAIN_ID}: the source chain \
@@ -280,7 +280,7 @@ pub fn validate_rgb_source_identity(source: &ReleaseIdentity) -> Result<()> {
 /// source fields against the source network, and `burnId` against the pinned
 /// Bridge, chain id and token.
 #[cfg(rgb_to_evm)]
-pub fn validate_destination(
+pub(crate) fn validate_destination(
     destination: &EvmDestination,
     ctx: &ValidationContext<'_>,
 ) -> Result<(RouteProof, Option<FundsOutParams>, ReleaseIdentity)> {
@@ -484,7 +484,7 @@ fn route_proof_from_params(params: &FundsOutParams) -> Result<RouteProof> {
 /// `recipient` decodes as a tuple, and only the re-encode catches it.
 /// In the validator, the check would depend on caller order.
 #[cfg(rgb_to_evm)]
-pub fn decode_funds_out_params(call_data: &[u8]) -> Result<FundsOutParams> {
+pub(crate) fn decode_funds_out_params(call_data: &[u8]) -> Result<FundsOutParams> {
     let decoded = fundsOutCall::abi_decode_validate(call_data)
         .map_err(|e| EnclaveError::CrossCheck(format!("invalid fundsOut calldata: {e}")))?;
     if decoded.abi_encode() != call_data {
@@ -501,7 +501,7 @@ pub fn decode_funds_out_params(call_data: &[u8]) -> Result<FundsOutParams> {
 /// [`super::signing::lz_funds_out_digest`] also uses it for the
 /// `TeeLzFundsOut` struct hash.
 #[cfg(rgb_to_evm)]
-pub fn decode_lz_funds_out_params(call_data: &[u8]) -> Result<lzFundsOutCall> {
+pub(crate) fn decode_lz_funds_out_params(call_data: &[u8]) -> Result<lzFundsOutCall> {
     let decoded = lzFundsOutCall::abi_decode_validate(call_data)
         .map_err(|e| EnclaveError::CrossCheck(format!("invalid lzFundsOut calldata: {e}")))?;
     if decoded.abi_encode() != call_data {

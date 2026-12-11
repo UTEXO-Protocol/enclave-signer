@@ -6,7 +6,7 @@ use crate::header_source::ElectrumSource;
 
 /// Default handler timeout. It must exceed the image deadline plus the wait
 /// margin of `grpc_server`; a test checks it.
-pub const DEFAULT_GRPC_REQUEST_TIMEOUT_SECS: u64 = 120;
+pub(crate) const DEFAULT_GRPC_REQUEST_TIMEOUT_SECS: u64 = 120;
 
 /// Parent Adapter configuration, populated from environment variables.
 pub struct Config {

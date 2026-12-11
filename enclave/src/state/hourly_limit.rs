@@ -14,7 +14,7 @@ pub const MAX_REFILLS_PER_HOUR: usize = 12;
 
 /// Signed plain-BTC PSBT requests in any sliding `WINDOW`. One request can
 /// sign several inputs; it counts once.
-pub const MAX_BTC_SIGNS_PER_HOUR: usize = 12;
+pub(crate) const MAX_BTC_SIGNS_PER_HOUR: usize = 12;
 
 const WINDOW: Duration = Duration::from_secs(60 * 60);
 
@@ -37,7 +37,7 @@ impl HourlyLimit {
 
     /// Admits one request now, or refuses it once the last `WINDOW` holds
     /// `max`. A refused request does not count.
-    pub fn admit(&self) -> Result<()> {
+    pub(crate) fn admit(&self) -> Result<()> {
         self.admit_at(Instant::now)
     }
 

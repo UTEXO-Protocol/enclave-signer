@@ -19,5 +19,8 @@ mod tests;
 pub use cloning_session::CloningSession;
 pub use enclave::{EnclaveState, ExportQuotaReservation, Phase};
 #[cfg(evm_to_rgb)]
-pub use hourly_limit::{HourlyLimit, MAX_BTC_SIGNS_PER_HOUR, MAX_REFILLS_PER_HOUR};
-pub use replay_guard::{NonceReplayGuard, ReplayReservation};
+pub(crate) use hourly_limit::MAX_BTC_SIGNS_PER_HOUR;
+#[cfg(evm_to_rgb)]
+pub use hourly_limit::{HourlyLimit, MAX_REFILLS_PER_HOUR};
+pub use replay_guard::NonceReplayGuard;
+pub(crate) use replay_guard::ReplayReservation;

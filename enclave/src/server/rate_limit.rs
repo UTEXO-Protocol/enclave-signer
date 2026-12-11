@@ -31,7 +31,7 @@ const RATE_LIMIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60
 impl SubmitRateLimiter {
     /// Add `count` headers now and return the time it read. Returns `Err`
     /// above the window budget.
-    pub fn admit(&self, count: u64) -> Result<SystemTime> {
+    pub(crate) fn admit(&self, count: u64) -> Result<SystemTime> {
         self.admit_at(count, SystemTime::now)
     }
 

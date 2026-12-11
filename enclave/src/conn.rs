@@ -24,12 +24,12 @@ use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 
 /// Max time a single read or write syscall on the request socket may block.
-pub const IO_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const IO_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Socket deadline measured from accept, including time in the worker queue.
 /// It stops no work inside a handler, but the EVM RPC calls of a sign request
 /// and the burn signer's validator child end before it.
-pub const TOTAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
+pub(crate) const TOTAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Time kept before the request deadline to write the response.
 pub const RESPONSE_MARGIN: Duration = Duration::from_secs(2);

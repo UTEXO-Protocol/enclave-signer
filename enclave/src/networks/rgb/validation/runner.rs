@@ -55,7 +55,7 @@ pub struct ChildProgram {
 impl ChildProgram {
     /// This binary with [`CHILD_ARG`]. On Linux the path names the running
     /// image, even after its file is replaced.
-    pub fn this_binary() -> Result<Self> {
+    pub(crate) fn this_binary() -> Result<Self> {
         #[cfg(target_os = "linux")]
         let program = PathBuf::from("/proc/self/exe");
         #[cfg(not(target_os = "linux"))]

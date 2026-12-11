@@ -35,7 +35,7 @@ use crate::proto::SignRightsRefillRequest;
 /// Validates an RGB source. The route amount comes from the consignment,
 /// never from the wire. The checks are in [`super::validation`].
 #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
-pub fn validate_source(
+pub(crate) fn validate_source(
     source: &RgbSource,
     ctx: &ValidationContext<'_>,
 ) -> Result<crate::networks::SourceProof> {
@@ -49,7 +49,7 @@ pub fn validate_source(
 
 /// A build without RGB validation refuses every RGB source.
 #[cfg(all(not(feature = "rgb-validation"), rgb_to_evm))]
-pub fn validate_source(
+pub(crate) fn validate_source(
     _source: &RgbSource,
     _ctx: &ValidationContext<'_>,
 ) -> Result<crate::networks::SourceProof> {
@@ -80,13 +80,13 @@ fn route_proof_from_validated_consignment(
 
 /// Validate fields owned by an RGB destination before route-level validation.
 #[cfg(evm_to_rgb)]
-pub fn validate_destination(destination: &RgbDestination) -> Result<()> {
+pub(crate) fn validate_destination(destination: &RgbDestination) -> Result<()> {
     psbt_validation::validate_psbt_bytes(&destination.psbt_bytes)
 }
 
 /// Without `rgb-validation` no fascia proves the minted units, so an RGB destination is refused.
 #[cfg(all(not(feature = "rgb-validation"), evm_to_rgb))]
-pub fn validate_destination_anchor(
+pub(crate) fn validate_destination_anchor(
     _destination: &RgbDestination,
     _source_amount: u64,
     _source_commission: u64,
@@ -100,7 +100,7 @@ pub fn validate_destination_anchor(
 /// The mint its PSBT and fascia commit, bound to the deposit (F1-F7, M1-M8).
 /// Returns the minted units.
 #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
-pub fn validate_destination_anchor(
+pub(crate) fn validate_destination_anchor(
     destination: &RgbDestination,
     source_amount: u64,
     source_commission: u64,
@@ -181,7 +181,7 @@ fn mint_inputs(psbt: &bitcoin::psbt::Psbt, ctx: &ValidationContext<'_>) -> Resul
 /// A refill from its PSBT and its fascia alone (F2-F6, RR6-RR8), no network.
 /// Returns the new rights' vouts, which the caller proves ours (RR9).
 #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
-pub fn validate_rights_refill(
+pub(crate) fn validate_rights_refill(
     req: &SignRightsRefillRequest,
     psbt: &bitcoin::psbt::Psbt,
     cfg: &BridgeConfig,

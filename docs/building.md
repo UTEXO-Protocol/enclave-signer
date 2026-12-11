@@ -72,7 +72,7 @@ cargo build -p utexo-bridge-enclave --no-default-features --features allow-seed-
 | `allow-seed-import` | - | Mnemonic and raw-seed import. Dev only. |
 | `mock-attestation` | - | Raw-CBOR attestation with zero PCRs. Dev only. Excludes `nsm-attestation`. |
 | `allow-debug-pcrs` | - | Removes the all-zero PCR rejection from the attestation verifier. Dev only. |
-| `test-utils` | - | Test support: `ServerContext::new` with a preset launch, and access to the launch slot. The dev-dependencies of the enclave and the parent turn it on. An image build does not compile it. The Dockerfiles refuse an `ENCLAVE_FEATURES` that includes it. |
+| `test-utils` | - | Test support: `ServerContext::new` with a preset launch, access to the launch slot, the `Default` values of `BridgeConfig` and `EnclaveState`, an `AssetPin` from a contract id, and `EnclaveState::with_seed_source` and `initialize_from_persistence`. The dev-dependencies of the enclave and the parent turn it on. An image build does not compile it. The Dockerfiles refuse an `ENCLAVE_FEATURES` that includes it. |
 
 Compile-time guards in `enclave/src/lib.rs`, each checked in CI:
 
@@ -277,4 +277,7 @@ docker build --secret id=federated_key,src=<absolute-path> \
 the `--secret` argument above. `make build_enclave*` takes no secret. The
 `insecure-dev` parent feature (plaintext gRPC with no client check) is for
 dev images only (`make build_parent_dev`); a release build with it does not
-compile.
+compile. The `test-utils` parent feature compiles
+`ParentAdapterService::with_enclave_deadline_secs` for the tests of the
+parent: its dev-dependencies turn it on, and `build/Dockerfile.parent`
+refuses a `CARGO_ARGS` that includes it or `--all-features`.

@@ -27,7 +27,7 @@ pub(crate) const IMAGE_DEADLINE_SECS: u64 = 90;
 /// True when the gRPC handler timeout outlasts the wait for the enclave. A
 /// handler that times out first drops a reply after the enclave has committed
 /// its replay key.
-pub fn handler_timeout_covers_enclave_wait(handler_secs: u64, deadline_secs: u64) -> bool {
+pub(crate) fn handler_timeout_covers_enclave_wait(handler_secs: u64, deadline_secs: u64) -> bool {
     handler_secs > deadline_secs.saturating_add(ENCLAVE_WAIT_MARGIN_SECS)
 }
 
@@ -284,7 +284,9 @@ impl ParentAdapterService {
         *self.limits.read().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Sets the socket deadline that the parent assumes.
+    /// Test support: sets the socket deadline that the parent assumes. The
+    /// parent reads it from the limits that the enclave reports.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_enclave_deadline_secs(self, secs: u64) -> Self {
         self.deadline_secs.store(secs, Ordering::Relaxed);
         self

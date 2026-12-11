@@ -96,7 +96,7 @@ impl RgbValidator {
 
     /// [`Self::validate_consignment_file`] of `bytes`, through a scratch file.
     #[cfg(test)]
-    pub fn validate_consignment(
+    pub(crate) fn validate_consignment(
         &self,
         bytes: &[u8],
         bind: Option<AnchorBinder<'_>>,

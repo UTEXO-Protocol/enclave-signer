@@ -129,7 +129,7 @@ pub struct AttestedPubkeyResult {
 /// Build the canonical key bundle that the verifier hashes to check
 /// `user_data`. Field order and encoding MUST match
 /// `canonical_pubkey_bundle` in `enclave/src/server/keys.rs`.
-pub fn canonical_bundle(resp: &AttestedPublicKeyResponse) -> Vec<u8> {
+pub(crate) fn canonical_bundle(resp: &AttestedPublicKeyResponse) -> Vec<u8> {
     let chain_id_bytes = resp.chain_id.to_be_bytes();
     let parts: [&[u8]; 10] = [
         &resp.evm_address,
@@ -189,7 +189,7 @@ pub async fn verify_attested_pubkey(
 
 /// The checks of [`verify_attested_pubkey`] after the RPC: document, public
 /// key and policy commitment. Tests call it without a server.
-pub fn verify_attested_response(
+pub(crate) fn verify_attested_response(
     response: AttestedPublicKeyResponse,
     nonce: [u8; 32],
     expected_pcrs: &attestation_verify::ExpectedPcrs,
@@ -301,7 +301,9 @@ fn check_expected_policy(
 
 /// The parent RPC answer for an enclave answer. An enclave without keys
 /// attests its policy only, which proves no key.
-pub fn attested_response(r: GetAttestedPublicKeyResponse) -> Result<AttestedPublicKeyResponse> {
+pub(crate) fn attested_response(
+    r: GetAttestedPublicKeyResponse,
+) -> Result<AttestedPublicKeyResponse> {
     let pk = r
         .public_keys
         .context("the enclave has no key; run init or clone first")?;
@@ -322,7 +324,7 @@ pub fn attested_response(r: GetAttestedPublicKeyResponse) -> Result<AttestedPubl
 }
 
 /// The `format` value of an [`AttestationBundle`].
-pub const BUNDLE_FORMAT: &str = "utexo-signer-attestation/3";
+pub(crate) const BUNDLE_FORMAT: &str = "utexo-signer-attestation/3";
 
 /// One verified attested answer, stored for offline verification.
 /// Bytes are 0x-hex, except the document, which is base64.

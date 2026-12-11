@@ -77,7 +77,7 @@ pub struct SourceProof {
 }
 
 /// Dispatch source-network validation to the owning network module.
-pub fn validate_source(
+pub(crate) fn validate_source(
     amount: u64,
     source: &SourceNetwork,
     ctx: &ValidationContext<'_>,
@@ -122,7 +122,7 @@ pub struct DestinationProof {
 }
 
 /// Dispatch destination-network validation to the owning network module.
-pub fn validate_destination(
+pub(crate) fn validate_destination(
     amount: u64,
     source_commission: u64,
     destination: &DestinationNetwork,
@@ -173,7 +173,7 @@ pub fn validate_destination(
 }
 
 /// Validate that source and destination proofs describe the same route action.
-pub fn validate_route_proofs(
+pub(crate) fn validate_route_proofs(
     source: &SourceNetwork,
     destination: &DestinationNetwork,
     source_proof: &RouteProof,

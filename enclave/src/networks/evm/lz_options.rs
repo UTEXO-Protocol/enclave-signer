@@ -9,7 +9,7 @@
 use crate::error::{EnclaveError, Result};
 
 /// Highest `lzReceive` gas the enclave signs. PCR-attested.
-pub const MAX_LZ_RECEIVE_GAS: u128 = 1_000_000;
+pub(crate) const MAX_LZ_RECEIVE_GAS: u128 = 1_000_000;
 
 /// Options type 3, the only type `OFT.combineOptions` accepts.
 const OPTIONS_TYPE_3: u16 = 3;
@@ -22,7 +22,7 @@ const LZRECEIVE_GAS_LEN: usize = 16;
 
 /// Refuses every `extraOptions` form except empty or one gas-only
 /// executor `lzReceive` option within [`MAX_LZ_RECEIVE_GAS`].
-pub fn validate_extra_options(options: &[u8]) -> Result<()> {
+pub(crate) fn validate_extra_options(options: &[u8]) -> Result<()> {
     if options.is_empty() {
         return Ok(());
     }

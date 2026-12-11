@@ -113,11 +113,11 @@ macro_rules! limits {
 ///
 /// The highest `gasLimit` a limit change can allow: the gas of one block of the
 /// lock chain, so a release that cites the most deposits still fits.
-pub const GAS_TX_GAS_LIMIT_CEILING: u64 = 32_000_000;
+pub(crate) const GAS_TX_GAS_LIMIT_CEILING: u64 = 32_000_000;
 /// The highest fee in wei for each unit of gas a limit change can allow.
-pub const GAS_TX_FEE_PER_GAS_CEILING: u64 = 10_000_000_000;
+pub(crate) const GAS_TX_FEE_PER_GAS_CEILING: u64 = 10_000_000_000;
 /// The highest native value in wei a limit change can allow.
-pub const GAS_TX_VALUE_WEI_CEILING: u64 = 50_000_000_000_000_000;
+pub(crate) const GAS_TX_VALUE_WEI_CEILING: u64 = 50_000_000_000_000_000;
 
 /// The largest EVM JSON-RPC response body the mint signer reads, in bytes
 /// (`networks::evm::capped_http`).
@@ -125,7 +125,7 @@ pub const MAX_EVM_RPC_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// The same for the burn signer: a reject-list page of the image's
 /// `reject_list_page_entries`, or a block of about 3,800 transactions.
-pub const MAX_BURN_RPC_RESPONSE_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_BURN_RPC_RESPONSE_BYTES: usize = 256 * 1024;
 
 /// Heap per byte of an EVM RPC response, above the measured worst case
 /// (`networks::evm::capped_http::tests`).
@@ -341,7 +341,7 @@ impl Limits {
     }
 
     /// The most heap one request can use under these values.
-    pub fn request_bound_bytes(&self) -> u64 {
+    pub(crate) fn request_bound_bytes(&self) -> u64 {
         crate::memory::REQUEST_MEMORY_FACTOR as u64 * self.max_message_bytes + self.elements_bytes()
     }
 
@@ -349,7 +349,7 @@ impl Limits {
     /// A request holds one file at a time: the consignment of a burn, or one
     /// fascia of a mint or refill. So the larger of the two limits sets the
     /// bound, and a frame cannot carry more than itself.
-    pub fn scratch_file_bytes(&self) -> u64 {
+    pub(crate) fn scratch_file_bytes(&self) -> u64 {
         self.max_consignment_bytes
             .max(crate::config::MAX_FASCIA_BYTES as u64)
             .min(self.max_message_bytes)

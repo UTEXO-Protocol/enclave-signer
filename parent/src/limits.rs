@@ -14,7 +14,7 @@ macro_rules! limit_fields {
         }
 
         /// Each limit: its name, and its values in `current` and in `image`.
-        pub fn rows(current: &Limits, image: &Limits) -> Vec<(&'static str, u64, u64)> {
+        pub(crate) fn rows(current: &Limits, image: &Limits) -> Vec<(&'static str, u64, u64)> {
             vec![$((stringify!($name), current.$name, image.$name),)*]
         }
     };

@@ -37,7 +37,7 @@ use crate::error::{EnclaveError, Result};
 
 /// Tells whether `vout` of the tx being signed is an output of this enclave's
 /// Colored account, which is where rgb-lib puts the RGB change of a mint.
-pub type OwnVout<'a> = &'a dyn Fn(&Psbt, u32) -> bool;
+pub(crate) type OwnVout<'a> = &'a dyn Fn(&Psbt, u32) -> bool;
 
 /// The types rgb-lib moves the other allocations of a spent UTXO with, of
 /// those the BFA schema defines. In the pinned contract a burn, a mint or a
@@ -61,7 +61,9 @@ pub struct Committed {
 /// Bitcoin network.
 #[derive(Debug, Clone, Copy)]
 pub struct Pin {
-    /// `RGB_ASSET_ID`, parsed. Bundles are compared as ids, never as strings.
+    /// `RGB_ASSET_ID`, parsed. rgb-lib reports the contract of a bundle as the
+    /// canonical text of its id, so a bundle is compared with the text this
+    /// id displays as.
     pub contract: ContractId,
     /// rgb-lib renders a concealed seal as an invoice recipient id, which
     /// carries this network's prefix. That id is the blinded recipient the
@@ -93,7 +95,7 @@ impl Pin {
 impl Pin {
     /// A regtest image pinned to `contract`, for the tests of the mint paths.
     /// The fixtures build regtest seals.
-    pub fn for_test(contract: ContractId) -> Self {
+    pub(crate) fn for_test(contract: ContractId) -> Self {
         Self {
             contract,
             network: BitcoinNetwork::Regtest,
@@ -122,7 +124,7 @@ fn rgb_lib_network(cfg: &BridgeConfig) -> BitcoinNetwork {
 /// The size bound, `MAX_FASCIA_BYTES`, runs before the bytes reach a scratch
 /// file or rgb-lib. It bounds the bytes, and with them the bundles a fascia
 /// can hold, not the work of the MPC rebuild in [`inspect`].
-pub fn committed_transition(
+pub(crate) fn committed_transition(
     psbt: &Psbt,
     bytes: &[u8],
     field: &str,
@@ -303,7 +305,7 @@ fn is_own_move(
 /// could be the host's, and a seal on another tx could be any UTXO. rgb-lib
 /// reports a revealed seal of the inspected tx under that tx's txid, so a seal
 /// naming any other txid is on another transaction.
-pub fn witness_vout(output: &RgbOutputInfo, txid: bitcoin::Txid, what: &str) -> Result<u32> {
+pub(crate) fn witness_vout(output: &RgbOutputInfo, txid: bitcoin::Txid, what: &str) -> Result<u32> {
     if output.is_concealed {
         return Err(EnclaveError::CrossCheck(format!(
             "{what} is on blinded seal {} - the enclave cannot prove where a blinded seal is",

@@ -44,7 +44,7 @@ use crate::proto::SignBtcRequest;
 /// applies the account scope (see module docs).
 ///
 /// Returns `Ok(())` when authorized, a `CrossCheck` error otherwise.
-pub fn validate_btc_request(
+pub(crate) fn validate_btc_request(
     req: &SignBtcRequest,
     cfg: &BridgeConfig,
     keys: &KeyManager,

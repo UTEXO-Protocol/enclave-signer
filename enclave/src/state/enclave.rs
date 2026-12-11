@@ -147,6 +147,8 @@ impl Drop for ExportQuotaReservation<'_> {
     }
 }
 
+/// Test support: a mainnet state.
+#[cfg(any(test, feature = "test-utils"))]
 impl Default for EnclaveState {
     fn default() -> Self {
         Self::new(Network::Bitcoin)
@@ -268,8 +270,8 @@ impl EnclaveState {
         self.network
     }
 
-    /// Set the persistent seed source before the request listener starts.
-    #[cfg(feature = "kms-persistence")]
+    /// Test support: this state with `source` as its persistent seed source.
+    #[cfg(all(feature = "kms-persistence", any(test, feature = "test-utils")))]
     pub fn with_seed_source(
         mut self,
         source: Box<dyn crate::seed_persistence::SeedSource>,
@@ -280,7 +282,7 @@ impl EnclaveState {
 
     /// Install the seed source once. A second call is refused.
     #[cfg(feature = "kms-persistence")]
-    pub fn set_seed_source(
+    pub(crate) fn set_seed_source(
         &self,
         source: Box<dyn crate::seed_persistence::SeedSource>,
     ) -> Result<()> {
@@ -289,14 +291,17 @@ impl EnclaveState {
             .map_err(|_| EnclaveError::Internal("the seed source is already set".into()))
     }
 
-    /// Activate only after durable persistence and attested recovery succeed.
-    #[cfg(feature = "kms-persistence")]
+    /// Test support: [`Self::initialize_from_persistence_until`] with the
+    /// recovery timeout as the deadline.
+    #[cfg(all(feature = "kms-persistence", any(test, feature = "test-utils")))]
     pub fn initialize_from_persistence(&self) -> Result<()> {
         self.initialize_from_persistence_until(
             Instant::now() + crate::seed_persistence::RECOVERY_TIMEOUT,
         )
     }
 
+    /// Activates the seed only after durable persistence and attested
+    /// recovery succeed.
     /// `deadline` is the absolute request deadline minus response time.
     /// The phase lock is not held during external I/O, so other workers can
     /// refuse initialization or signing immediately.
@@ -363,7 +368,7 @@ impl EnclaveState {
     }
 
     /// True only when the state holds an active `KeyManager`.
-    pub fn is_initialized(&self) -> bool {
+    pub(crate) fn is_initialized(&self) -> bool {
         matches!(self.inner.lock().as_deref(), Ok(Phase::Active(_)))
     }
 
@@ -418,7 +423,7 @@ impl EnclaveState {
     /// Run `f` on the live `CloningSession` while the state lock is held.
     /// Returns `NotReady` if the phase is not `Cloning`.
     #[cfg(test)]
-    pub fn with_cloning_session<T>(
+    pub(crate) fn with_cloning_session<T>(
         &self,
         f: impl FnOnce(&CloningSession) -> Result<T>,
     ) -> Result<T> {
@@ -533,7 +538,7 @@ impl EnclaveState {
     /// Run `f` on the active `KeyManager`, or return `KeyNotInitialized`.
     /// For validators that need the derivation, such as the plain-BTC output
     /// ownership proof ([`crate::networks::rgb::btc_ownership`]).
-    pub fn with_keys<T>(&self, f: impl FnOnce(&KeyManager) -> Result<T>) -> Result<T> {
+    pub(crate) fn with_keys<T>(&self, f: impl FnOnce(&KeyManager) -> Result<T>) -> Result<T> {
         self.with_active(f)
     }
 

@@ -19,17 +19,17 @@ use crate::keys::{AccountType, KeyManager};
 
 /// Most fee inputs a refill may spend beside its right (RR0). Each input can
 /// destroy the state it carries (`docs/mint-flow.md`, section 8).
-pub const MAX_REFILL_FEE_INPUTS: usize = 1;
+pub(crate) const MAX_REFILL_FEE_INPUTS: usize = 1;
 
 /// Fewest rights a refill makes (RR8): more than the one it closes.
-pub const MIN_REFILL_RIGHTS: usize = 2;
+pub(crate) const MIN_REFILL_RIGHTS: usize = 2;
 
 /// Our own cap: rgb-lib sets no limit. RR9, RR12 and RR13 carry the security.
-pub const MAX_REFILL_RIGHTS: usize = 255;
+pub(crate) const MAX_REFILL_RIGHTS: usize = 255;
 
 /// The gate (RR0, RR10, RR12, RR13): PSBT and keys only, so it runs before the
 /// rate limit and the RGB checks.
-pub fn refill_gate(psbt: &Psbt, keys: &KeyManager) -> Result<()> {
+pub(crate) fn refill_gate(psbt: &Psbt, keys: &KeyManager) -> Result<()> {
     assert_refill_input_count(psbt)?;
     let colored = refill_colored_inputs(psbt, keys)?;
     assert_keeps_all_sats(psbt, keys, "rights-refill")?;
@@ -63,7 +63,7 @@ fn refill_colored_inputs(psbt: &Psbt, keys: &KeyManager) -> Result<Vec<usize>> {
 /// RR7 is rgb-lib's: `inspect_fascia` checks every transition of the pinned
 /// asset against the BFA schema, which gives a propagate exactly one
 /// `mintRight` input, `mintRight` assignments only, and no global or metadata.
-pub fn refill_rights(committed: &Committed) -> Result<Vec<u32>> {
+pub(crate) fn refill_rights(committed: &Committed) -> Result<Vec<u32>> {
     let transition = &committed.transition;
     assert_propagate(transition)?;
     assert_refill_rights(&transition.outputs, committed.txid)
@@ -82,7 +82,10 @@ fn assert_propagate(transition: &RgbTransitionInfo) -> Result<()> {
 
 /// RR8: [`MIN_REFILL_RIGHTS`]..=[`MAX_REFILL_RIGHTS`] rights, each revealed on
 /// its own output of the signed tx. Returns their vouts.
-pub fn assert_refill_rights(rights: &[RgbOutputInfo], txid: bitcoin::Txid) -> Result<Vec<u32>> {
+pub(crate) fn assert_refill_rights(
+    rights: &[RgbOutputInfo],
+    txid: bitcoin::Txid,
+) -> Result<Vec<u32>> {
     if !(MIN_REFILL_RIGHTS..=MAX_REFILL_RIGHTS).contains(&rights.len()) {
         return Err(EnclaveError::CrossCheck(format!(
             "rights refill makes {} right(s) - a refill makes {MIN_REFILL_RIGHTS} to \
@@ -106,7 +109,11 @@ pub fn assert_refill_rights(rights: &[RgbOutputInfo], txid: bitcoin::Txid) -> Re
 /// RR9: each new right is on a key-path output the enclave derives on the
 /// Colored account, at child path `[0, i]`, the keychain rgb-lib scans. Else the host
 /// could take the right, or park it where the wallet cannot find it.
-pub fn assert_refill_rights_owned(psbt: &Psbt, vouts: &[u32], keys: &KeyManager) -> Result<()> {
+pub(crate) fn assert_refill_rights_owned(
+    psbt: &Psbt,
+    vouts: &[u32],
+    keys: &KeyManager,
+) -> Result<()> {
     for &vout in vouts {
         let index = vout as usize;
         if !btc_ownership::output_is_self_derived(psbt, index, keys, Some(AccountType::Colored)) {

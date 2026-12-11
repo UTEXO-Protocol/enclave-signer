@@ -19,16 +19,16 @@
 // direction only.
 /// Test vectors only: no signing path reads a number from it.
 #[cfg(all(test, feature = "rgb-validation"))]
-pub mod bfa_schema;
+pub(crate) mod bfa_schema;
 #[cfg(evm_to_rgb)]
-pub mod btc_crosscheck;
+pub(crate) mod btc_crosscheck;
 #[cfg(evm_to_rgb)]
 pub mod btc_ownership;
 #[cfg(feature = "rgb-validation")]
 pub mod flow;
 // The mint signer reads mints and refills from their fascias, with no consignment.
 #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
-pub mod psbt_commit;
+pub(crate) mod psbt_commit;
 #[cfg(evm_to_rgb)]
 mod psbt_fee_size;
 #[cfg(evm_to_rgb)]
@@ -44,10 +44,10 @@ pub mod spv_crosscheck;
 pub mod validation;
 
 #[cfg(evm_to_rgb)]
-pub use route::validate_destination;
+pub(crate) use route::validate_destination;
 #[cfg(evm_to_rgb)]
-pub use route::validate_destination_anchor;
+pub(crate) use route::validate_destination_anchor;
 #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
-pub use route::validate_rights_refill;
+pub(crate) use route::validate_rights_refill;
 #[cfg(rgb_to_evm)]
-pub use route::validate_source;
+pub(crate) use route::validate_source;

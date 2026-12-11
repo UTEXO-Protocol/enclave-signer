@@ -31,14 +31,14 @@ use attestation_verify::{BitcoinNetwork, EvmFinalityTag};
 /// (`memory.rs`) with little room left. A larger image value stops the boot
 /// ([`parse_consignment_limit`]). `SetLimits` checks a runtime value
 /// (`limits.rs`).
-pub const DEFAULT_MAX_CONSIGNMENT_BYTES: usize = 10 * 1024 * 1024;
+pub(crate) const DEFAULT_MAX_CONSIGNMENT_BYTES: usize = 10 * 1024 * 1024;
 
 /// The most bytes a fascia may have. The operator cannot change it: the rules
 /// of the image set how large a valid fascia is. The widest one is a refill of
 /// `MAX_REFILL_RIGHTS` rights, measured at about 60 bytes for each right, and
 /// a mint is under 1 KiB. So the limit leaves about four times that room for
 /// the bundles of other contracts that the tx moves.
-pub const MAX_FASCIA_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_FASCIA_BYTES: usize = 64 * 1024;
 
 /// The most bundles a fascia may hold, one for each contract the tx moves. It
 /// is the most allocations the connector's wallet keeps on one UTXO, so a mint
@@ -57,7 +57,7 @@ pub const MAX_FASCIA_BUNDLES: u32 = 20;
 /// previous transaction into each input. So the size of a plain-BTC PSBT
 /// grows with its inputs and the size of their previous transactions. A PSBT
 /// that spends very many outputs of large transactions must be split.
-pub const MAX_PSBT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_PSBT_BYTES: usize = 1024 * 1024;
 
 /// Refuses `bytes` over `max_psbt_bytes`, the limit in force, before any
 /// parse. `what` names the field in the error.
@@ -81,18 +81,18 @@ fn check_size(what: &str, bytes: &[u8], max: u64) -> crate::error::Result<()> {
 }
 
 /// Env var of [`BridgeConfig::spv_min_confirmations`].
-pub const SPV_MIN_CONFIRMATIONS_ENV: &str = "SPV_MIN_CONFIRMATIONS";
+pub(crate) const SPV_MIN_CONFIRMATIONS_ENV: &str = "SPV_MIN_CONFIRMATIONS";
 /// Default depth of each Bitcoin witness tx before the enclave signs.
 pub const DEFAULT_SPV_MIN_CONFIRMATIONS: u32 = 3;
 
 /// Env var of [`BridgeConfig::mint_witness_sat`].
-pub const MINT_WITNESS_SAT_ENV: &str = "MINT_WITNESS_SAT";
+pub(crate) const MINT_WITNESS_SAT_ENV: &str = "MINT_WITNESS_SAT";
 /// Default sats a witness mint pays to its recipient's output.
 pub const DEFAULT_MINT_WITNESS_SAT: u64 = 1_500;
 /// P2PKH dust, the highest of the scripts a `wvout` invoice can name.
-pub const MIN_MINT_WITNESS_SAT: u64 = 546;
+pub(crate) const MIN_MINT_WITNESS_SAT: u64 = 546;
 /// A typo guard: every witness mint pays `MINT_WITNESS_SAT` of the bridge's sats.
-pub const MAX_MINT_WITNESS_SAT: u64 = 10_000;
+pub(crate) const MAX_MINT_WITNESS_SAT: u64 = 10_000;
 
 /// The `RGB_ASSET_ID` pin, read once at launch.
 ///
@@ -141,7 +141,8 @@ impl std::fmt::Display for AssetPin {
     }
 }
 
-#[cfg(feature = "rgb-validation")]
+/// Test support: the pin of the asset a fixture issued.
+#[cfg(all(feature = "rgb-validation", any(test, feature = "test-utils")))]
 impl From<rgb_lib::ContractId> for AssetPin {
     fn from(contract: rgb_lib::ContractId) -> Self {
         Self {
@@ -253,10 +254,10 @@ pub struct BridgeConfig {
 
 /// Image env var: the AWS accounts a KMS key may live in.
 #[cfg(feature = "kms-persistence")]
-pub const KMS_ALLOWED_ACCOUNTS_ENV: &str = "KMS_ALLOWED_ACCOUNT_IDS";
+pub(crate) const KMS_ALLOWED_ACCOUNTS_ENV: &str = "KMS_ALLOWED_ACCOUNT_IDS";
 
 /// Env var selecting [`BtcRelayMode`].
-pub const BTC_RELAY_MODE_ENV: &str = "BTC_RELAY_MODE";
+pub(crate) const BTC_RELAY_MODE_ENV: &str = "BTC_RELAY_MODE";
 
 fn parse_evm_finality_tag(
     value: std::result::Result<String, std::env::VarError>,
@@ -299,6 +300,9 @@ impl BtcRelayMode {
     }
 }
 
+/// Test support: a config with no pin set, for a fixture to fill in. The
+/// enclave reads its config from the environment (`from_env`).
+#[cfg(any(test, feature = "test-utils"))]
 impl Default for BridgeConfig {
     fn default() -> Self {
         Self {
@@ -429,13 +433,13 @@ impl BridgeConfig {
     /// An empty config uses the dev path, which only a build without
     /// `rgb-validation` starts with. For a partial config, see
     /// [`is_partially_configured`](Self::is_partially_configured).
-    pub fn is_configured(&self) -> bool {
+    pub(crate) fn is_configured(&self) -> bool {
         self.chain_id != 0 && self.bridge_contract != [0u8; 20] && !self.rgb_asset_id.is_empty()
     }
 
     /// True when some, but not all, pin fields are set. Callers fail closed and
     /// do not use the dev path.
-    pub fn is_partially_configured(&self) -> bool {
+    pub(crate) fn is_partially_configured(&self) -> bool {
         let any = self.chain_id != 0
             || self.bridge_contract != [0u8; 20]
             || !self.rgb_asset_id.is_empty();
@@ -447,7 +451,7 @@ impl BridgeConfig {
     ///
     /// [`crate::policy::SecurityPolicy`] attests it as `allow_vanilla_psbt`.
     /// `btc_crosscheck::validate_btc_request` enforces it. The two must agree.
-    pub fn allows_vanilla_btc(&self) -> bool {
+    pub(crate) fn allows_vanilla_btc(&self) -> bool {
         self.btc_max_total_sats != 0
     }
 }
@@ -456,7 +460,9 @@ impl BridgeConfig {
 /// Unset or blank gives an empty list. A malformed entry is an error, so a bad
 /// image does not boot with a partial list.
 #[cfg(feature = "kms-persistence")]
-pub fn parse_kms_allowed_accounts(value: Option<&str>) -> std::result::Result<Vec<String>, String> {
+pub(crate) fn parse_kms_allowed_accounts(
+    value: Option<&str>,
+) -> std::result::Result<Vec<String>, String> {
     let ids: Vec<String> = value
         .unwrap_or_default()
         .split(',')
@@ -555,7 +561,7 @@ fn parse_gas_tx_selectors(value: Option<&str>) -> std::result::Result<Vec<[u8; 4
 /// A value above [`DEFAULT_MAX_CONSIGNMENT_BYTES`] is refused, because at the image
 /// frame the memory model holds only up to that size (`memory.rs`). `SetLimits`
 /// can change it later.
-pub fn parse_consignment_limit(value: Option<&str>) -> std::result::Result<usize, String> {
+pub(crate) fn parse_consignment_limit(value: Option<&str>) -> std::result::Result<usize, String> {
     let Some(raw) = value.filter(|v| !v.is_empty()) else {
         return Ok(DEFAULT_MAX_CONSIGNMENT_BYTES);
     };
@@ -575,7 +581,7 @@ pub fn parse_consignment_limit(value: Option<&str>) -> std::result::Result<usize
 
 /// Parse `SPV_MIN_CONFIRMATIONS`. Unset or empty gives the default. Zero or a
 /// non-number is an error, so a typo cannot lower the depth.
-pub fn parse_spv_min_confirmations(value: Option<&str>) -> std::result::Result<u32, String> {
+pub(crate) fn parse_spv_min_confirmations(value: Option<&str>) -> std::result::Result<u32, String> {
     let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(DEFAULT_SPV_MIN_CONFIRMATIONS);
     };
@@ -590,7 +596,7 @@ pub fn parse_spv_min_confirmations(value: Option<&str>) -> std::result::Result<u
 
 /// Parse `MINT_WITNESS_SAT`. Unset or empty gives the default. A non-number or
 /// a value out of bounds is an error, so a typo cannot change what a mint pays.
-pub fn parse_mint_witness_sat(value: Option<&str>) -> std::result::Result<u64, String> {
+pub(crate) fn parse_mint_witness_sat(value: Option<&str>) -> std::result::Result<u64, String> {
     let Some(raw) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(DEFAULT_MINT_WITNESS_SAT);
     };
@@ -639,7 +645,7 @@ pub const MAX_EVM_RPC_CA_DER_BYTES: usize = 16 * 1024;
 
 /// The most bytes of each string in `SetEndpoints`. It fits the longest AWS
 /// key ARN, and the other strings are shorter.
-pub const MAX_ENDPOINT_STRING_BYTES: usize = 2048;
+pub(crate) const MAX_ENDPOINT_STRING_BYTES: usize = 2048;
 
 /// The TLS pin of the EVM RPC endpoint.
 #[derive(Clone, PartialEq, Eq)]
@@ -716,7 +722,7 @@ pub struct LzRoute {
 }
 
 /// Most LayerZero routes that `SetEndpoints` takes.
-pub const MAX_LZ_ROUTES: usize = 64;
+pub(crate) const MAX_LZ_ROUTES: usize = 64;
 
 /// Checks the LayerZero routes of `SetEndpoints`: at most [`MAX_LZ_ROUTES`], a
 /// chain ID and an EID above 0, and no repeat of either. A repeat would let

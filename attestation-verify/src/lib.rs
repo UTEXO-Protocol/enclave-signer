@@ -769,7 +769,7 @@ IwLz3/Y=
             })
         }
 
-        pub fn sig_structure(&self) -> Result<Vec<u8>> {
+        pub(crate) fn sig_structure(&self) -> Result<Vec<u8>> {
             let structure = ciborium::Value::Array(vec![
                 ciborium::Value::Text("Signature1".into()),
                 ciborium::Value::Bytes(self.protected.clone()),
