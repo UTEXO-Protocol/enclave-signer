@@ -49,12 +49,20 @@ fn start_with_config(config: BridgeConfig) -> (u16, Arc<ServerContext>) {
 fn start_with_build(config: BridgeConfig, build: BuildContext) -> (u16, Arc<ServerContext>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let ctx = Arc::new(ServerContext::awaiting_launch(
+    let mut ctx = ServerContext::awaiting_launch(
         EnclaveState::new(bitcoin::Network::Signet),
         config,
         bootstrap::build_header_chain(Network::Signet),
         build,
-    ));
+    );
+    // The headers of each `SubmitHeaders` go to its validator child: the
+    // enclave binary that cargo built for this test.
+    ctx.validator_program = Some(
+        utexo_bridge_enclave::networks::rgb::validation::ChildProgram::binary(env!(
+            "CARGO_BIN_EXE_utexo-bridge-enclave"
+        )),
+    );
+    let ctx = Arc::new(ctx);
     let server_ctx = Arc::clone(&ctx);
     std::thread::spawn(move || {
         for stream in listener.incoming() {

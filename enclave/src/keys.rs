@@ -335,6 +335,12 @@ impl KeyManager {
         allowed_account: Option<AccountType>,
     ) -> Result<(Vec<u8>, usize)> {
         crate::config::check_psbt_size("psbt_bytes", psbt_bytes)?;
+        // The validator child decodes the PSBT first; a request whose PSBT it
+        // decoded at an earlier step does not send it again.
+        #[cfg(feature = "rgb-validation")]
+        crate::networks::rgb::validation::decode_first(
+            crate::networks::rgb::validation::DecodeInput::Psbt(psbt_bytes),
+        )?;
         let mut psbt = Psbt::deserialize(psbt_bytes)
             .map_err(|e| EnclaveError::Signing(format!("psbt deserialize: {e}")))?;
 

@@ -133,13 +133,25 @@
 //! before its validator child starts and removes it after the child is
 //! reaped.
 //!
-//! Each signer runs rgb-lib in a validator child, at most one for each
-//! worker. Beside the heap of its job, which the request bound counts, a
-//! child takes [`validator_reserve`]: the process with rgb-lib's one-time
-//! state ([`VALIDATOR_BASELINE_BYTES`]), its stack ([`VALIDATOR_STACK_BYTES`])
-//! and its verdict frame, which the enclave reads while the child lives: a
-//! consignment verdict on the burn signer ([`validator_frame_bytes`]), an
-//! inspection on the mint signer ([`INSPECTION_FRAME_BYTES`]).
+//! Each signer runs one validator child for a request that needs one, so at
+//! most one for each worker (`validation::session`). The child runs rgb-lib:
+//! the burn signer's consignment validation or the mint signer's fascia
+//! inspection. It also decodes the request's PSBT, headers and EVM RPC
+//! responses before the enclave does. Beside the heap of its jobs, which the
+//! request bound counts, a child takes [`validator_reserve`]: the process
+//! with rgb-lib's one-time state ([`VALIDATOR_BASELINE_BYTES`]), its stacks
+//! ([`VALIDATOR_STACK_BYTES`], [`DECODE_STACK_BYTES`]) and its largest
+//! frame. That is a consignment verdict on the burn signer
+//! ([`validator_frame_bytes`]), an inspection on the mint signer
+//! ([`INSPECTION_FRAME_BYTES`]), or the input of a decode job
+//! ([`decode_frame_bytes`]).
+//!
+//! The request bound counts each decode of an input once, and the decode in
+//! the child and the decode in the enclave do not overlap. The enclave
+//! decodes an input only after the child's verdict on it, and the child
+//! gives the freed heap of each job back to the kernel before its verdict
+//! (`malloc_trim`). The enclave frees the copy of the input in the frame it
+//! wrote before it decodes the input itself.
 //!
 //! [`check_limits`] counts the heap of each worker at no less than the request
 //! bound of the image frame, and adds one file at the larger of the two limits
@@ -265,6 +277,13 @@ pub const VALIDATOR_BASELINE_BYTES: usize = 48 * 1024 * 1024;
 /// thread's default stack.
 pub(crate) const VALIDATOR_STACK_BYTES: usize = 8 * 1024 * 1024;
 
+/// The stack of the thread on which a validator child decodes an input: half
+/// the stack of a worker thread ([`crate::conn::WORKER_STACK_BYTES`]). The
+/// enclave decodes the same input with the frames of its request already on
+/// the stack of the worker, so the decode in the child leaves the other half
+/// for them.
+pub(crate) const DECODE_STACK_BYTES: usize = crate::conn::WORKER_STACK_BYTES / 2;
+
 /// The part of a validator child's largest frame that does not grow with its
 /// consignment.
 pub(crate) const VALIDATOR_FRAME_FIXED_BYTES: usize = 64 * 1024;
@@ -283,30 +302,74 @@ pub(crate) fn validator_frame_bytes(limits: &Limits) -> u64 {
 /// frame before it allocates it, and the request with it.
 pub(crate) const INSPECTION_FRAME_BYTES: usize = 2 * 1024 * 1024;
 
-/// What a request holds beyond its request bound because rgb-lib runs in a
-/// child; zero for a build without validator children. The burn signer
-/// validates each consignment in a child, and the mint signer inspects each
-/// fascia in one.
+/// The bytes of one header in the frame of a `Decode` job: the header and the
+/// tag and length of its field.
+const HEADER_FIELD_BYTES: u64 = 80 + 2;
+
+/// The largest frame of a `Decode` job of `role` under `limits`: its input
+/// and [`VALIDATOR_FRAME_FIXED_BYTES`]. The input is a PSBT on the mint signer
+/// (`max_psbt_bytes`), the headers of one `SubmitHeaders`
+/// (`max_headers_per_submit` headers), or the body of an EVM RPC response of
+/// the role (`MAX_EVM_RPC_RESPONSE_BYTES` or `MAX_BURN_RPC_RESPONSE_BYTES`; a
+/// combined build takes the larger PSBT and response). A
+/// request frame carried the PSBT and the headers, so neither is longer than
+/// `max_message_bytes`. The child decodes its input in the frame, without a
+/// second copy.
+pub(crate) fn decode_frame_bytes(limits: &Limits, role: SignerRole) -> u64 {
+    let (psbt, evm) = match role {
+        SignerRole::Mint => (
+            limits.max_psbt_bytes,
+            crate::limits::MAX_EVM_RPC_RESPONSE_BYTES as u64,
+        ),
+        SignerRole::Burn => (0, crate::limits::MAX_BURN_RPC_RESPONSE_BYTES as u64),
+        SignerRole::Combined => (
+            limits.max_psbt_bytes,
+            crate::limits::MAX_EVM_RPC_RESPONSE_BYTES
+                .max(crate::limits::MAX_BURN_RPC_RESPONSE_BYTES) as u64,
+        ),
+    };
+    let headers = limits
+        .max_headers_per_submit
+        .saturating_mul(HEADER_FIELD_BYTES);
+    psbt.max(headers)
+        .min(limits.max_message_bytes)
+        .max(evm)
+        .saturating_add(VALIDATOR_FRAME_FIXED_BYTES as u64)
+}
+
+/// What a request holds beyond its request bound because it runs a validator
+/// child; zero for a build without validator children. One child serves a
+/// request (`validation::session`): the burn signer validates the consignment
+/// in it, the mint signer inspects the fascia in it, and both decode their
+/// PSBTs, headers and EVM RPC responses in it first. Its largest frame is a
+/// verdict of a consignment, an inspection or the frame of a `Decode` job.
 pub(crate) fn validator_reserve(limits: &Limits, build: &BuildContext) -> u64 {
     let frame = match (build.rgb_validation, build.signer_role) {
         (true, SignerRole::Burn) => validator_frame_bytes(limits),
         (true, SignerRole::Mint) => INSPECTION_FRAME_BYTES as u64,
         _ => return 0,
     };
-    (VALIDATOR_BASELINE_BYTES + VALIDATOR_STACK_BYTES) as u64 + frame
+    let frame = frame.max(decode_frame_bytes(limits, build.signer_role));
+    (VALIDATOR_BASELINE_BYTES + VALIDATOR_STACK_BYTES + DECODE_STACK_BYTES) as u64 + frame
 }
 
 /// [`validator_reserve`] of a burn signer at the image values.
 const IMAGE_VALIDATOR_RESERVE_BYTES: usize = VALIDATOR_BASELINE_BYTES
     + VALIDATOR_STACK_BYTES
+    + DECODE_STACK_BYTES
     + crate::config::DEFAULT_MAX_CONSIGNMENT_BYTES
     + VALIDATOR_FRAME_FIXED_BYTES;
 
 // The launch margin counts the reserve of a burn signer. The reserve of a mint
-// signer is smaller.
+// signer is smaller: its largest frame at the image values, an EVM RPC
+// response, is shorter than a consignment verdict. The test of the reserve
+// checks the frames of the image values.
 const _: () = assert!(
     INSPECTION_FRAME_BYTES
         <= crate::config::DEFAULT_MAX_CONSIGNMENT_BYTES + VALIDATOR_FRAME_FIXED_BYTES
+);
+const _: () = assert!(
+    crate::limits::MAX_EVM_RPC_RESPONSE_BYTES <= crate::config::DEFAULT_MAX_CONSIGNMENT_BYTES
 );
 
 /// Refuses to start a release build with less usable memory than
@@ -645,8 +708,8 @@ mod tests {
         let mint_reserves =
             WORKER_THREADS * validator_reserve(&image, &release(SignerRole::Mint)) as usize;
         let roles = [
-            (SignerRole::Mint, mint_reserves, "need 3344 MiB"),
-            (SignerRole::Burn, image_reserves(), "need 3377 MiB"),
+            (SignerRole::Mint, mint_reserves, "need 3357 MiB"),
+            (SignerRole::Burn, image_reserves(), "need 3381 MiB"),
         ];
         for (role, reserves, need) in roles {
             let build = release(role);
@@ -782,8 +845,9 @@ mod tests {
     }
 
     /// The launch margin counts the reserve of a burn signer at the image
-    /// values. A mint signer holds a smaller one, for the frame of an
-    /// inspection. A build without validator children has none.
+    /// values. A mint signer holds a smaller one, for the frame of an EVM RPC
+    /// response it decodes first in its child, which is larger than its
+    /// other frames. A build without validator children has none.
     #[test]
     fn validator_reserve_of_the_image_values_is_the_one_the_launch_margin_counts() {
         let image = Limits::DEFAULTS;
@@ -792,11 +856,22 @@ mod tests {
         // The verdict of a consignment at the image limit.
         let frame = image.max_consignment_bytes + VALIDATOR_FRAME_FIXED_BYTES as u64;
         assert_eq!(validator_frame_bytes(&image), frame);
-        let child = (VALIDATOR_BASELINE_BYTES + VALIDATOR_STACK_BYTES) as u64;
+        let child = (VALIDATOR_BASELINE_BYTES + VALIDATOR_STACK_BYTES + DECODE_STACK_BYTES) as u64;
         assert_eq!(reserve, child + frame);
         let mint = validator_reserve(&image, &release(SignerRole::Mint));
-        assert_eq!(mint, child + INSPECTION_FRAME_BYTES as u64);
+        let response = crate::limits::MAX_EVM_RPC_RESPONSE_BYTES as u64;
+        assert_eq!(
+            decode_frame_bytes(&image, SignerRole::Mint),
+            response + VALIDATOR_FRAME_FIXED_BYTES as u64
+        );
+        assert!(response > INSPECTION_FRAME_BYTES as u64);
+        assert!(response > image.max_psbt_bytes);
+        assert!(response > image.max_headers_per_submit * HEADER_FIELD_BYTES);
+        assert_eq!(mint, child + decode_frame_bytes(&image, SignerRole::Mint));
         assert!(mint < reserve);
+        // The burn signer's decode frames, headers at the image limit, are
+        // shorter than its verdict.
+        assert!(decode_frame_bytes(&image, SignerRole::Burn) < frame);
         let unvalidated = |role| BuildContext {
             rgb_validation: false,
             ..release(role)

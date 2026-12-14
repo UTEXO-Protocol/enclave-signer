@@ -155,11 +155,15 @@ refuses the request and changes nothing.
   never more than `max_message_bytes`. A request holds one such file at a time.
   The enclave removes the file when rgb-lib ends, also after a refusal: it
   writes the file before its validator child starts and removes it after it
-  reaps the child. The reserve is the memory of a validator child beside the
-  request heap: its process, its stack, and the verdict frame that the enclave
-  reads (`memory::validator_reserve`). On the burn signer that frame grows
+  reaps the child. The reserve is the memory of the validator child of a
+  request beside the request heap: its process, its two stacks, and its
+  largest frame (`memory::validator_reserve`). That frame is the larger of the
+  verdict frame that the enclave reads and the frame of a decode job
+  (`memory::decode_frame_bytes`). On the burn signer the verdict frame grows
   with `max_consignment_bytes`; on the mint signer it is the inspection frame
-  of the widest fascia, `memory::INSPECTION_FRAME_BYTES`. This check counts one
+  of the widest fascia, `memory::INSPECTION_FRAME_BYTES`. A decode job carries
+  a PSBT of up to `max_psbt_bytes` on the mint signer, the headers of one
+  `SubmitHeaders`, or one EVM RPC response at its size limit. This check counts one
   file at the larger of the two limits and one reserve for each request, and
   the boot check counts them the same way for the values in force at boot. A
   refusal states how many MiB the new limits need. A

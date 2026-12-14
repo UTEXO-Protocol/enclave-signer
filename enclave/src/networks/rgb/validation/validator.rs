@@ -60,12 +60,12 @@ impl RgbValidator {
 
 /// The program of a validator child: this binary.
 #[cfg(all(unix, not(test)))]
-fn child_program() -> Result<ChildProgram> {
+pub(super) fn child_program() -> Result<ChildProgram> {
     ChildProgram::this_binary()
 }
 
 /// The lib entry of this test binary.
 #[cfg(all(unix, test))]
-fn child_program() -> Result<ChildProgram> {
+pub(super) fn child_program() -> Result<ChildProgram> {
     ChildProgram::test_entry(super::child::lib_test_entry())
 }

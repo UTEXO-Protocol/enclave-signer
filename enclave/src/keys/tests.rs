@@ -307,6 +307,27 @@ fn test_sign_taproot_psbt_one_input() {
     assert!(signed_psbt.inputs[0].tap_key_sig.is_some());
 }
 
+/// The validator child of the request decodes the PSBT first. A child that
+/// crashes on it refuses the signing, although the enclave could sign it.
+#[cfg(all(feature = "rgb-validation", target_os = "linux"))]
+#[test]
+fn a_crash_on_the_psbt_refuses_the_signing() {
+    use crate::networks::rgb::validation::{faulty_program, with_request_child};
+    let km = KeyManager::from_seed([0x42u8; 64], Network::Testnet).unwrap();
+    let psbt_bytes = build_test_taproot_psbt(&km);
+    let e = with_request_child(
+        Some(faulty_program("panic")),
+        crate::test_support::far_deadline(),
+        || km.sign_psbt(&psbt_bytes),
+    )
+    .unwrap_err();
+    assert_eq!(e.error_code(), 3, "{e}");
+    assert!(
+        e.to_string().contains("on this PSBT - refusing to sign"),
+        "{e}"
+    );
+}
+
 #[test]
 fn test_sign_taproot_psbt_skip_already_signed() {
     let km = KeyManager::from_seed([0x42u8; 64], Network::Testnet).unwrap();

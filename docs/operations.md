@@ -449,7 +449,9 @@ command. Its exit code 1 means "not ready" or no answer: read the
 A restart removes the keys in memory. systemd restores only the processes.
 A fault of rgb-lib, on the consignment of a burn or the fascia of a mint or
 refill, ends only a validator child, not the enclave process, so it removes
-no key ([tee-spec.md](tee-spec.md#validator-child)).
+no key ([tee-spec.md](tee-spec.md#validator-child)). So does a fault of the
+decoder of a PSBT, a header batch or an EVM RPC response: the child decodes
+each one before the enclave process does.
 
 - A mint signer recovers its seed with `init`, through KMS. It needs the
   verified address pin ([kms-persistence.md](kms-persistence.md)).

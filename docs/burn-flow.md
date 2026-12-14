@@ -151,7 +151,10 @@ check of B2.8 runs after Stage 3. B4.8 and B4.9 run before B4.4. The
 The rgb-lib part of Stage 2 runs in the validator child, a process of the
 burn signer's own binary that holds no key. The burn signer gives each
 resolver answer itself, ends the child before the request deadline and
-checks its verdict ([specification](tee-spec.md#validator-child)).
+checks its verdict ([specification](tee-spec.md#validator-child)). The same
+child first decodes each EVM RPC response of the request, such as a page of
+the reject list, before the enclave decodes it. A crash of that decoder
+refuses the burn with code 3.
 
 - **B2.1** The bytes must be a V1 transfer file. rgb-lib loads it; the
   burn signer does not decode it itself. Its genesis is the one the

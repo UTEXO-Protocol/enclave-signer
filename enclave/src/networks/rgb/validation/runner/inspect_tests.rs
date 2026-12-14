@@ -173,7 +173,10 @@ fn an_inspection_that_cannot_start_is_an_enclave_fault() {
     };
     let err = inspect(&none, &history, &sent, far_deadline()).unwrap_err();
     assert_eq!(err.error_code(), 1, "{err}");
-    assert!(err.to_string().contains("no child program"), "{err}");
+    assert!(
+        err.to_string().contains("no validator child program"),
+        "{err}"
+    );
 }
 
 /// Each end of a child that is not an inspection or a refusal of its own is a
@@ -235,8 +238,10 @@ fn the_child_of_a_small_inspection_peaks_within_the_baseline() {
             job.fascia_path = path.to_str().unwrap().into();
         }
         let kill_at = kill_time(far_deadline())?;
-        let mut running = program.spawn(kill_at)?;
-        let ended = running.until_killed(kill_at, |io| inspection(io, start, kill_at))?;
+        let running = program.spawn(kill_at)?;
+        let cap = crate::memory::INSPECTION_FRAME_BYTES as u64;
+        let ended =
+            running.until_killed(|io| one_verdict(io, start, cap, kill_at, "an inspection"))?;
         let _ = running.finish();
         match ended {
             Ended::Verdict(ipc::Verdict {

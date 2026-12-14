@@ -10,6 +10,10 @@ use tracing_subscriber::util::SubscriberInitExt;
 use utexo_bridge_enclave::config::EvmRpcTls;
 use utexo_bridge_enclave::networks::evm::events::{AlloyEvmClient, EvmReceiptProvider};
 
+#[path = "support/scoped_rpc.rs"]
+mod scoped_rpc;
+use scoped_rpc::Scoped;
+
 #[derive(Clone)]
 struct LogWriter(Arc<Mutex<Vec<u8>>>);
 
@@ -135,7 +139,7 @@ fn rpc_path_reaches_pinned_tls_host_and_errors_hide_credentials() {
             ca_der: hex::decode(include_str!("fixtures/evm_rpc_tls/ca_a.der.hex").trim()).unwrap(),
             path: "/v2/fixture-secret".into(),
         };
-        let client = AlloyEvmClient::with_pinned_tls(&tls).unwrap();
+        let client = Scoped(Box::new(AlloyEvmClient::with_pinned_tls(&tls).unwrap()));
         let result = match method {
             "eth_chainId" => client.get_chain_id().map(|id| assert_eq!(id, 42161)),
             "eth_getTransactionReceipt" => client

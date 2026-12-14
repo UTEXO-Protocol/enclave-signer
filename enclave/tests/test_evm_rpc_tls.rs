@@ -17,18 +17,24 @@ use attestation_verify::EvmFinalityTag;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use utexo_bridge_enclave::config::BridgeConfig;
+use utexo_bridge_enclave::error::EnclaveError;
 use utexo_bridge_enclave::framing;
 use utexo_bridge_enclave::networks::evm::capped_http::EVM_RPC_RESPONSE_CAP;
 #[cfg(evm_to_rgb)]
 use utexo_bridge_enclave::networks::evm::events::verify_funds_in_event;
 use utexo_bridge_enclave::networks::evm::events::{verify_rgb_funds_in, EvmReceiptProvider};
 use utexo_bridge_enclave::networks::rgb::spv::{checkpoint_for, HeaderChain, Network};
+use utexo_bridge_enclave::networks::rgb::validation::{with_request_child, ChildProgram};
 use utexo_bridge_enclave::policy::BuildContext;
 use utexo_bridge_enclave::proto::enclave_request::Request;
 use utexo_bridge_enclave::proto::enclave_response::Response;
 use utexo_bridge_enclave::proto::{EnclaveRequest, EnclaveResponse, SetEndpointsRequest};
 use utexo_bridge_enclave::server::{handle_connection, ServerContext};
 use utexo_bridge_enclave::state::EnclaveState;
+
+#[path = "support/scoped_rpc.rs"]
+mod scoped_rpc;
+use scoped_rpc::Scoped;
 
 sol! {
     event BridgeFundsIn(
@@ -333,8 +339,13 @@ fn answer(
 }
 
 /// The client a launch set installs: TLS to `rpc.test` on `port`, under
-/// `ca_der_hex`.
+/// `ca_der_hex`. Each call runs in a request scope ([`Scoped`]).
 fn pinned_client(port: u16, ca_der_hex: &str) -> Box<dyn EvmReceiptProvider + Send + Sync> {
+    Box::new(Scoped(launched_client(port, ca_der_hex)))
+}
+
+/// The client a launch set installs, with no request scope of its own.
+fn launched_client(port: u16, ca_der_hex: &str) -> Box<dyn EvmReceiptProvider + Send + Sync> {
     // With `vsock`, the set binds a forwarder on the RPC port. Give it a free
     // port.
     #[cfg(feature = "vsock")]
@@ -422,6 +433,31 @@ fn non_default_port_reaches_listener_with_host_header() {
 }
 
 /// The chain id read parses a real node's answer.
+/// The validator child of the request decodes each RPC response before the
+/// enclave does. A child that crashes on the response refuses the call, with
+/// the child's error, although the response is valid.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_that_crashes_on_the_response_refuses_the_call() {
+    let client = launched_client(serve(Some(RPC_TEST), false), CA_A_HEX);
+    // A child that aborts as a panic does, on its first job.
+    let path = std::env::temp_dir().join(format!("crashing-validator-{}", std::process::id()));
+    std::fs::write(&path, "#!/bin/sh\nkill -ABRT $$\n").unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let e = with_request_child(Some(ChildProgram::binary(&path)), deadline, || {
+        client.get_chain_id()
+    })
+    .unwrap_err();
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(e, EnclaveError::CrossCheck(_)), "{e}");
+    let text = e.to_string();
+    assert!(
+        text.contains("EVM RPC response decoding failed: the validator stopped on signal 6"),
+        "{text}"
+    );
+}
+
 #[test]
 fn pinned_client_reads_the_chain_id() {
     let client = pinned_client(serve(Some(RPC_TEST), false), CA_A_HEX);

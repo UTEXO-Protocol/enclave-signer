@@ -34,6 +34,11 @@ pub(crate) const TOTAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// Time kept before the request deadline to write the response.
 pub const RESPONSE_MARGIN: Duration = Duration::from_secs(2);
 
+/// The stack of each worker thread. A validator child decodes an input on a
+/// thread with half of it ([`crate::memory::DECODE_STACK_BYTES`]): the
+/// enclave decodes the same input deeper in the stack of a worker.
+pub const WORKER_STACK_BYTES: usize = 2 * 1024 * 1024;
+
 /// Connection worker threads. The only peer is the parent, so a small pool is
 /// sufficient. One slow request does not block the others.
 pub const WORKER_THREADS: usize = 4;
@@ -76,6 +81,18 @@ impl SocketTimeout for std::os::unix::net::UnixStream {
     }
     fn set_write_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
         closed_peer_is_no_wait(std::os::unix::net::UnixStream::set_write_timeout(self, dur))
+    }
+}
+
+/// A socket that several users share, such as the socket of a validator child
+/// that the jobs of one request use in turn.
+#[cfg(unix)]
+impl SocketTimeout for &std::os::unix::net::UnixStream {
+    fn set_read_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
+        <std::os::unix::net::UnixStream as SocketTimeout>::set_read_timeout(self, dur)
+    }
+    fn set_write_timeout(&self, dur: Option<Duration>) -> io::Result<()> {
+        <std::os::unix::net::UnixStream as SocketTimeout>::set_write_timeout(self, dur)
     }
 }
 

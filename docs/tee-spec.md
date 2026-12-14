@@ -54,7 +54,7 @@ Internet -- orchestrator -- EC2 parent (UNTRUSTED) -- vsock -- Nitro Enclave (TR
 |-------|-------------|-----------------|
 | Nitro hardware and NSM | Isolation, measurement (PCRs), attestation signing, entropy | - |
 | Enclave code (this repository) | Validation, key custody, signing | - (the attestation measures it) |
-| Validator child | The verdict of rgb-lib on one consignment of a burn, or its inspection of one fascia of a mint or refill. It is this code in a new process, with no key or secret. | Any resolver answer: the enclave gives each one. The parts of a verdict or an inspection that the enclave checks again, and every rule the enclave applies to an inspection ([section 3](#validator-child)). |
+| Validator child | The verdict of rgb-lib on one consignment of a burn, or its inspection of one fascia of a mint or refill. It is this code in a new process, with no key or secret. It also decodes each PSBT, header batch and EVM RPC response of the request first; the enclave takes nothing from that decode but its end. | Any resolver answer: the enclave gives each one. The parts of a verdict or an inspection that the enclave checks again, and every rule the enclave applies to an inspection ([section 3](#validator-child)). |
 | Parent, listener, backend | Liveness and delivery of data. On a public-Signet image, also the Bitcoin headers that the parent sends ([known limits](#10-known-limits)). | Every claim in a request. The enclave checks each one. |
 | EVM RPC (pinned host and CA) | Mint signer: receipts, canonical blocks and the selected finality head. Burn signer: only the content of an asset's reject list. | TLS authenticates the endpoint. It does not prove EVM history or the answer of an `eth_call`. |
 | Bitcoin indexer | Nothing. The enclave makes no indexer call. | - |
@@ -146,7 +146,9 @@ version field. Each connection carries one request.
 Each signer runs rgb-lib in a child process: the burn signer its
 consignment validation and inspection, the mint signer its fascia
 inspection. A fault of rgb-lib then ends the child, not the enclave process
-that holds the seed.
+that holds the seed. The same child first decodes the other external bytes
+that the enclave decodes with a third-party decoder: each PSBT, header batch
+and EVM RPC response.
 
 **What runs in the child.** On the burn signer, the rgb-lib part of Stage 2
 of a burn ([burn-flow.md](burn-flow.md)) on one consignment: the strict
@@ -162,21 +164,47 @@ rule on the inspection, run in the enclave process: the close method, the
 one transition that the signer reads, the side transitions, and the mint and
 refill rules after them.
 
+On both signers, a decode job: before the enclave process decodes a PSBT, the
+headers of a `SubmitHeaders` or the body of an EVM RPC response, the child
+runs the decoder that the enclave runs on those bytes next. For a PSBT that is
+`Psbt::deserialize`. For a header it is the consensus decode, the proof of
+work against the header's own target and its work. For an EVM RPC response it
+is the JSON-RPC packet decode, the decode of each result into the alloy type
+that the enclave reads, and the decode of a receipt's deposit logs and of an
+`eth_call` result. The decoders are deterministic, and the child decodes on a
+thread with half the stack of a worker thread (`DECODE_STACK_BYTES`). So when
+the child ends its decode, the enclave's decode of the same bytes ends too.
+The enclave then decodes the bytes itself, and keeps its own result and its
+own error. The decode covers only the code that the child runs: the checks of
+a header against the chain, such as linkage and `nBits`, run in the enclave
+process. The child decodes a PSBT once for a request, although the enclave
+decodes it at several steps. Before the child gets a header batch, the
+enclave refuses a batch over `max_headers_per_submit` and a header that is not
+80 bytes.
+
+These decodes stay in the enclave process: the request frame, the gas
+transaction and its calldata, attestation documents, the replies of the KMS
+broker, and TLS and HTTP.
+
 **How it starts.** For each burn `Sign` that passes Stage 1, the enclave
 writes the consignment to a scratch file. For each mint `Sign` and each
 `SignRightsRefill` that reaches its fascia, the enclave writes the fascia to
-one. Then it starts its own binary again, through `/proc/self/exe`, with
-the one argument `--rgb-validator`
-(`CHILD_ARG`). With exactly this argument, `main` runs one job before any
-boot step. The enclave itself starts with no argument, so the host cannot
-select this mode.
+one. The first job of a request, a validation, an inspection or a decode,
+starts the child of the request: the enclave starts its own binary again,
+through `/proc/self/exe`, with the one argument `--rgb-validator`
+(`CHILD_ARG`). With exactly this argument, `main` serves the jobs of the
+request before any boot step. The enclave itself starts with no argument, so
+the host cannot select this mode.
 
 - The exec gives the child a new address space: it holds no seed, key,
   cloning secret or RPC client.
 - Its environment has only the `RUST_LOG` of the enclave, if set.
 - Its fd 0 is one end of a Unix socket pair. Its stdout is `/dev/null`, and
   its stderr is the console of the enclave.
-- A worker runs at most one child at a time, and reaps it before it replies.
+- A request has at most one child. Each job of the request goes to that
+  child, one at a time. The worker ends and reaps it before it writes the
+  reply. A job that ends without a verdict ends the child, and the next job
+  of the request starts a new one.
 
 **What crosses the boundary.** Frames with the layout of a request frame.
 Their messages are private to this binary (`validation/ipc.rs`); they are
@@ -216,6 +244,16 @@ kind and the text of its error. The enclave reads that frame under
 an inspection that does not decode, a frame that does not decode and a
 frame over the cap break the protocol. The child of each signer refuses the
 job of the other signer.
+
+A decode job has a start frame with the bytes to decode: the PSBT, the
+headers, or the HTTP status, the body and the JSON-RPC methods of an EVM RPC
+response. The child ends it with a verdict that it decoded, whatever its
+decoder returned, and keeps running for the next job. It gives the heap that
+the job freed back to the kernel (`malloc_trim`) before it writes the
+verdict. The enclave reads that frame under `VALIDATOR_FRAME_FIXED_BYTES`.
+On the burn signer, the enclave reads a reject list while the child of the
+request waits for it. A decode of the RPC response then goes to the same
+child: the child decodes it while it waits, and then reads its answer.
 
 **Confinement.** Before it reads its job, the child closes each inherited
 descriptor above fd 2. It sets its OOM score adjustment to the highest
@@ -268,12 +306,14 @@ the child:
 | An inspection that decodes and is of the PSBT's transaction | The rules of the mint signer run on it | - |
 | A refusal of the child | Its error | 3 for a cross-check or SPV error, 1 for another |
 | The kill time | Refused: the job did not end in time | 10 |
-| A crash signal: `SIGABRT`, `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` | Refused: a panic, a failed allocation or a stack overflow on this consignment or fascia | 3 |
+| A decode verdict | The enclave decodes the bytes itself | - |
+| A crash signal: `SIGABRT`, `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` | Refused: a panic, a failed allocation or a stack overflow on this consignment, fascia, PSBT, header batch or EVM RPC response | 3 |
 | A `SIGKILL` that the enclave did not send, from the OOM killer | A fault of the enclave | 1 |
 | Another signal or exit, a broken protocol, a verdict that fails the checks, or a failed start | A fault of the enclave | 1 |
 
-A retry repeats a crash on the same consignment or fascia, so a crash
-refuses it.
+A retry repeats a crash on the same bytes, so a crash refuses them. A crash
+on an EVM RPC response refuses the request, although another response can
+come for the same call.
 As the kernel grants each allocation, an allocation fails only at a size
 that no memory holds. An out-of-memory kill depends on the load at the time.
 A refusal of the child gives the reply that the same error gives in the
@@ -403,14 +443,16 @@ protobuf elements. A parser that can take more has its own size limit. The
 answers of the EVM RPC are outside the model, except a reject list, whose
 entry limit the model counts. The bound covers the enclave process and the
 validator child of the request together: the enclave holds the decoded
-request, and the child the validation of a burn or the inspection of a
-fascia. At boot, before
+request, and the child the validation of a burn, the inspection of a
+fascia, or the decode of a PSBT, header batch or EVM RPC response. The
+decode in the child and the decode in the enclave of the same bytes do not
+overlap: the child gives back the heap of each job before its verdict. At boot, before
 the workers start, the enclave fixes the mmap threshold of glibc
 (`M_MMAP_THRESHOLD`), so glibc unmaps a freed frame and it does not stay
 resident beside the next request. A release build refuses to start when
 glibc refuses the setting. Each child
-also holds a reserve beside that heap: its process, its stack and the
-verdict frame that the enclave reads (`validator_reserve`). A change of
+also holds a reserve beside that heap: its process, its two stacks and its
+largest frame, a verdict or a decode job (`validator_reserve`). A change of
 limits counts one reserve for each worker
 ([runtime-limits.md](runtime-limits.md#rules-for-a-change)). A release build
 refuses to start with less usable memory than the model needs for all its
@@ -646,7 +688,7 @@ prefix.
 | 7 | `GetClone`: seed-export cap reached | `RESOURCE_EXHAUSTED` |
 | 8 | The deposit receipt is above the `safe` or `finalized` head. The caller waits and retries. | `FAILED_PRECONDITION`, with the fixed prefix `evm event pending finality:` |
 | 9 | The header chain has not reached a block that a proof names, or has not buried it at the required depth. The caller waits for the signer's headers and retries. The message ends with `[needs tip N, has tip M]`: the tip height the enclave needs, a lower bound, and the one it has. A block at or below the checkpoint is code 3, since no header comes for it. | `FAILED_PRECONDITION`, with the fixed prefix `bitcoin headers pending:` |
-| 10 | The enclave ended its validator child at the kill time, before the request deadline. The consignment or the fascia got no verdict. The same request can pass later, when the enclave runs fewer validator children at once. A kill time that passes before the child starts, or while the enclave reads a reject list, is code 1; a reject list that the time left cannot read is code 3. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
+| 10 | The enclave ended its validator child at the kill time, before the request deadline. The consignment, the fascia or the bytes of a decode job got no verdict. The same request can pass later, when the enclave runs fewer validator children at once. A kill time that passes before the child starts, or while the enclave reads a reject list, is code 1; a reject list that the time left cannot read is code 3. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
 
 ## 7. Bitcoin header chain (SPV)
 
@@ -832,9 +874,14 @@ deployed.
   An honest burn whose history one validation cannot finish within the
   deadline stays refused until the operator raises
   `total_request_timeout_secs` ([runtime-limits.md](runtime-limits.md)).
-- **Validator child.** The child contains a fault of rgb-lib, not an exploit:
-  it runs as the same user as the enclave process
-  ([validator child](#validator-child)).
+- **Validator child.** The child contains a fault of rgb-lib or of a decoder
+  that it runs first, not an exploit: it runs as the same user as the
+  enclave process ([validator child](#validator-child)). A decode in the
+  child protects the enclave only when its decoder ends the same way on the
+  same bytes in both processes. A fault that depends on the state of the
+  enclave process, such as a fault on a header against the chain, is not
+  covered. The decodes that stay in the enclave process are listed in that
+  section.
 - **Gas transactions.** The gas and fee limits apply to one transaction, not
   to a sum. A gas transaction is not linked to one checked release, and the
   LayerZero fee is not bound to its release. A compromised listener can ask

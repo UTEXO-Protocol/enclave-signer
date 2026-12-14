@@ -530,6 +530,26 @@ fn check_finality_snapshot(
     Ok(())
 }
 
+/// Runs the enclave's decoders of a deposit log on each log of `receipt`
+/// with the `topic0` of `BridgeFundsIn` or `FundsIn`, whatever its emitter
+/// and ids. The enclave decodes only the logs it selects, a subset of these.
+/// A validator child runs it on a receipt before the enclave reads the
+/// receipt (`capped_http::decode_as_enclave`).
+pub(crate) fn decode_deposit_logs(receipt: &ReceiptData) {
+    for log in &receipt.logs {
+        match log.topics.first() {
+            Some(topic0) if topic0 == &*BRIDGE_FUNDS_IN_TOPIC0 => {
+                let _ = decode_bridge_funds_in(log);
+            }
+            // The lockId only selects the log after its decode.
+            Some(topic0) if topic0 == &*FUNDS_IN_TOPIC0 => {
+                let _ = decode_funds_in(log, &[0; 32]);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `FundsIn` topic that holds the indexed lockId (the contract names it `rgbOpId`).
 const FUNDS_IN_LOCK_ID_TOPIC: usize = 2;
 
@@ -898,11 +918,13 @@ impl AlloyEvmClient {
                     ))
                 })
             })?
-            .map_err(|_| {
+            .map_err(|e| {
                 // Transport errors can contain the RPC URL and its API key.
-                EnclaveError::CrossCheck(format!(
-                    "evm-rpc: eth_getBlockByNumber({number:?}) failed"
-                ))
+                rpc_failed(e, |_| {
+                    EnclaveError::CrossCheck(format!(
+                        "evm-rpc: eth_getBlockByNumber({number:?}) failed"
+                    ))
+                })
             })?;
         Ok(block.map(|block| BlockData {
             number: block.header.inner.number,
@@ -938,14 +960,16 @@ impl EvmReceiptProvider for AlloyEvmClient {
             .map_err(|e| {
                 // Transport errors may hold the RPC URL and key; the size
                 // refusal does not.
-                let detail = if super::capped_http::is_too_large(&e) {
-                    super::capped_http::RESPONSE_TOO_LARGE
-                } else {
-                    "RPC error details redacted"
-                };
-                EnclaveError::CrossCheck(format!(
-                    "evm-rpc: eth_getTransactionReceipt failed ({detail})"
-                ))
+                rpc_failed(e, |e| {
+                    let detail = if super::capped_http::is_too_large(&e) {
+                        super::capped_http::RESPONSE_TOO_LARGE
+                    } else {
+                        "RPC error details redacted"
+                    };
+                    EnclaveError::CrossCheck(format!(
+                        "evm-rpc: eth_getTransactionReceipt failed ({detail})"
+                    ))
+                })
             })?;
         receipt.map(map_alloy_receipt).transpose()
     }
@@ -978,10 +1002,12 @@ impl EvmReceiptProvider for AlloyEvmClient {
                     ))
                 })
             })?
-            .map_err(|_| {
-                EnclaveError::CrossCheck(
-                    "evm-rpc: eth_chainId failed (RPC error details redacted)".into(),
-                )
+            .map_err(|e| {
+                rpc_failed(e, |_| {
+                    EnclaveError::CrossCheck(
+                        "evm-rpc: eth_chainId failed (RPC error details redacted)".into(),
+                    )
+                })
             })
     }
 
@@ -1012,13 +1038,26 @@ impl EvmReceiptProvider for AlloyEvmClient {
                     ))
                 })
             })?
-            .map_err(|_| {
-                EnclaveError::CrossCheck(
-                    "evm-rpc: eth_call failed (RPC error details redacted)".into(),
-                )
+            .map_err(|e| {
+                rpc_failed(e, |_| {
+                    EnclaveError::CrossCheck(
+                        "evm-rpc: eth_call failed (RPC error details redacted)".into(),
+                    )
+                })
             })?;
         Ok(out.to_vec())
     }
+}
+
+/// The error of a failed RPC call: the error of the validator child when it
+/// did not decode the response to its end (`capped_http`), or else
+/// `redacted`, which must not quote the transport error. The transport error
+/// can hold the RPC URL and its API key.
+fn rpc_failed(
+    e: alloy::transports::TransportError,
+    redacted: impl FnOnce(alloy::transports::TransportError) -> EnclaveError,
+) -> EnclaveError {
+    super::capped_http::child_error(e).unwrap_or_else(redacted)
 }
 
 /// Maps an alloy receipt into the enclave-local [`ReceiptData`], so no alloy

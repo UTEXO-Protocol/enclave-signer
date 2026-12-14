@@ -11,7 +11,11 @@
 //! the frame than in memory.
 //!
 //! A burn signer sends `Validate` jobs and a mint signer `Inspect` jobs. The
-//! child of each signer refuses the job of the other one.
+//! child of each signer refuses the job of the other one. Both send `Decode`
+//! jobs: external bytes that the child decodes before the enclave does
+//! (`validation::session`). The child takes one job after another until the
+//! enclave closes its end. During a `Validate` job it also takes a `Decode`
+//! job while it waits for an answer.
 
 use std::borrow::Cow;
 
@@ -76,7 +80,7 @@ pub(super) struct Start {
     /// The values in force of the enclave.
     #[prost(message, optional, tag = "1")]
     pub limits: Option<crate::proto::Limits>,
-    #[prost(oneof = "start::Job", tags = "2, 3, 4")]
+    #[prost(oneof = "start::Job", tags = "2, 3, 4, 5")]
     pub job: Option<start::Job>,
 }
 
@@ -93,6 +97,9 @@ pub(super) mod start {
         /// Inspect one fascia file.
         #[prost(message, tag = "4")]
         Inspect(super::Inspect),
+        /// Decode external bytes as the enclave will decode them.
+        #[prost(message, tag = "5")]
+        Decode(super::Decode),
     }
 }
 
@@ -138,6 +145,51 @@ pub(super) struct Inspect {
     /// of this contract against the BFA schema.
     #[prost(string, tag = "4")]
     pub asset_id: String,
+}
+
+/// External bytes for the child to decode with the decoder the enclave runs
+/// on them next. The child reports only that it ended: the enclave decodes
+/// the bytes itself and keeps its own result and error.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(super) struct Decode {
+    #[prost(oneof = "decode::Input", tags = "1, 2, 3")]
+    pub input: Option<decode::Input>,
+}
+
+pub(super) mod decode {
+    /// The bytes and the decoder they go to.
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Input {
+        /// A serialized PSBT (BIP-174).
+        #[prost(bytes = "bytes", tag = "1")]
+        Psbt(prost::bytes::Bytes),
+        /// The headers of a `SubmitHeaders`, 80 bytes each.
+        #[prost(message, tag = "2")]
+        Headers(super::Headers),
+        /// The body of an EVM JSON-RPC response.
+        #[prost(message, tag = "3")]
+        EvmResponse(super::EvmResponse),
+    }
+}
+
+/// The headers of one `SubmitHeaders`, in request order.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(super) struct Headers {
+    #[prost(bytes = "bytes", repeated, tag = "1")]
+    pub raw: Vec<prost::bytes::Bytes>,
+}
+
+/// An EVM JSON-RPC response and the methods of the request it answers.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(super) struct EvmResponse {
+    /// The HTTP status.
+    #[prost(uint32, tag = "1")]
+    pub status: u32,
+    #[prost(bytes = "bytes", tag = "2")]
+    pub body: prost::bytes::Bytes,
+    /// The JSON-RPC method of each request of the packet.
+    #[prost(string, repeated, tag = "3")]
+    pub methods: Vec<String>,
 }
 
 /// The answer to `Anchors`.
@@ -207,10 +259,10 @@ pub(super) struct ListAddress {
     pub address: Bytes,
 }
 
-/// The result of a `Validate` or an `Inspect` job.
+/// The result of a `Validate`, an `Inspect` or a `Decode` job.
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct Verdict {
-    #[prost(oneof = "verdict::Outcome", tags = "1, 2, 4")]
+    #[prost(oneof = "verdict::Outcome", tags = "1, 2, 4, 5")]
     pub outcome: Option<verdict::Outcome>,
     /// `VmHWM` of the child, 0 where unknown. Only logged.
     #[prost(uint64, tag = "3")]
@@ -218,8 +270,8 @@ pub(super) struct Verdict {
 }
 
 pub(super) mod verdict {
-    /// The consignment the child validated, the fascia it inspected, or why
-    /// it did neither.
+    /// The consignment the child validated, the fascia it inspected, the end
+    /// of a decode, or why the job failed.
     #[derive(Clone, PartialEq, prost::Oneof)]
     pub enum Outcome {
         /// Boxed, so that a verdict stays as small as the other frames.
@@ -230,6 +282,10 @@ pub(super) mod verdict {
         /// rgb-lib's `RgbInspection` of the fascia, in JSON.
         #[prost(bytes = "bytes", tag = "4")]
         Inspected(prost::bytes::Bytes),
+        /// The child ran the decoder of a `Decode` job to its end, whatever
+        /// the decoder returned.
+        #[prost(message, tag = "5")]
+        Decoded(super::Empty),
     }
 }
 
@@ -454,15 +510,27 @@ pub(super) fn unpack_entries(answer: Entries) -> Result<RejectListLog, String> {
 }
 
 #[cfg(rgb_to_evm)]
-/// The largest frame the enclave sends a child under `limits`: the answer to
-/// a reject-list read at `max_reject_list_entries`, which can be longer than
-/// a request frame. Each other frame of the enclave fits the fixed part.
+/// The largest frame the enclave sends a child that waits for an answer under
+/// `limits`: the answer to a reject-list read at `max_reject_list_entries`,
+/// which can be longer than a request frame, or a `Decode` job
+/// ([`crate::memory::decode_frame_bytes`]). Each other answer fits the fixed
+/// part.
 pub(super) fn enclave_frame_bytes(limits: &Limits) -> u64 {
     limits
         .max_reject_list_entries
         .saturating_mul(ENTRY_RECORD_BYTES as u64)
         .saturating_add(VALIDATOR_FRAME_FIXED_BYTES as u64)
+        .max(crate::memory::decode_frame_bytes(
+            limits,
+            crate::policy::SignerRole::Burn,
+        ))
 }
+
+/// The cap on a start frame that a child reads. The enclave is its only peer.
+/// It sends no job frame over the largest one of its limits
+/// ([`crate::memory::decode_frame_bytes`]), which a child does not know
+/// before its first job.
+pub(super) const START_FRAME_CAP: u64 = u32::MAX as u64;
 
 #[cfg(rgb_to_evm)]
 /// The records of `N` bytes in `bytes`, or why they do not fit exactly.

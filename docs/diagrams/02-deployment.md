@@ -23,7 +23,7 @@ flowchart TB
             Replay[(NonceReplayGuard — cloning<br/>+ op_replay_guard — bridge ops<br/>each bounded in entries and in time)]
             Fwd["vsock_forwarder<br/>loopback -> vsock, per-port<br/>EVM RPC TLS port / KMS 443<br/>KMS host pinned to loopback in /etc/hosts"]
             RgbVal["RgbValidator<br/>one validator child per request,<br/>burn: answers its resolver questions,<br/>checks its verdict or inspection,<br/>ends it before the request deadline."]
-            RgbChild["Validator child<br/>this binary with --rgb-validator,<br/>only RUST_LOG of the environment, fd 0 a socket pair.<br/>Burn: rgb-lib validate_consignment_with_resolver,<br/>which also inspects the terminal bundles,<br/>burn witnesses by SPV proof.<br/>Mint: rgb-lib inspect_fascia."]
+            RgbChild["Validator child<br/>this binary with --rgb-validator,<br/>only RUST_LOG of the environment, fd 0 a socket pair.<br/>Burn: rgb-lib validate_consignment_with_resolver,<br/>which also inspects the terminal bundles,<br/>burn witnesses by SPV proof.<br/>Mint: rgb-lib inspect_fascia.<br/>Both: decodes each PSBT, header batch<br/>and EVM RPC response first."]
             EvmVer[events.rs verifier<br/>pinned TLS RPC<br/>receipt/head correctness trusted]
             NSM[/dev/nsm — Nitro Security Module/]
         end
@@ -69,6 +69,7 @@ flowchart TB
   [KMS](../kms-persistence.md). A burn signer [clones](../cloning.md) it.
   Clones are replicas of one signing identity; independent quorum members
   need independently made seeds.
-- The validator child holds no key. A fault of rgb-lib ends only the child
+- The validator child holds no key. A fault of rgb-lib, or of a decoder that
+  the child runs first, ends only the child
   ([specification](../tee-spec.md#validator-child)).
 - [operations.md](../operations.md) has the launch steps and the checks.

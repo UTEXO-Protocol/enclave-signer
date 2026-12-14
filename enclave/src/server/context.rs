@@ -46,6 +46,11 @@ pub struct ServerContext {
     pub build_ctx: BuildContext,
     /// Empty until `SetEndpoints`. Written once, under `launch_lock`.
     pub(crate) launch: OnceLock<Launch>,
+    /// The program of the validator child of each request
+    /// ([`crate::networks::rgb::validation::with_request_child`]). The
+    /// constructors set this binary. `None` refuses every job of a child.
+    #[cfg(feature = "rgb-validation")]
+    pub validator_program: Option<crate::networks::rgb::validation::ChildProgram>,
     pub launch_lock: Mutex<()>,
     /// In-enclave Bitcoin header chain for SPV verification.
     /// It starts from the compile-time checkpoint. SubmitHeaders changes it.
@@ -78,6 +83,8 @@ impl ServerContext {
             build_ctx,
             launch: OnceLock::new(),
             launch_lock: Mutex::new(()),
+            #[cfg(feature = "rgb-validation")]
+            validator_program: crate::networks::rgb::validation::default_program().ok(),
             #[cfg(feature = "rgb-validation")]
             header_chain,
             #[cfg(feature = "rgb-validation")]
