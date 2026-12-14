@@ -271,6 +271,7 @@ fn a_decode_during_a_list_read_goes_to_the_waiting_child() {
             status: 200,
             body: prost::bytes::Bytes::from_static(br#"{"jsonrpc":"2.0","id":0,"result":"0x"}"#),
             methods: vec!["eth_call".into()],
+            ends_by: None,
         })?;
         pids.borrow_mut().push(session::request_child_pid());
         Ok(RejectListLog::default())

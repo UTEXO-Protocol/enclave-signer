@@ -41,6 +41,7 @@ fn evm_response(body: &'static str, methods: &[&str]) -> DecodeInput<'static> {
         status: 200,
         body: Bytes::from_static(body.as_bytes()),
         methods: methods.iter().map(|m| m.to_string()).collect(),
+        ends_by: None,
     }
 }
 
@@ -85,6 +86,63 @@ fn the_child_ends_the_decode_of_each_input() {
     }
 }
 
+/// A receipt reply with one log, which the enclave reads to its deposit logs.
+fn receipt_body() -> String {
+    let (address, block, tx) = ("b1".repeat(20), "22".repeat(32), "11".repeat(32));
+    let bloom = "00".repeat(256);
+    format!(
+        r#"{{"jsonrpc":"2.0","id":1,"result":{{"type":"0x2","status":"0x1","cumulativeGasUsed":"0x5208","gasUsed":"0x5208","effectiveGasPrice":"0x1","logsBloom":"0x{bloom}","transactionHash":"0x{tx}","transactionIndex":"0x0","blockHash":"0x{block}","blockNumber":"0x64","from":"0x{address}","to":"0x{address}","contractAddress":null,"logs":[{{"address":"0x{address}","topics":[],"data":"0x","blockHash":"0x{block}","blockNumber":"0x64","transactionHash":"0x{tx}","transactionIndex":"0x0","logIndex":"0x0","removed":false}}]}}}}"#
+    )
+}
+
+/// The child runs, on each input, the decoder that the enclave runs on it
+/// next, and no decoder of another input: a child that panics in one decoder
+/// crashes on the input of that decoder only.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_child_runs_the_decoder_of_each_input() {
+    use super::super::child::PANIC_IN;
+    let psbt = psbt_bytes();
+    let headers = vec![header()];
+    let receipt = receipt_body();
+    let inputs = || {
+        [
+            ("psbt", DecodeInput::Psbt(&psbt)),
+            ("header", DecodeInput::Headers(&headers)),
+            (
+                "deposit-logs",
+                DecodeInput::EvmResponse {
+                    status: 200,
+                    body: Bytes::from(receipt.clone()),
+                    methods: vec!["eth_getTransactionReceipt".into()],
+                    ends_by: None,
+                },
+            ),
+            (
+                "call-output",
+                evm_response(r#"{"jsonrpc":"2.0","id":0,"result":"0x"}"#, &["eth_call"]),
+            ),
+        ]
+    };
+    for (decoder, _) in inputs() {
+        let program = faulty_program(&format!("{PANIC_IN}{decoder}"));
+        for (decoded_by, input) in inputs() {
+            let result = with_request_child(Some(program.clone()), far_deadline(), || {
+                decode_first(input)
+            });
+            if decoded_by == decoder {
+                let e = result.unwrap_err();
+                assert!(
+                    e.to_string().contains("stopped on signal"),
+                    "{decoder} on its input: {e}"
+                );
+            } else {
+                result.unwrap_or_else(|e| panic!("{decoder} on the {decoded_by} input: {e}"));
+            }
+        }
+    }
+}
+
 /// A child that crashes on an input refuses it with a cross-check error,
 /// which names the input, and the enclave does not decode it.
 #[cfg(target_os = "linux")]
@@ -123,6 +181,44 @@ fn the_kill_time_ends_a_stalled_decode() {
     assert!(begun.elapsed() < Duration::from_secs(10));
 }
 
+/// The end of the time of an RPC call ends a decode of its response that
+/// does not end, long before the kill time, and ends the child.
+#[test]
+fn the_call_time_ends_a_stalled_response_decode() {
+    let begun = Instant::now();
+    let e = with_request_child(Some(faulty_program("stall")), far_deadline(), || {
+        let e = decode_first(DecodeInput::EvmResponse {
+            status: 200,
+            body: Bytes::from_static(br#"{"jsonrpc":"2.0","id":0,"result":"0xa4b1"}"#),
+            methods: vec!["eth_chainId".into()],
+            ends_by: Some(Instant::now() + Duration::from_millis(500)),
+        });
+        assert_eq!(request_child_pid(), None);
+        e
+    })
+    .unwrap_err();
+    assert!(matches!(e, EnclaveError::RgbValidationTimedOut), "{e}");
+    assert!(begun.elapsed() < Duration::from_secs(10));
+}
+
+/// A call whose time is spent refuses the decode of its response, and starts
+/// no child.
+#[test]
+fn a_spent_call_time_starts_no_child() {
+    with_request_child(None, far_deadline(), || {
+        let e = decode_first(DecodeInput::EvmResponse {
+            status: 200,
+            body: Bytes::from_static(br#"{"jsonrpc":"2.0","id":0,"result":"0xa4b1"}"#),
+            methods: vec!["eth_chainId".into()],
+            ends_by: Some(Instant::now()),
+        })
+        .unwrap_err();
+        // With no program, a child that the decode tried to start would
+        // refuse with another error.
+        assert!(matches!(e, EnclaveError::RgbValidationTimedOut), "{e}");
+    });
+}
+
 /// A request with no child program refuses its first job.
 #[test]
 fn a_request_without_a_program_refuses_its_decode() {
@@ -156,17 +252,30 @@ fn one_child_runs_the_jobs_of_a_request() {
 }
 
 /// A job that ends without a verdict ends the child, and the next job of the
-/// request starts a new one.
+/// request starts a new one, which runs it.
 #[test]
 fn a_job_without_a_verdict_ends_the_child() {
     let psbt = psbt_bytes();
-    with_request_child(Some(faulty_program("exit")), far_deadline(), || {
+    let marker = std::env::temp_dir().join(format!(
+        "exit-once-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_file(&marker);
+    let program = faulty_program(&format!(
+        "{}{}",
+        super::super::child::EXIT_ONCE,
+        marker.display()
+    ));
+    with_request_child(Some(program), far_deadline(), || {
         decode_first(DecodeInput::Psbt(&psbt)).unwrap_err();
         assert_eq!(request_child_pid(), None);
-        // The next job starts a child of the same program.
-        decode_first(DecodeInput::Psbt(&psbt)).unwrap_err();
-        assert_eq!(request_child_pid(), None);
+        assert!(marker.exists(), "the first child ran");
+        // The next job starts a child of the same program, which decodes.
+        decode_first(DecodeInput::Psbt(&psbt)).unwrap();
+        assert!(request_child_pid().is_some());
     });
+    std::fs::remove_file(&marker).unwrap();
 }
 
 /// The child decodes a PSBT once for a request: a later decode site of the

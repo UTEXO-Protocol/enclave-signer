@@ -68,6 +68,7 @@ impl CappedHttp {
                 status: status.as_u16(),
                 body: body.clone(),
                 methods,
+                ends_by: super::events::call_end(),
             },
         )
         .map_err(|e| TransportErrorKind::custom(ChildRefused(e)))?;

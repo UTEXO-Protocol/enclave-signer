@@ -170,7 +170,7 @@ pub struct ChildReport {
 pub fn probe(program: &ChildProgram, within: Duration) -> Result<ChildReport> {
     let started = Instant::now();
     let running = program.spawn(started + within)?;
-    let ready = ready_of(&mut running.io());
+    let ready = ready_of(&mut running.io(running.kill_at));
     let spawn_ms = millis(started.elapsed());
     let _ = running.finish();
     let ready = ready?;
@@ -248,7 +248,7 @@ impl RgbValidator {
             let running = session::child_for_job(self.program.as_ref(), deadline)?;
             let kill_at = running.kill_at;
             let _span = tracing::info_span!("rgb_validator", pid = running.pid()).entered();
-            let ex = running.until_killed(|io| {
+            let ex = running.until_killed(kill_at, |io| {
                 with_calls_ending_by(kill_at, || exchange(io, start, cap, kill_at, &services))
             })?;
             let status = settle(&running, &ex.ended);
@@ -301,7 +301,7 @@ impl RgbValidator {
             let running = session::child_for_job(self.program.as_ref(), deadline)?;
             let _span = tracing::info_span!("rgb_validator", pid = running.pid()).entered();
             let cap = crate::memory::INSPECTION_FRAME_BYTES as u64;
-            let ended = running.until_killed(|io| {
+            let ended = running.until_killed(running.kill_at, |io| {
                 one_verdict(io, start, cap, running.kill_at, "a fascia inspection")
             })?;
             let status = settle(&running, &ended);
@@ -353,31 +353,34 @@ impl Running {
         lock(&self.child).id()
     }
 
-    /// The socket to the child, each read and write ending at the kill time.
-    fn io(&self) -> DeadlineStream<&UnixStream> {
-        DeadlineStream::with_deadline(&self.sock, self.kill_at, Duration::MAX)
+    /// The socket to the child, each read and write ending at `end`.
+    fn io(&self, end: Instant) -> DeadlineStream<&UnixStream> {
+        DeadlineStream::with_deadline(&self.sock, end, Duration::MAX)
     }
 
     /// Runs `work` on the socket, while a timer thread kills the child at
-    /// the kill time: the worker may then be in an answer that does not watch
-    /// the time. The timer stops before this returns.
+    /// `end`, the kill time or an earlier end of the job: the worker may then
+    /// be in an answer that does not watch the time. Each read and write on
+    /// the socket ends at `end` too. The timer stops before this returns.
     pub(super) fn until_killed<T>(
         &self,
+        end: Instant,
         work: impl FnOnce(&mut DeadlineStream<&UnixStream>) -> T,
     ) -> Result<T> {
+        let end = end.min(self.kill_at);
         let timer = KillTimer::default();
         let child = &self.child;
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("rgb-validator-timer".into())
-                .spawn_scoped(scope, || timer.run(child, self.kill_at))
+                .spawn_scoped(scope, || timer.run(child, end))
                 .map_err(|e| {
                     EnclaveError::Internal(format!(
                         "cannot start the kill timer of the RGB validator: {e}"
                     ))
                 })?;
             let _stop = StopTimer(&timer);
-            Ok(work(&mut self.io()))
+            Ok(work(&mut self.io(end)))
         })
     }
 

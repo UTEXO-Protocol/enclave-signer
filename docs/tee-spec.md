@@ -178,9 +178,13 @@ The enclave then decodes the bytes itself, and keeps its own result and its
 own error. The decode covers only the code that the child runs: the checks of
 a header against the chain, such as linkage and `nBits`, run in the enclave
 process. The child decodes a PSBT once for a request, although the enclave
-decodes it at several steps. Before the child gets a header batch, the
+decodes it at several steps. The enclave sends a PSBT to the child before it
+takes the lock of its keys, so a slow decode does not hold the keys from
+other requests. Before the child gets a header batch, the
 enclave refuses a batch over `max_headers_per_submit` and a header that is not
-80 bytes.
+80 bytes. The decode of an EVM RPC response ends by the end of the time of
+its call, `evm_rpc_timeout_secs` from its start, so the call, the decode
+included, ends within that time.
 
 These decodes stay in the enclave process: the request frame, the gas
 transaction and its calldata, attestation documents, the replies of the KMS
@@ -291,9 +295,15 @@ at the kill time, also while the worker answers a question, and each EVM
 RPC call of an answer ends at the kill time too. An answer still open at
 the kill time ends the validation as the kill time does, code 10, and the
 enclave logs the call it cut. A reject-list call that no longer fits the
-deadline is not made, and gives code 10 too. After the verdict, the end of the socket, the kill time
-or a broken protocol, the enclave stops the timer, sends `SIGKILL` and
-reaps the child. Then it removes the scratch file and replies.
+deadline is not made, and gives code 10 too. The decode of an EVM RPC
+response ends at the end of the time of its call when that comes first: the
+timer sends `SIGKILL` then, and the decode gets code 10 as at the kill time.
+After a verdict, the enclave stops the timer and the child waits for the
+next job of the request. After the end of the socket, the kill time or a
+broken protocol, the enclave stops the timer, sends `SIGKILL` and reaps the
+child. Then it removes the scratch file of the job: the child that read the
+file has sent its verdict or is reaped. The worker ends and reaps the child of
+the request before it writes the reply.
 
 **Codes.** The enclave decides the result after it reaps the child. An
 error that the enclave kept before the kill time comes before any end of
@@ -305,7 +315,7 @@ the child:
 | A verdict that passes the checks below | Stage 3 and the binds of the release run | - |
 | An inspection that decodes and is of the PSBT's transaction | The rules of the mint signer run on it | - |
 | A refusal of the child | Its error | 3 for a cross-check or SPV error, 1 for another |
-| The kill time | Refused: the job did not end in time | 10 |
+| The kill time, or for the decode of an EVM RPC response the end of the time of its call | Refused: the job did not end in time | 10 |
 | A decode verdict | The enclave decodes the bytes itself | - |
 | A crash signal: `SIGABRT`, `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` | Refused: a panic, a failed allocation or a stack overflow on this consignment, fascia, PSBT, header batch or EVM RPC response | 3 |
 | A `SIGKILL` that the enclave did not send, from the OOM killer | A fault of the enclave | 1 |
@@ -688,7 +698,7 @@ prefix.
 | 7 | `GetClone`: seed-export cap reached | `RESOURCE_EXHAUSTED` |
 | 8 | The deposit receipt is above the `safe` or `finalized` head. The caller waits and retries. | `FAILED_PRECONDITION`, with the fixed prefix `evm event pending finality:` |
 | 9 | The header chain has not reached a block that a proof names, or has not buried it at the required depth. The caller waits for the signer's headers and retries. The message ends with `[needs tip N, has tip M]`: the tip height the enclave needs, a lower bound, and the one it has. A block at or below the checkpoint is code 3, since no header comes for it. | `FAILED_PRECONDITION`, with the fixed prefix `bitcoin headers pending:` |
-| 10 | The enclave ended its validator child at the kill time, before the request deadline. The consignment, the fascia or the bytes of a decode job got no verdict. The same request can pass later, when the enclave runs fewer validator children at once. A kill time that passes before the child starts, or while the enclave reads a reject list, is code 1; a reject list that the time left cannot read is code 3. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
+| 10 | The enclave ended its validator child at the kill time, before the request deadline, or during the decode of an EVM RPC response at the end of the time of its call. The consignment, the fascia or the bytes of a decode job got no verdict. The same request can pass later, when the enclave runs fewer validator children at once. A kill time that passes before the child starts, or while the enclave reads a reject list, is code 1; a reject list that the time left cannot read is code 3. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
 
 ## 7. Bitcoin header chain (SPV)
 

@@ -240,8 +240,9 @@ fn the_child_of_a_small_inspection_peaks_within_the_baseline() {
         let kill_at = kill_time(far_deadline())?;
         let running = program.spawn(kill_at)?;
         let cap = crate::memory::INSPECTION_FRAME_BYTES as u64;
-        let ended =
-            running.until_killed(|io| one_verdict(io, start, cap, kill_at, "an inspection"))?;
+        let ended = running.until_killed(kill_at, |io| {
+            one_verdict(io, start, cap, kill_at, "an inspection")
+        })?;
         let _ = running.finish();
         match ended {
             Ended::Verdict(ipc::Verdict {

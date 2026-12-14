@@ -61,6 +61,28 @@ pub const TEST_ENTRY_ENV: &str = "UTEXO_RGB_VALIDATOR_TEST_ENTRY";
 #[cfg(test)]
 pub(super) const FAULT_ENV: &str = "UTEXO_RGB_VALIDATOR_FAULT";
 
+/// The fault of a lib-test child that runs its jobs and panics when it
+/// reaches the decoder that follows the prefix ([`reached`]).
+#[cfg(test)]
+pub(super) const PANIC_IN: &str = "panic-in:";
+
+/// The fault of lib-test children whose first child exits before its job,
+/// before the path of a marker file. A child that finds the file runs its
+/// jobs.
+#[cfg(test)]
+pub(super) const EXIT_ONCE: &str = "exit-once:";
+
+/// Marks that a decode reached `decoder`. A lib-test child with the fault
+/// [`PANIC_IN`]`decoder` panics here, so a test sees which decoders a decode
+/// job runs. Any other process goes on.
+#[cfg(test)]
+pub(crate) fn reached(decoder: &str) {
+    let fault = std::env::var(FAULT_ENV).unwrap_or_default();
+    if fault.strip_prefix(PANIC_IN) == Some(decoder) {
+        panic!("the test validator reached the decoder {decoder}");
+    }
+}
+
 /// The highest OOM score adjustment (`include/uapi/linux/oom.h`).
 #[cfg(target_os = "linux")]
 pub(super) const OOM_SCORE_ADJ_MAX: i32 = 1000;
@@ -78,6 +100,20 @@ const HELD_TEXT: &str = "the enclave refused this request";
 /// Runs the jobs of a validator child until the enclave closes its end, and
 /// returns the exit code.
 pub fn serve() -> i32 {
+    serve_jobs(|_| false)
+}
+
+/// Serves as [`serve`] does, but never answers a fascia inspection, so the
+/// enclave ends the child at its kill time: a test child that decodes the
+/// inputs of a mint and stalls on its inspection.
+#[cfg(all(evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
+pub fn serve_stalling_on_inspection() -> i32 {
+    serve_jobs(|job| matches!(job, Some(start::Job::Inspect(_))))
+}
+
+/// Runs the jobs of a validator child, and stalls on a job that `stalls`
+/// names.
+fn serve_jobs(stalls: impl Fn(&Option<start::Job>) -> bool) -> i32 {
     let confined = enter();
     let Ok(mut io) = channel() else {
         return EXIT_NO_CHANNEL;
@@ -101,6 +137,11 @@ pub fn serve() -> i32 {
             }
         };
         jobs += 1;
+        if stalls(&start.job) {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
+        }
         let body = run_job(start, confined.clone(), &build, &io);
         give_back_freed_heap();
         if let Err(e) = framing::write_message(&mut io, &ipc::ToEnclave { body: Some(body) }) {
@@ -426,6 +467,8 @@ fn inspect_with(job: ipc::Inspect) -> Result<Vec<u8>> {
 fn run_decoder(job: ipc::Decode) -> Result<()> {
     match job.input {
         Some(ipc::decode::Input::Psbt(psbt)) => {
+            #[cfg(test)]
+            reached("psbt");
             let _ = bitcoin::psbt::Psbt::deserialize(&psbt);
         }
         Some(ipc::decode::Input::Headers(headers)) => {

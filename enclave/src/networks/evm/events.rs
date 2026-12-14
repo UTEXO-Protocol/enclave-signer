@@ -536,6 +536,8 @@ fn check_finality_snapshot(
 /// A validator child runs it on a receipt before the enclave reads the
 /// receipt (`capped_http::decode_as_enclave`).
 pub(crate) fn decode_deposit_logs(receipt: &ReceiptData) {
+    #[cfg(all(unix, test))]
+    crate::networks::rgb::validation::reached_decoder("deposit-logs");
     for log in &receipt.logs {
         match log.topics.first() {
             Some(topic0) if topic0 == &*BRIDGE_FUNDS_IN_TOPIC0 => {
@@ -773,6 +775,17 @@ std::thread_local! {
     /// [`with_calls_ending_by`] set it.
     static CALLS_END: std::cell::Cell<Option<std::time::Instant>> =
         const { std::cell::Cell::new(None) };
+    /// The end of the time of the EVM JSON-RPC call that this thread runs
+    /// now, if one runs ([`CallTime::block_on`]).
+    static CALL_END: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The end of the time of the EVM JSON-RPC call that this thread runs now, if
+/// one runs. The validator child's decode of its response ends by then
+/// (`capped_http`), so the call ends within `evm_rpc_timeout_secs` too.
+pub(crate) fn call_end() -> Option<std::time::Instant> {
+    CALL_END.get()
 }
 
 /// Runs `work` with each EVM JSON-RPC call of this thread ending by `end`: a
@@ -794,26 +807,52 @@ pub(crate) fn with_calls_ending_by<T>(end: std::time::Instant, work: impl FnOnce
 /// when the calls of this thread end sooner.
 struct CallTime {
     timeout: std::time::Duration,
+    /// When the call must end: its start and `timeout`.
+    end: std::time::Instant,
     /// The end of the calls of this thread, not the RPC timeout, sets it.
     cut: bool,
 }
 
 impl CallTime {
     fn now() -> Self {
+        let start = std::time::Instant::now();
         let timeout = std::time::Duration::from_secs(crate::limits::get().evm_rpc_timeout_secs);
         let left = CALLS_END
             .get()
-            .map(|end| end.saturating_duration_since(std::time::Instant::now()));
-        match left {
-            Some(left) if left < timeout => Self {
-                timeout: left,
-                cut: true,
-            },
-            _ => Self {
-                timeout,
-                cut: false,
-            },
+            .map(|end| end.saturating_duration_since(start));
+        let (timeout, cut) = match left {
+            Some(left) if left < timeout => (left, true),
+            _ => (timeout, false),
+        };
+        Self {
+            timeout,
+            end: start + timeout,
+            cut,
         }
+    }
+
+    /// Runs the call that `call` makes on `runtime`, and ends it at the end
+    /// of its time. The validator child's decode of the response ends by the
+    /// same time ([`call_end`]): the transport runs it inside this
+    /// `block_on`, where the timeout cannot end it.
+    ///
+    /// `call` builds its future inside the async block. A `timeout` future
+    /// built as a `block_on` argument panics with "there is no reactor
+    /// running", and `panic = "abort"` stops the enclave.
+    fn block_on<F: std::future::IntoFuture>(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        call: impl FnOnce() -> F,
+    ) -> std::result::Result<F::Output, tokio::time::error::Elapsed> {
+        /// Sets the end of the call back, also on an unwinding panic.
+        struct Restore(Option<std::time::Instant>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CALL_END.set(self.0);
+            }
+        }
+        let _restore = Restore(CALL_END.replace(Some(self.end)));
+        runtime.block_on(async { tokio::time::timeout(self.timeout, call()).await })
     }
 
     /// The error of a call of `method` that took all its time: the RPC
@@ -901,14 +940,8 @@ impl AlloyEvmClient {
     ) -> Result<Option<BlockData>> {
         use alloy::providers::Provider;
         let time = CallTime::now();
-        let block = self
-            .runtime
-            .block_on(async {
-                tokio::time::timeout(time.timeout, async {
-                    self.provider.get_block_by_number(number).await
-                })
-                .await
-            })
+        let block = time
+            .block_on(&self.runtime, || self.provider.get_block_by_number(number))
             .map_err(|_elapsed| {
                 time.elapsed("eth_getBlockByNumber", || {
                     EnclaveError::CrossCheck(format!(
@@ -939,14 +972,10 @@ impl EvmReceiptProvider for AlloyEvmClient {
         let hash = alloy::primitives::B256::from_slice(tx_hash);
         let time = CallTime::now();
         // Outer `?`: the deadline passed (fail closed, free the worker). Inner
-        // `?`: the RPC failed. Build the `timeout` future INSIDE the async
-        // block. As a `block_on` argument it panics with "there is no reactor
-        // running", and `panic = "abort"` stops the enclave.
-        let receipt = self
-            .runtime
-            .block_on(async {
-                tokio::time::timeout(time.timeout, self.provider.get_transaction_receipt(hash))
-                    .await
+        // `?`: the RPC failed.
+        let receipt = time
+            .block_on(&self.runtime, || {
+                self.provider.get_transaction_receipt(hash)
             })
             .map_err(|_elapsed| {
                 time.elapsed("eth_getTransactionReceipt", || {
@@ -990,10 +1019,7 @@ impl EvmReceiptProvider for AlloyEvmClient {
     fn get_chain_id(&self) -> Result<u64> {
         use alloy::providers::Provider;
         let time = CallTime::now();
-        self.runtime
-            .block_on(async {
-                tokio::time::timeout(time.timeout, self.provider.get_chain_id()).await
-            })
+        time.block_on(&self.runtime, || self.provider.get_chain_id())
             .map_err(|_elapsed| {
                 time.elapsed("eth_chainId", || {
                     EnclaveError::CrossCheck(format!(
@@ -1019,16 +1045,9 @@ impl EvmReceiptProvider for AlloyEvmClient {
             .to(Address::from(*to))
             .input(Bytes::copy_from_slice(data).into());
         let time = CallTime::now();
-        let out = self
-            .runtime
-            .block_on(async {
-                tokio::time::timeout(time.timeout, async {
-                    self.provider
-                        .call(request)
-                        .block(BlockId::number(block))
-                        .await
-                })
-                .await
+        let out = time
+            .block_on(&self.runtime, || {
+                self.provider.call(request).block(BlockId::number(block))
             })
             .map_err(|_elapsed| {
                 time.elapsed("eth_call", || {

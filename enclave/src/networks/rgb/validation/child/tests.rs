@@ -30,6 +30,18 @@ fn run_fault(fault: &str) -> i32 {
         }
         "abort" => std::process::abort(),
         "exit" => 3,
+        // Runs its jobs; `reached` panics in the decoder that it names.
+        fault if fault.starts_with(PANIC_IN) => serve(),
+        // The first child exits before its job and leaves the file at the
+        // path; a child that finds the file runs its jobs.
+        fault if fault.starts_with(EXIT_ONCE) => {
+            let marker = &fault[EXIT_ONCE.len()..];
+            if std::path::Path::new(marker).exists() {
+                return serve();
+            }
+            std::fs::write(marker, b"").unwrap();
+            3
+        }
         // Reads its start frame, then waits for its end.
         "stall" => {
             let _io = start();

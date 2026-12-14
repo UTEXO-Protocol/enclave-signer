@@ -79,11 +79,12 @@ sequenceDiagram
     V->>V: rgb-lib consensus: each mint bound to its<br/>derived deposit, each witness mined per its SPV proof, reject list
     V->>E: resolver questions: mint locks, headers, reject list
     E-->>V: each answer, from the pins, the header chain and the EVM RPC
-    V-->>E: verdict, then the enclave reaps the child
+    V-->>E: verdict
     E->>E: Stage 3: SPV freshness, proof coverage, block pins
     E->>E: Stage 4: decode and check calldata
     E->>E: Stage 5: bind release to burn
     E->>E: Stage 6: EIP-712 digest, sign
+    E->>V: end of the request: the enclave reaps the child
     E-->>P: signature + calldata (unchanged)
     P-->>L: signature
     L->>P: Sign(EVM_GAS_TX)

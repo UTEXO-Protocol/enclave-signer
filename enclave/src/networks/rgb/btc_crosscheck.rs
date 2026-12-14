@@ -37,21 +37,20 @@ use crate::keys::{AccountType, KeyManager};
 use crate::networks::rgb::btc_ownership::unowned_output_sats;
 use crate::networks::rgb::psbt_validation;
 use crate::networks::rgb::signing::taproot::find_controlled_taproot_inputs;
+use bitcoin::psbt::Psbt;
+
+#[cfg(test)]
 use crate::proto::SignBtcRequest;
 
-/// Validates a plain-BTC `SignBtcRequest` before signing: output
+/// Validates the PSBT of a plain-BTC `SignBtcRequest` before signing: output
 /// self-ownership, the pinned fee policy, and the value-spent cap. The signer
-/// applies the account scope (see module docs).
+/// applies the account scope (see module docs). `psbt` passed
+/// [`psbt_validation::parse_psbt_shape`], the shape allowlist of the bridge
+/// path. The handler parses it before it takes the key lock, as the
+/// validator child decodes it first.
 ///
 /// Returns `Ok(())` when authorized, a `CrossCheck` error otherwise.
-pub(crate) fn validate_btc_request(
-    req: &SignBtcRequest,
-    cfg: &BridgeConfig,
-    keys: &KeyManager,
-) -> Result<()> {
-    // 0. Shape allowlist (same as the bridge path).
-    let psbt = psbt_validation::parse_psbt_shape(&req.psbt_bytes)?;
-
+pub(crate) fn validate_btc_psbt(psbt: &Psbt, cfg: &BridgeConfig, keys: &KeyManager) -> Result<()> {
     // 1. Sum the value spent (for the cap). Every input needs witness_utxo,
     //    else the value has no bound.
     let mut total_in_sat: u64 = 0;
@@ -78,7 +77,7 @@ pub(crate) fn validate_btc_request(
 
     // 3. Every sat stays on outputs the enclave derives. The check reads the
     //    unsigned tx outputs, which the segwit sighash commits to.
-    let unowned_sat = unowned_output_sats(&psbt, keys).ok_or_else(|| {
+    let unowned_sat = unowned_output_sats(psbt, keys).ok_or_else(|| {
         EnclaveError::CrossCheck("plain-BTC unowned output value overflow".into())
     })?;
     if unowned_sat > 0 {
@@ -92,9 +91,9 @@ pub(crate) fn validate_btc_request(
     // 4. Pinned fee policy (same as the mint path). It runs before the amount cap,
     //    because the cap's dev fallback returns early. Key-path sizing uses the
     //    Vanilla account, which the signer co-signs on this path.
-    let jobs = find_controlled_taproot_inputs(&psbt, keys.master_fingerprint(), keys);
+    let jobs = find_controlled_taproot_inputs(psbt, keys.master_fingerprint(), keys);
     let key_path_inputs = psbt_validation::fee_key_path_inputs_of(&jobs, AccountType::Vanilla);
-    psbt_validation::check_psbt_fee(&psbt, &key_path_inputs, "plain-BTC")?;
+    psbt_validation::check_psbt_fee(psbt, &key_path_inputs, "plain-BTC")?;
 
     // 5. Amount cap on the sum of input values. It also bounds fees.
     if cfg.btc_max_total_sats == 0 {
@@ -128,6 +127,20 @@ pub(crate) fn validate_btc_request(
     }
 
     Ok(())
+}
+
+/// Parses the PSBT of `req` and validates it ([`validate_btc_psbt`]).
+#[cfg(test)]
+pub(crate) fn validate_btc_request(
+    req: &SignBtcRequest,
+    cfg: &BridgeConfig,
+    keys: &KeyManager,
+) -> Result<()> {
+    validate_btc_psbt(
+        &psbt_validation::parse_psbt_shape(&req.psbt_bytes)?,
+        cfg,
+        keys,
+    )
 }
 
 #[cfg(test)]

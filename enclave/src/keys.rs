@@ -328,19 +328,15 @@ impl KeyManager {
     /// Sign the PSBT inputs of our keys, optionally of one BIP-86 account only.
     ///
     /// The bridge PSBT path passes `Some(Colored)` and `SignBtc` `Some(Vanilla)`,
-    /// so the plain-BTC path never signs an RGB-allocated input.
+    /// so the plain-BTC path never signs an RGB-allocated input. The handlers
+    /// call it through [`crate::state::EnclaveState::sign_psbt_scoped`], which
+    /// has the validator child decode the PSBT first.
     pub fn sign_psbt_scoped(
         &self,
         psbt_bytes: &[u8],
         allowed_account: Option<AccountType>,
     ) -> Result<(Vec<u8>, usize)> {
         crate::config::check_psbt_size("psbt_bytes", psbt_bytes)?;
-        // The validator child decodes the PSBT first; a request whose PSBT it
-        // decoded at an earlier step does not send it again.
-        #[cfg(feature = "rgb-validation")]
-        crate::networks::rgb::validation::decode_first(
-            crate::networks::rgb::validation::DecodeInput::Psbt(psbt_bytes),
-        )?;
         let mut psbt = Psbt::deserialize(psbt_bytes)
             .map_err(|e| EnclaveError::Signing(format!("psbt deserialize: {e}")))?;
 

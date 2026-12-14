@@ -130,8 +130,9 @@
 //! meter does not count it. The file exists while the enclave keeps its
 //! decoded copy and rgb-lib decodes a second one, so it adds to the request
 //! peak. A request holds one such file at a time. The enclave writes it
-//! before its validator child starts and removes it after the child is
-//! reaped.
+//! before the job of the validator child that reads it, and removes it when
+//! the job ends: after the verdict of the child, or after it reaps a child
+//! that ended without one.
 //!
 //! Each signer runs one validator child for a request that needs one, so at
 //! most one for each worker (`validation::session`). The child runs rgb-lib:

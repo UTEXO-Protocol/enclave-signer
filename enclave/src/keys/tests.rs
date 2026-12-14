@@ -307,18 +307,29 @@ fn test_sign_taproot_psbt_one_input() {
     assert!(signed_psbt.inputs[0].tap_key_sig.is_some());
 }
 
+/// An active enclave state with the keys of `[0x42; 64]`, and a PSBT that it
+/// can sign.
+#[cfg(feature = "rgb-validation")]
+fn active_state_and_psbt() -> (EnclaveState, Vec<u8>) {
+    let state = EnclaveState::new(Network::Testnet);
+    state.initialize_from_seed([0x42u8; 64]).unwrap();
+    let psbt_bytes = state
+        .with_keys(|km| Ok(build_test_taproot_psbt(km)))
+        .unwrap();
+    (state, psbt_bytes)
+}
+
 /// The validator child of the request decodes the PSBT first. A child that
 /// crashes on it refuses the signing, although the enclave could sign it.
 #[cfg(all(feature = "rgb-validation", target_os = "linux"))]
 #[test]
 fn a_crash_on_the_psbt_refuses_the_signing() {
     use crate::networks::rgb::validation::{faulty_program, with_request_child};
-    let km = KeyManager::from_seed([0x42u8; 64], Network::Testnet).unwrap();
-    let psbt_bytes = build_test_taproot_psbt(&km);
+    let (state, psbt_bytes) = active_state_and_psbt();
     let e = with_request_child(
         Some(faulty_program("panic")),
         crate::test_support::far_deadline(),
-        || km.sign_psbt(&psbt_bytes),
+        || state.sign_psbt_scoped(&psbt_bytes, None),
     )
     .unwrap_err();
     assert_eq!(e.error_code(), 3, "{e}");
@@ -326,6 +337,38 @@ fn a_crash_on_the_psbt_refuses_the_signing() {
         e.to_string().contains("on this PSBT - refusing to sign"),
         "{e}"
     );
+}
+
+/// The child decodes the PSBT outside the key lock: while its decode stalls,
+/// another request gets the keys at once.
+#[cfg(all(unix, feature = "rgb-validation"))]
+#[test]
+fn a_stalled_psbt_decode_holds_no_key_lock() {
+    use crate::networks::rgb::validation::{faulty_program, with_request_child};
+    use std::time::{Duration, Instant};
+    let (state, psbt_bytes) = active_state_and_psbt();
+    let deadline = Instant::now() + crate::conn::RESPONSE_MARGIN + Duration::from_secs(4);
+    std::thread::scope(|scope| {
+        let signing = scope.spawn(|| {
+            with_request_child(Some(faulty_program("stall")), deadline, || {
+                state.sign_psbt_scoped(&psbt_bytes, None)
+            })
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let asked = Instant::now();
+        state.with_keys(|_| Ok(())).unwrap();
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(!signing.is_finished(), "the decode must still stall");
+        let e = signing.join().unwrap().unwrap_err();
+        assert!(
+            matches!(e, crate::error::EnclaveError::RgbValidationTimedOut),
+            "{e}"
+        );
+    });
 }
 
 #[test]

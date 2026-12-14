@@ -458,6 +458,31 @@ fn a_child_that_crashes_on_the_response_refuses_the_call() {
     );
 }
 
+/// The RPC timeout bounds the whole call, the child's decode of the response
+/// included: the response comes at once, the child never ends its decode, and
+/// the call ends at the RPC timeout with code 10, long before the kill time of
+/// the request.
+#[cfg(unix)]
+#[test]
+fn the_rpc_timeout_ends_a_stalled_response_decode() {
+    let client = launched_client(serve(Some(RPC_TEST), false), CA_A_HEX);
+    // A child that never reads its job.
+    let path = std::env::temp_dir().join(format!("stalled-validator-{}", std::process::id()));
+    std::fs::write(&path, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let timeout = Duration::from_secs(utexo_bridge_enclave::limits::get().evm_rpc_timeout_secs);
+    let begun = std::time::Instant::now();
+    let deadline = begun + timeout + Duration::from_secs(60);
+    let e = with_request_child(Some(ChildProgram::binary(&path)), deadline, || {
+        client.get_chain_id()
+    })
+    .unwrap_err();
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(e, EnclaveError::RgbValidationTimedOut), "{e}");
+    let took = begun.elapsed();
+    assert!(took < timeout + Duration::from_secs(5), "took {took:?}");
+}
+
 #[test]
 fn pinned_client_reads_the_chain_id() {
     let client = pinned_client(serve(Some(RPC_TEST), false), CA_A_HEX);

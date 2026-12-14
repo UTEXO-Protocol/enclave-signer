@@ -450,7 +450,7 @@ impl BridgeConfig {
     /// `BTC_MAX_TOTAL_SATS` cap controls it.
     ///
     /// [`crate::policy::SecurityPolicy`] attests it as `allow_vanilla_psbt`.
-    /// `btc_crosscheck::validate_btc_request` enforces it. The two must agree.
+    /// `btc_crosscheck::validate_btc_psbt` enforces it. The two must agree.
     pub(crate) fn allows_vanilla_btc(&self) -> bool {
         self.btc_max_total_sats != 0
     }

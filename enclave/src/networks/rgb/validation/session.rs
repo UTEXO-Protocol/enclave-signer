@@ -151,11 +151,13 @@ pub enum DecodeInput<'a> {
     Psbt(&'a [u8]),
     /// The headers of a `SubmitHeaders`, each [`crate::networks::rgb::spv::chain::HEADER_BYTES`] long.
     Headers(&'a [Vec<u8>]),
-    /// An EVM JSON-RPC response to a request of `methods`.
+    /// An EVM JSON-RPC response to a request of `methods`. The decode ends by
+    /// `ends_by`, the end of the time of its RPC call, if it is set.
     EvmResponse {
         status: u16,
         body: Bytes,
         methods: Vec<String>,
+        ends_by: Option<Instant>,
     },
 }
 
@@ -183,10 +185,11 @@ const EVM_RESPONSE: Input = Input {
 /// Has the validator child of this request decode `input` first, with the
 /// decoder that the enclave runs on it next, and returns when the child has
 /// ended its decode. The enclave then decodes `input` itself, and keeps its
-/// own result and error. A crash of the child refuses `input` (code 3); the
-/// kill time of the request ends the decode (code 10). Outside a request, as
-/// in a test that calls a decode site directly, a child of
-/// [`default_program`] of its own decodes it.
+/// own result and error. A crash of the child refuses `input` (code 3). The
+/// kill time of the request ends the decode (code 10), and so does the end of
+/// the time of an RPC call, `ends_by`, when it comes first; that end ends the
+/// child too. Outside a request, as in a test that calls a decode site
+/// directly, a child of [`default_program`] of its own decodes it.
 pub fn decode_first(input: DecodeInput<'_>) -> Result<()> {
     let psbt_digest = match &input {
         DecodeInput::Psbt(psbt) => Some(<[u8; 32]>::from(Sha256::digest(psbt))),
@@ -201,6 +204,15 @@ pub fn decode_first(input: DecodeInput<'_>) -> Result<()> {
         if decoded {
             return Ok(());
         }
+    }
+    let ends_by = match &input {
+        DecodeInput::EvmResponse { ends_by, .. } => *ends_by,
+        _ => None,
+    };
+    // A call whose time is already spent does not end the child.
+    if ends_by.is_some_and(|end| end <= Instant::now()) {
+        tracing::warn!("the EVM RPC call time ended before its response decoding");
+        return Err(EnclaveError::RgbValidationTimedOut);
     }
     let (what, input) = match input {
         DecodeInput::Psbt(psbt) => (PSBT, ipc::decode::Input::Psbt(Bytes::copy_from_slice(psbt))),
@@ -217,6 +229,7 @@ pub fn decode_first(input: DecodeInput<'_>) -> Result<()> {
             status,
             body,
             methods,
+            ends_by: _,
         } => (
             EVM_RESPONSE,
             ipc::decode::Input::EvmResponse(ipc::EvmResponse {
@@ -235,7 +248,8 @@ pub fn decode_first(input: DecodeInput<'_>) -> Result<()> {
     let program = default_program().ok();
     let child = child_for_job(program.as_ref(), deadline)?;
     let cap = VALIDATOR_FRAME_FIXED_BYTES as u64;
-    let ended = child.until_killed(|io| one_verdict(io, start, cap, child.kill_at, "a decode"))?;
+    let end = ends_by.map_or(child.kill_at, |end| end.min(child.kill_at));
+    let ended = child.until_killed(end, |io| one_verdict(io, start, cap, end, "a decode"))?;
     let status = settle(&child, &ended);
     tracing::debug!(
         input = what.name,
@@ -243,7 +257,7 @@ pub fn decode_first(input: DecodeInput<'_>) -> Result<()> {
         outcome = ended.name(),
         "RGB validator job ended"
     );
-    decode_outcome(ended, status, what)?;
+    decode_outcome(ended, status, what, end < child.kill_at)?;
     if let Some(digest) = psbt_digest {
         REQUEST.with_borrow_mut(|request| {
             if let Some(request) = request {
@@ -255,7 +269,14 @@ pub fn decode_first(input: DecodeInput<'_>) -> Result<()> {
 }
 
 /// The result of a decode job, from its end and the status of its child.
-fn decode_outcome(ended: Ended, status: io::Result<ExitStatus>, input: Input) -> Result<()> {
+/// `call_end` says that the job ended at the end of the time of its RPC call,
+/// before the kill time.
+fn decode_outcome(
+    ended: Ended,
+    status: io::Result<ExitStatus>,
+    input: Input,
+    call_end: bool,
+) -> Result<()> {
     let what = match ended {
         Ended::Verdict(ipc::Verdict {
             outcome: Some(verdict::Outcome::Decoded(_)),
@@ -274,10 +295,17 @@ fn decode_outcome(ended: Ended, status: io::Result<ExitStatus>, input: Input) ->
         }) => "another verdict for a decode".into(),
         Ended::Verdict(ipc::Verdict { outcome: None, .. }) => "a verdict with no outcome".into(),
         Ended::Deadline => {
-            tracing::warn!(
-                input = input.name,
-                "the enclave ended its RGB validator at the kill time"
-            );
+            if call_end {
+                tracing::warn!(
+                    input = input.name,
+                    "the enclave ended its RGB validator at the end of the EVM RPC call time"
+                );
+            } else {
+                tracing::warn!(
+                    input = input.name,
+                    "the enclave ended its RGB validator at the kill time"
+                );
+            }
             return Err(EnclaveError::RgbValidationTimedOut);
         }
         Ended::Closed => {

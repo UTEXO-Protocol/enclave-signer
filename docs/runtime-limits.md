@@ -92,7 +92,7 @@ checks them at launch.
 | `total_request_timeout_secs` | 90 | 10 | 86400 | Socket deadline of a request, from accept. |
 | `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one read or write on a request socket. A forwarder also gives this time to a write that moves no byte, and to the second direction of a connection after the first has ended ([outbound connections](tee-spec.md#outbound-connections)). |
 | `first_bytes_timeout_secs` | 10 | 1 | 3600 | Time for the first bytes of an egress client. |
-| `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call. |
+| `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call, the validator child's decode of its response included. |
 | `max_reject_list_entries` | 10000 | 1 | 2^32 | Entries of a reject list. |
 | `reject_list_page_entries` | 1000 | 1 | 2^20 | Entries in one RPC call that reads a reject list. |
 | `max_message_bytes` | 25165824 | 1048576 | 2^32 - 1 | Size of one frame. |
@@ -154,8 +154,9 @@ refuses the request and changes nothing.
   up to `max_consignment_bytes` and a fascia file up to `MAX_FASCIA_BYTES`, and
   never more than `max_message_bytes`. A request holds one such file at a time.
   The enclave removes the file when rgb-lib ends, also after a refusal: it
-  writes the file before its validator child starts and removes it after it
-  reaps the child. The reserve is the memory of the validator child of a
+  writes the file before the job of the validator child that reads it, and
+  removes it when the job ends, after the verdict of the child or after it
+  reaps a child that ended without one. The reserve is the memory of the validator child of a
   request beside the request heap: its process, its two stacks, and its
   largest frame (`memory::validator_reserve`). That frame is the larger of the
   verdict frame that the enclave reads and the frame of a decode job

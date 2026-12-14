@@ -31,7 +31,7 @@ sequenceDiagram
     Rgb->>Rgb: cheap payload gate first:<br/>consignment bytes present, size caps,<br/>keccak256(consignment) == consignment_hash (integrity)
     Rgb->>Rgb: expected asset = pinned RGB_ASSET_ID,<br/>none pinned ⇒ REFUSE, no child
     Rgb->>Rgb: one safe height read, kill time = deadline - RESPONSE_MARGIN<br/>(passed => REFUSE, no child), consignment to a scratch file
-    Rgb->>Child: spawn this binary --rgb-validator: only RUST_LOG,<br/>fd 0 = socket pair, Start{limits in force, file path, chain, safe height,<br/>asset id = pinned RGB_ASSET_ID}
+    Rgb->>Child: the child of the request, which its first job starts:<br/>this binary --rgb-validator, only RUST_LOG, fd 0 = socket pair;<br/>Start{limits in force, file path, chain, safe height,<br/>asset id = pinned RGB_ASSET_ID}
     Note over Rgb,Child: every read and write on the socket stops at the kill time.<br/>A refused question: the enclave keeps its error, the child ends held.
     Child->>Child: one rgb-lib validate_consignment_with_resolver:<br/>loads the file (V1 TFR only), refuses another asset than<br/>the asset id sent, before any resolver question
     Child->>Child: phase 1 under the BFA rules, phase 2 through three resolvers
@@ -60,7 +60,7 @@ sequenceDiagram
     Child->>Child: the flat summary of the terminal bundles, from that inspection
     Child->>Child: settling transition (their one burn):<br/>burnedAsset, burnReason, OpId
     Child-->>Rgb: Verdict: Validated, Refused or held
-    Rgb->>Child: SIGKILL and reap after the verdict, the end of the socket,<br/>the kill time or a broken protocol, then remove the scratch file
+    Rgb->>Child: after the end of the socket, the kill time or a broken protocol:<br/>SIGKILL and reap. After a verdict the child waits for the next job,<br/>and the worker reaps it before the reply. Then remove the scratch file
     Rgb->>Rgb: the kept enclave error first, else the verdict:<br/>the asset id sent, chain, mint locks the enclave bound,<br/>witness blocks sorted and not above the safe height,<br/>settling witness among them (else REFUSE)
     Rgb-->>Srv: ValidatedConsignment
 
