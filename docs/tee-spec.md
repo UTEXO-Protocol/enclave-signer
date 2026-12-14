@@ -54,7 +54,7 @@ Internet -- orchestrator -- EC2 parent (UNTRUSTED) -- vsock -- Nitro Enclave (TR
 |-------|-------------|-----------------|
 | Nitro hardware and NSM | Isolation, measurement (PCRs), attestation signing, entropy | - |
 | Enclave code (this repository) | Validation, key custody, signing | - (the attestation measures it) |
-| Validator child of the burn signer | The verdict of rgb-lib on one consignment. It is this code in a new process, with no key or secret. | Any resolver answer: the enclave gives each one. The parts of a verdict that the enclave checks again ([section 3](#validator-child-burn-signer)). |
+| Validator child | The verdict of rgb-lib on one consignment of a burn, or its inspection of one fascia of a mint or refill. It is this code in a new process, with no key or secret. | Any resolver answer: the enclave gives each one. The parts of a verdict or an inspection that the enclave checks again, and every rule the enclave applies to an inspection ([section 3](#validator-child)). |
 | Parent, listener, backend | Liveness and delivery of data. On a public-Signet image, also the Bitcoin headers that the parent sends ([known limits](#10-known-limits)). | Every claim in a request. The enclave checks each one. |
 | EVM RPC (pinned host and CA) | Mint signer: receipts, canonical blocks and the selected finality head. Burn signer: only the content of an asset's reject list. | TLS authenticates the endpoint. It does not prove EVM history or the answer of an `eth_call`. |
 | Bitcoin indexer | Nothing. The enclave makes no indexer call. | - |
@@ -136,27 +136,37 @@ version field. Each connection carries one request.
   deadline `total_request_timeout_secs` starts when the connection is
   accepted, time in the queue included.
 - The socket deadline does not cancel the work of a handler, with two
-  exceptions: the burn signer's validator child
-  ([validator child](#validator-child-burn-signer)) and the EVM RPC calls of a
+  exceptions: a validator child
+  ([validator child](#validator-child)) and the EVM RPC calls of a
   sign request both end `RESPONSE_MARGIN` before it, which leaves time to
   parse the last response. Other work can go on after the deadline; its reply is then lost.
 
-### Validator child (burn signer)
+### Validator child
 
-The burn signer runs rgb-lib's validation and inspection in a child
-process. A fault of rgb-lib then ends the child, not the enclave process
-that holds the seed. The mint signer runs its fascia inspection in its own
-process.
+Each signer runs rgb-lib in a child process: the burn signer its
+consignment validation and inspection, the mint signer its fascia
+inspection. A fault of rgb-lib then ends the child, not the enclave process
+that holds the seed.
 
-**What runs in the child.** The rgb-lib part of Stage 2 of a burn
-([burn-flow.md](burn-flow.md)) on one consignment: the strict decode of the
-file, rgb-lib's validation and inspection, and the summary of
+**What runs in the child.** On the burn signer, the rgb-lib part of Stage 2
+of a burn ([burn-flow.md](burn-flow.md)) on one consignment: the strict
+decode of the file, rgb-lib's validation and inspection, and the summary of
 the burn. The payload checks of Stage 1, every resolver answer, and every
 check on the summary run in the enclave process.
 
+On the mint signer, rgb-lib's `inspect_fascia` on the fascia of one mint or
+refill ([mint-flow.md](mint-flow.md), Stage 3): the strict decode of the
+fascia, the proof of its commitments, and the check of each transition of
+the pinned asset against the BFA schema. The checks before it, and every
+rule on the inspection, run in the enclave process: the close method, the
+one transition that the signer reads, the side transitions, and the mint and
+refill rules after them.
+
 **How it starts.** For each burn `Sign` that passes Stage 1, the enclave
-writes the consignment to a scratch file. Then it starts its own binary
-again, through `/proc/self/exe`, with the one argument `--rgb-validator`
+writes the consignment to a scratch file. For each mint `Sign` and each
+`SignRightsRefill` that reaches its fascia, the enclave writes the fascia to
+one. Then it starts its own binary again, through `/proc/self/exe`, with
+the one argument `--rgb-validator`
 (`CHILD_ARG`). With exactly this argument, `main` runs one job before any
 boot step. The enclave itself starts with no argument, so the host cannot
 select this mode.
@@ -170,7 +180,7 @@ select this mode.
 
 **What crosses the boundary.** Frames with the layout of a request frame.
 Their messages are private to this binary (`validation/ipc.rs`); they are
-not in `enclave-proto`.
+not in `enclave-proto`. On the burn signer:
 
 - The enclave sends a start frame: the limits in force, the path of the
   file, the network, the safe height that it read once for this validation,
@@ -198,6 +208,15 @@ holds a reject list of `max_reject_list_entries`, as its start frame gives
 it. A change of the limits does not reach a running child, so the enclave
 refuses the question when the list is longer than that.
 
+On the mint signer, the start frame carries the PSBT in base64, the path of
+the fascia file, the network and the pinned asset id. The child asks no
+question. It ends with rgb-lib's inspection in JSON, or with a refusal: the
+kind and the text of its error. The enclave reads that frame under
+`INSPECTION_FRAME_BYTES`. A question, a consignment verdict, a held refusal,
+an inspection that does not decode, a frame that does not decode and a
+frame over the cap break the protocol. The child of each signer refuses the
+job of the other signer.
+
 **Confinement.** Before it reads its job, the child closes each inherited
 descriptor above fd 2. It sets its OOM score adjustment to the highest
 value and reads it back, turns core files off, and sets its stack limit to
@@ -207,11 +226,11 @@ steps refuses its job. The child has no heap cap. When the enclave runs out
 of memory, the kernel ends the process with the highest OOM score, which is
 a child while one runs.
 
-**Boot check.** After the memory check, a release burn signer sets
+**Boot check.** After the memory check, a release signer sets
 `vm.overcommit_memory` to `OVERCOMMIT_ALWAYS`, so the kernel grants each
 allocation. Under the other values, the enclave kernel fails an allocation
 of whichever process asks when free memory runs short, so the enclave
-process can stop before the kernel ends a child. Then the burn signer
+process can stop before the kernel ends a child. Then the signer
 starts a probe child, and reads three kernel settings and the OOM score
 adjustment of the enclave process. A release build refuses to start when it
 cannot set `vm.overcommit_memory`, or when the probe child does not answer
@@ -242,17 +261,19 @@ reaps the child. Then it removes the scratch file and replies.
 error that the enclave kept before the kill time comes before any end of
 the child:
 
-| The validation ends with | Result | Code |
+| The job ends with | Result | Code |
 |---|---|---|
 | A question that the enclave refused | The error that the enclave kept | Its own |
 | A verdict that passes the checks below | Stage 3 and the binds of the release run | - |
+| An inspection that decodes and is of the PSBT's transaction | The rules of the mint signer run on it | - |
 | A refusal of the child | Its error | 3 for a cross-check or SPV error, 1 for another |
-| The kill time | Refused: the validation did not end in time | 10 |
-| A crash signal: `SIGABRT`, `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` | Refused: a panic, a failed allocation or a stack overflow on this consignment | 3 |
+| The kill time | Refused: the job did not end in time | 10 |
+| A crash signal: `SIGABRT`, `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGFPE` | Refused: a panic, a failed allocation or a stack overflow on this consignment or fascia | 3 |
 | A `SIGKILL` that the enclave did not send, from the OOM killer | A fault of the enclave | 1 |
 | Another signal or exit, a broken protocol, a verdict that fails the checks, or a failed start | A fault of the enclave | 1 |
 
-A retry repeats a crash on the same consignment, so a crash refuses it.
+A retry repeats a crash on the same consignment or fascia, so a crash
+refuses it.
 As the kernel grants each allocation, an allocation fails only at a size
 that no memory holds. An out-of-memory kill depends on the load at the time.
 A refusal of the child gives the reply that the same error gives in the
@@ -272,6 +293,10 @@ record has its exact length. The child made the check of B3.2 on rgb-lib's
 report, so the verdict holds one witness block for each witness transaction.
 Then Stage 3 confirms every witness block in the chain of the enclave under
 one lock, as for any burn.
+
+On the mint signer, the enclave trusts the inspection as it would trust
+`inspect_fascia` in its own process. It checks that the inspection is of
+the PSBT's transaction, then applies its own rules to it.
 
 **Faults, not exploits.** The boundary contains a fault of rgb-lib: a
 panic, a failed allocation, a stack overflow, an out-of-memory kill or a
@@ -376,9 +401,10 @@ request can use has a bound that does not depend on the content of the
 request: `REQUEST_MEMORY_FACTOR` times the frame, plus a term for the decoded
 protobuf elements. A parser that can take more has its own size limit. The
 answers of the EVM RPC are outside the model, except a reject list, whose
-entry limit the model counts. On the burn signer, the bound covers the
-enclave process and the validator child of the request together: the
-enclave holds the decoded request, and the child the validation. At boot, before
+entry limit the model counts. The bound covers the enclave process and the
+validator child of the request together: the enclave holds the decoded
+request, and the child the validation of a burn or the inspection of a
+fascia. At boot, before
 the workers start, the enclave fixes the mmap threshold of glibc
 (`M_MMAP_THRESHOLD`), so glibc unmaps a freed frame and it does not stay
 resident beside the next request. A release build refuses to start when
@@ -561,7 +587,7 @@ routes are RGB -> EVM and EVM -> RGB. Any other pair is refused. A signer
 compiles one direction only and refuses the other.
 
 **RGB -> EVM (burn signer).** The enclave validates the consignment with
-full RGB consensus, in its [validator child](#validator-child-burn-signer),
+full RGB consensus, in its [validator child](#validator-child),
 proves every witness transaction in its own header chain, and binds the
 release to the burn. It signs an EIP-712 digest over the decoded calldata
 fields: `TeeFundsOut` on the direct route, `TeeLzFundsOut` on the LayerZero
@@ -571,7 +597,8 @@ order.
 
 **EVM -> RGB (mint signer).** The enclave reads the mint from the fascia that
 rgb-lib wrote for the PSBT's transaction, and it validates no consignment.
-rgb-lib's wallet-less fascia inspection proves the commitments. It
+rgb-lib's wallet-less fascia inspection, in the
+[validator child](#validator-child), proves the commitments. It
 proves that the transaction commits exactly one mint of the pinned asset, that
 the mint issues exactly the deposited amount less the commission, and that
 the deposit names this mint and this transaction. It does not see which RGB
@@ -619,7 +646,7 @@ prefix.
 | 7 | `GetClone`: seed-export cap reached | `RESOURCE_EXHAUSTED` |
 | 8 | The deposit receipt is above the `safe` or `finalized` head. The caller waits and retries. | `FAILED_PRECONDITION`, with the fixed prefix `evm event pending finality:` |
 | 9 | The header chain has not reached a block that a proof names, or has not buried it at the required depth. The caller waits for the signer's headers and retries. The message ends with `[needs tip N, has tip M]`: the tip height the enclave needs, a lower bound, and the one it has. A block at or below the checkpoint is code 3, since no header comes for it. | `FAILED_PRECONDITION`, with the fixed prefix `bitcoin headers pending:` |
-| 10 | The burn signer ended its validator child at the kill time, before the request deadline. The consignment got no verdict. The same request can pass later, when the enclave runs fewer validations at once. A kill time that passes before the child starts, or while the enclave reads a reject list, is code 1; a reject list that the time left cannot read is code 3. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
+| 10 | The enclave ended its validator child at the kill time, before the request deadline. The consignment or the fascia got no verdict. The same request can pass later, when the enclave runs fewer validator children at once. A kill time that passes before the child starts, or while the enclave reads a reject list, is code 1; a reject list that the time left cannot read is code 3. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
 
 ## 7. Bitcoin header chain (SPV)
 
@@ -807,7 +834,7 @@ deployed.
   `total_request_timeout_secs` ([runtime-limits.md](runtime-limits.md)).
 - **Validator child.** The child contains a fault of rgb-lib, not an exploit:
   it runs as the same user as the enclave process
-  ([validator child](#validator-child-burn-signer)).
+  ([validator child](#validator-child)).
 - **Gas transactions.** The gas and fee limits apply to one transaction, not
   to a sum. A gas transaction is not linked to one checked release, and the
   LayerZero fee is not bound to its release. A compromised listener can ask

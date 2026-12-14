@@ -1,21 +1,25 @@
-//! The RGB consignment validator for one Bitcoin network.
+//! The RGB validator for one Bitcoin network: it runs rgb-lib in a validator
+//! child.
 
-#[cfg(all(rgb_to_evm, unix))]
+#[cfg(unix)]
 use super::runner::ChildProgram;
 use crate::error::EnclaveError;
 use crate::error::Result;
 use crate::networks::rgb::spv::Network;
 use rgb_lib::ChainNet;
 
-/// Validates RGB consignments of the configured Bitcoin network.
+/// Runs rgb-lib for the configured Bitcoin network in a validator child: the
+/// consignment validation of a burn, and the fascia inspection of a mint or a
+/// refill.
 ///
 /// Witness status comes from the enclave's SPV proofs. The validator makes no
 /// indexer call.
 #[derive(Debug)]
 pub struct RgbValidator {
+    #[cfg_attr(not(rgb_to_evm), allow(dead_code))]
     pub(super) chain_net: ChainNet,
-    /// The program a burn validation runs in; `None` inside a validator child.
-    #[cfg(all(rgb_to_evm, unix))]
+    /// The program a validator child runs; `None` inside a validator child.
+    #[cfg(unix)]
     pub(super) program: Option<ChildProgram>,
 }
 
@@ -31,14 +35,14 @@ impl RgbValidator {
         tracing::info!(%bitcoin_network, "RGB validator configured");
         Ok(Self {
             chain_net,
-            #[cfg(all(rgb_to_evm, unix))]
+            #[cfg(unix)]
             program: Some(child_program()?),
         })
     }
 
-    /// This validator, with its burn validations in a child of `program`. A
-    /// release build with `vsock`, as each image is, has no such choice.
-    #[cfg(all(rgb_to_evm, unix, any(test, debug_assertions, not(feature = "vsock"))))]
+    /// This validator, with its validator children of `program`. A release
+    /// build with `vsock`, as each image is, has no such choice.
+    #[cfg(all(unix, any(test, debug_assertions, not(feature = "vsock"))))]
     pub fn with_program(mut self, program: ChildProgram) -> Self {
         self.program = Some(program);
         self
@@ -55,13 +59,13 @@ impl RgbValidator {
 }
 
 /// The program of a validator child: this binary.
-#[cfg(all(rgb_to_evm, unix, not(test)))]
+#[cfg(all(unix, not(test)))]
 fn child_program() -> Result<ChildProgram> {
     ChildProgram::this_binary()
 }
 
 /// The lib entry of this test binary.
-#[cfg(all(rgb_to_evm, unix, test))]
+#[cfg(all(unix, test))]
 fn child_program() -> Result<ChildProgram> {
     ChildProgram::test_entry(super::child::lib_test_entry())
 }

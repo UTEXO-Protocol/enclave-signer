@@ -62,6 +62,7 @@ without a valid RGB transition destroys the units.
 | Backend and listener | Operator servers | Nothing | Build the PSBT and its fascia. Send the request. |
 | Parent | EC2 host | Nothing | Moves bytes. Relays KMS and S3 traffic for the seed. |
 | Mint signer | Nitro Enclave | Checks and keys | Checks the deposit and the mint. Signs the PSBT. |
+| Validator child | Nitro Enclave, a process of the mint signer's binary for one request | rgb-lib's inspection of one fascia ([specification](tee-spec.md#validator-child)) | Runs `inspect_fascia` in Stage 3. Holds no key. |
 | EVM RPC | Pinned TLS host | Receipts, canonical blocks and the selected finality head | Gives the deposit receipts and the data for the finality and block-hash checks. |
 
 The mint signer ignores the `event_valid` and `event_finalized` flags of the
@@ -73,6 +74,8 @@ It does not verify EVM consensus.
 `finalized` head, the enclave refuses with error code 8. The parent turns
 that code into `FailedPrecondition` with the fixed prefix
 `evm event pending finality:`. The bridge treats it as a wait and retries.
+A fascia inspection that the enclave ends at the kill time has code 10, and
+the same request can pass later ([error codes](tee-spec.md#63-errors)).
 Other validation failures have code 3.
 
 **No consignment.** rgb-lib commits the PSBT and then strips its RGB keys. It
@@ -96,6 +99,7 @@ sequenceDiagram
     participant L as Backend + listener
     participant P as Parent (untrusted)
     participant E as Mint signer (enclave)
+    participant V as Validator child (enclave)
     participant R as EVM RPC (pinned TLS)
 
     L->>L: mint_begin PSBT + its fascia
@@ -105,7 +109,9 @@ sequenceDiagram
     P->>E: forward over vsock
     E->>E: Stage 1: replay precheck
     E->>R: Stage 2: this deposit's receipt
-    E->>E: Stages 3-4: core on the fascia with M9, mint rule, fee, M8 sats
+    E->>V: Stage 3 in a validator child: fascia file, PSBT, pinned asset
+    V-->>E: rgb-lib's inspection, or its refusal
+    E->>E: Stages 3-4: core on the inspection with M9, mint rule, fee, M8 sats
     E->>R: Stage 6: chain id, FundsIn of this mint, finality
     E->>E: Stage 6: route amount, replay reserve
     E->>E: Stage 7: sign
@@ -218,6 +224,14 @@ inspection (`inspect_fascia`) is the only reader of the fascia: it decodes it,
 proves the commitments of F5 and F6, checks each transition of the pinned
 contract against the BFA schema that the enclave gives it (F6), and reports
 each transition typed. The rules around it are the enclave's.
+
+The inspection runs in a validator child, a process of the mint signer's
+binary for one request, with no key
+([specification](tee-spec.md#validator-child)). A fault of rgb-lib, such as
+a panic, ends the child and refuses the request; the enclave process and its
+seed stay up. The enclave checks that the inspection is of the PSBT's
+transaction, and runs the rules below on it in its own process. It ends the
+child before the request deadline and then refuses with code 10.
 
 - **M0** The mint transaction has at most `mint_max_inputs` inputs and
   `mint_max_outputs` outputs. The enclave checks this before it inspects a
@@ -526,7 +540,8 @@ The parent maps `data_type` `RGB_RIGHTS_REFILL` to `SignRightsRefill`
 (`psbt_bytes`, `fascia`). It refuses a request
 with a source proof or without `RgbData`. The reply is `SignedPsbtResponse`.
 Like every signing request it waits for `SetEndpoints`, but it reads no
-network.
+network. Its fascia inspection runs in the validator child, as a mint's does
+(Stage 3), and ends before the request deadline.
 
 The cheap checks run first.
 

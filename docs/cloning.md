@@ -3,7 +3,7 @@
 A burn signer makes its seed from OS entropy and keeps it in memory only, so
 a crash of the enclave process loses it. A fault of rgb-lib on a consignment
 ends only the validator child
-([tee-spec.md](tee-spec.md#validator-child-burn-signer)). A second burn
+([tee-spec.md](tee-spec.md#validator-child)). A second burn
 enclave gets the same seed through the cloning handshake. The handshake
 serves two jobs: a replica of a signer, and recovery after a restart. A mint
 signer does not clone. It recovers its seed through

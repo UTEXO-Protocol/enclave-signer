@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use super::{evm, rgb};
 use crate::config::BridgeConfig;
 use crate::error::{EnclaveError, Result};
-#[cfg(all(feature = "rgb-validation", rgb_to_evm))]
+#[cfg(feature = "rgb-validation")]
 use crate::networks::rgb::validation::RgbValidator;
 use crate::proto::sign_request::{DestinationNetwork, SourceNetwork};
 
@@ -25,8 +25,9 @@ pub struct RouteProof {
 
 pub struct ValidationContext<'a> {
     pub bridge_config: &'a BridgeConfig,
-    /// Consignment validation. The mint signer validates no consignment.
-    #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
+    /// Runs rgb-lib in a validator child: the consignment validation of a
+    /// burn, or the fascia inspection of a mint. `None` refuses either.
+    #[cfg(feature = "rgb-validation")]
     pub rgb_validator: Option<&'a RgbValidator>,
     #[cfg(feature = "rgb-validation")]
     pub header_chain: &'a Mutex<crate::networks::rgb::spv::HeaderChain>,
@@ -60,9 +61,8 @@ pub struct ValidationContext<'a> {
     /// Reads the asset's reject list.
     #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
     pub reject_list_reader: Option<crate::networks::rgb::validation::RejectListReader<'a>>,
-    /// The request deadline. Burn validation ends its validator child
-    /// before it.
-    #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
+    /// The request deadline. The enclave ends a validator child before it.
+    #[cfg(feature = "rgb-validation")]
     pub deadline: std::time::Instant,
 }
 

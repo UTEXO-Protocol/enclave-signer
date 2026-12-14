@@ -148,17 +148,18 @@ refuses the request and changes nothing.
 - A reject-list page must fit one EVM RPC response of the burn signer: at most
   1,008 entries.
 - A release build must have enough usable memory for four requests at the new
-  limits, a consignment scratch file for each request, on the burn signer a
-  validator reserve for each request, and the baseline. rgb-lib reads a
-  consignment, and a fascia, only from a file, and the enclave keeps that file
-  in RAM. A consignment file takes up to `max_consignment_bytes` and a fascia
-  file up to `MAX_FASCIA_BYTES`, and never more than `max_message_bytes`. A
-  request holds one such file at a time. The enclave removes the file when
-  rgb-lib ends, also after a refusal: the burn signer writes it before its
-  validator child starts and removes it after it reaps the child. The reserve
-  is the memory of a validator child beside the validation heap: its process,
-  its stack, and the verdict frame that the enclave reads, which grows with
-  `max_consignment_bytes` (`memory::validator_reserve`). This check counts one
+  limits, a scratch file for each request, a validator reserve for each
+  request, and the baseline. rgb-lib reads a consignment, and a fascia, only
+  from a file, and the enclave keeps that file in RAM. A consignment file takes
+  up to `max_consignment_bytes` and a fascia file up to `MAX_FASCIA_BYTES`, and
+  never more than `max_message_bytes`. A request holds one such file at a time.
+  The enclave removes the file when rgb-lib ends, also after a refusal: it
+  writes the file before its validator child starts and removes it after it
+  reaps the child. The reserve is the memory of a validator child beside the
+  request heap: its process, its stack, and the verdict frame that the enclave
+  reads (`memory::validator_reserve`). On the burn signer that frame grows
+  with `max_consignment_bytes`; on the mint signer it is the inspection frame
+  of the widest fascia, `memory::INSPECTION_FRAME_BYTES`. This check counts one
   file at the larger of the two limits and one reserve for each request, and
   the boot check counts them the same way for the values in force at boot. A
   refusal states how many MiB the new limits need. A
@@ -209,7 +210,7 @@ when its value is below the value in force, so it does not warn in that time.
 `total_request_timeout_secs` bounds the time of rgb-lib on one consignment:
 the burn signer ends its validator child before the deadline and refuses the
 burn with error code 10
-([tee-spec.md](tee-spec.md#validator-child-burn-signer)). No limit refuses a
+([tee-spec.md](tee-spec.md#validator-child)). No limit refuses a
 consignment for the work it asks before rgb-lib runs.
 
 These times come from a debug-mode enclave on an `m6i.2xlarge` (Intel Xeon Platinum

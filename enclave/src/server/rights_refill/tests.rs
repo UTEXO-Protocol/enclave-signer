@@ -7,6 +7,7 @@ use crate::config::BridgeConfig;
 use crate::error::EnclaveError;
 use crate::keys::{AccountType, KeyManager};
 use crate::networks::rgb::btc_ownership::tests as fx;
+use crate::networks::rgb::validation::RgbValidator;
 use crate::proto::enclave_response::Response;
 use crate::state::{EnclaveState, MAX_REFILLS_PER_HOUR};
 use crate::test_support::bfa_consignment::{self as gen, Committed, History, Issue, Utxo};
@@ -164,7 +165,8 @@ fn request(refill: &Committed) -> SignRightsRefillRequest {
 }
 
 /// A mint signer with the fixture keys, pinned to `asset_id`. No endpoint is
-/// set: a refill reads no network.
+/// set: a refill reads no network. Its validator runs the fascia inspection
+/// in a child of this test binary.
 fn context(asset_id: &str) -> ServerContext {
     let state = EnclaveState::new(Network::Testnet);
     state.initialize_from_seed(SEED).unwrap();
@@ -172,11 +174,13 @@ fn context(asset_id: &str) -> ServerContext {
         rgb_asset_id: crate::config::AssetPin::parse(asset_id).unwrap(),
         ..BridgeConfig::default()
     };
-    ServerContext::new(state, config, crate::test_support::regtest_header_chain())
+    let mut ctx = ServerContext::new(state, config, crate::test_support::regtest_header_chain());
+    ctx.launch_mut().unwrap().rgb_validator = Some(RgbValidator::new("regtest").unwrap());
+    ctx
 }
 
 fn sign(ctx: &ServerContext, req: SignRightsRefillRequest) -> Result<EnclaveResponse> {
-    handle_sign_rights_refill(ctx, req)
+    handle_sign_rights_refill(ctx, req, crate::test_support::far_deadline())
 }
 
 /// Signs the refill of `shape` and checks every input carries our signature.
@@ -197,9 +201,9 @@ fn signs(shape: Shape) {
 
 /// The request memory model (`memory.rs`): a refill through `dispatch`, with
 /// the decoded request alive while both PSBTs parse and the inputs sign,
-/// stays within the request bound and within the model. The model of a
-/// request with a fascia counts the BFA schema rules that rgb-lib builds for
-/// the inspection, which take most of the heap of a refill this small.
+/// stays within the request bound and within the model. rgb-lib's inspection
+/// and the BFA schema rules it builds are in the validator child, so this
+/// measures the enclave side.
 #[test]
 fn a_refill_through_dispatch_stays_within_the_request_bound() {
     use crate::memory::peak;
@@ -233,14 +237,7 @@ fn a_refill_through_dispatch_stays_within_the_request_bound() {
     let frame = wire.len() - 4;
     let elements = crate::framing::count_request_elements(&wire[4..]).unwrap();
     peak::assert_within_request_bound("rights refill through dispatch", frame, peak);
-    let schema = crate::memory::FASCIA_SCHEMA_BYTES;
-    peak::assert_within_model_plus(
-        "rights refill through dispatch",
-        frame,
-        elements,
-        schema,
-        peak,
-    );
+    peak::assert_within_model("rights refill through dispatch", frame, elements, peak);
 }
 
 fn refusal(shape: Shape) -> String {
@@ -282,6 +279,23 @@ fn signs_a_refill_with_one_unclosed_fee_input() {
         fee_input: true,
         ..Shape::rights(3)
     });
+}
+
+/// A mint signer inspects a fascia only in a validator child. With no
+/// validator it refuses a refill that would otherwise sign, code 3.
+#[test]
+fn refuses_a_refill_without_a_validator() {
+    let keys = fx::km();
+    let (history, refill) = build(&keys, &Shape::rights(2));
+    let mut ctx = context(&history.contract_id.to_string());
+    ctx.launch_mut().unwrap().rgb_validator = None;
+    let err = sign(&ctx, request(&refill)).unwrap_err();
+    assert_eq!(err.error_code(), 3, "{err}");
+    assert!(
+        err.to_string()
+            .contains("the fascia cannot be inspected: no RGB validator is configured"),
+        "{err}"
+    );
 }
 
 /// The output is the enclave's own on either account, so only RR9 stops this one.

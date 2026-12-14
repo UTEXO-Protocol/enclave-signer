@@ -268,6 +268,7 @@ fn committed(history: &mut History, transition: Transition) -> Result<Committed>
         "fascia",
         crate::networks::rgb::psbt_commit::Pin::for_test(history.contract_id),
         &|_, _| false,
+        &crate::networks::rgb::psbt_commit::in_process,
     )
 }
 

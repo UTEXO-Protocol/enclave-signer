@@ -6,7 +6,8 @@
 //!
 //! Cheapest first, since the listener gRPC has no auth: a PSBT-only gate and
 //! the rate limit, then the committed transition, then key ownership of each
-//! new right. No network.
+//! new right. No network. rgb-lib's inspection of the fascia runs in a
+//! validator child, which the enclave ends before the request deadline.
 
 use super::context::ServerContext;
 use super::signers::sign_colored_psbt;
@@ -18,6 +19,7 @@ use crate::proto::{EnclaveResponse, SignRightsRefillRequest};
 pub(super) fn handle_sign_rights_refill(
     ctx: &ServerContext,
     req: SignRightsRefillRequest,
+    deadline: std::time::Instant,
 ) -> Result<EnclaveResponse> {
     let psbt = psbt_validation::parse_psbt_shape(&req.psbt_bytes)?;
     ctx.state
@@ -36,11 +38,14 @@ pub(super) fn handle_sign_rights_refill(
             })
             .unwrap_or(false)
     };
+    let inspect =
+        crate::networks::rgb::psbt_commit::in_child(ctx.launch()?.rgb_validator.as_ref(), deadline);
     let rights = crate::networks::rgb::validate_rights_refill(
         &req,
         &psbt,
         &ctx.bridge_config,
         &own_colored_vout,
+        &inspect,
     )?;
     ctx.state
         .with_keys(|keys| psbt_validation::assert_refill_rights_owned(&psbt, &rights, keys))?;

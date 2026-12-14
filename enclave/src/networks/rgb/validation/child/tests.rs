@@ -30,7 +30,38 @@ fn run_fault(fault: &str) -> i32 {
         }
         "abort" => std::process::abort(),
         "exit" => 3,
+        // Reads its start frame, then waits for its end.
+        "stall" => {
+            let _io = start();
+            hang()
+        }
+        // Answers its start frame with `verdict`, for the enclave to judge.
+        #[cfg(evm_to_rgb)]
+        "inspected-garbage" => send_verdict(ipc::verdict::Outcome::Inspected(
+            prost::bytes::Bytes::from_static(b"not the JSON of an inspection"),
+        )),
+        #[cfg(evm_to_rgb)]
+        "validated" => send_verdict(ipc::verdict::Outcome::Validated(Box::default())),
+        #[cfg(evm_to_rgb)]
+        "held" => send_verdict(ipc::verdict::Outcome::Refused(ipc::Refusal {
+            kind: ipc::REFUSAL_HELD,
+            text: prost::bytes::Bytes::new(),
+        })),
+        // Asks the enclave for a header, which an inspection never does.
+        #[cfg(evm_to_rgb)]
+        "request" => {
+            let mut io = start();
+            framing::write_message(
+                &mut io,
+                &ipc::ToEnclave {
+                    body: Some(to_enclave::Body::Header(1)),
+                },
+            )
+            .unwrap();
+            hang()
+        }
         // Reports its pid as the height of a header, then waits for its end.
+        #[cfg(rgb_to_evm)]
         "hang" => {
             let mut io = start();
             ask(&mut io, report_pid());
@@ -38,6 +69,7 @@ fn run_fault(fault: &str) -> i32 {
         }
         // Reports its pid as the height of a header, asks for its reject
         // list, then waits for its end.
+        #[cfg(rgb_to_evm)]
         "list" => {
             let mut io = start();
             ask(&mut io, report_pid());
@@ -61,6 +93,7 @@ fn run_fault(fault: &str) -> i32 {
             io.write_all(&u32::MAX.to_le_bytes()).unwrap();
             hang()
         }
+        #[cfg(rgb_to_evm)]
         "header-then-abort" => {
             let mut io = start();
             ask(&mut io, to_enclave::Body::Header(1));
@@ -127,7 +160,26 @@ fn start() -> UnixStream {
     io
 }
 
+/// Reads the start frame and answers it with a verdict of `outcome`.
+#[cfg(evm_to_rgb)]
+fn send_verdict(outcome: ipc::verdict::Outcome) -> i32 {
+    let mut io = start();
+    let verdict = to_enclave::Body::Verdict(ipc::Verdict {
+        outcome: Some(outcome),
+        peak_rss_bytes: 0,
+    });
+    framing::write_message(
+        &mut io,
+        &ipc::ToEnclave {
+            body: Some(verdict),
+        },
+    )
+    .unwrap();
+    hang()
+}
+
 /// Sends `request` and reads the answer.
+#[cfg(rgb_to_evm)]
 fn ask(io: &mut UnixStream, request: to_enclave::Body) {
     framing::write_message(
         io,
@@ -140,6 +192,7 @@ fn ask(io: &mut UnixStream, request: to_enclave::Body) {
 }
 
 /// Asks for the header at the height of this pid, which the test records.
+#[cfg(rgb_to_evm)]
 fn report_pid() -> to_enclave::Body {
     to_enclave::Body::Header(std::process::id())
 }
@@ -180,8 +233,17 @@ fn refusal_of(body: to_enclave::Body) -> (u32, String) {
     }
 }
 
+/// A start frame of a fascia inspection, with no PSBT.
+fn inspect_job() -> ipc::Start {
+    ipc::Start {
+        limits: None,
+        job: Some(start::Job::Inspect(ipc::Inspect::default())),
+    }
+}
+
 /// A release child refuses a job when a confinement step failed. A debug
 /// child goes on to the job, whose empty chain it refuses.
+#[cfg(rgb_to_evm)]
 #[test]
 fn a_release_child_refuses_a_job_it_could_not_confine() {
     let (io, _enclave) = UnixStream::pair().unwrap();
@@ -196,8 +258,41 @@ fn a_release_child_refuses_a_job_it_could_not_confine() {
     }
 }
 
+/// A release child refuses an inspection when a confinement step failed. A
+/// debug child goes on to the job, whose network code 0 it refuses.
+#[cfg(evm_to_rgb)]
+#[test]
+fn a_release_child_refuses_an_inspection_it_could_not_confine() {
+    let (io, _enclave) = UnixStream::pair().unwrap();
+    let failed = || Err("no confinement".to_string());
+    let refused = refusal_of(run_job(inspect_job(), failed(), &build(false), &io));
+    let confine = "the validator could not confine itself: no confinement";
+    assert_eq!(refused, (ipc::REFUSAL_INTERNAL, confine.into()));
+    for (confined, build) in [(failed(), build(true)), (Ok(()), build(false))] {
+        let (kind, text) = refusal_of(run_job(inspect_job(), confined, &build, &io));
+        assert_eq!(kind, ipc::REFUSAL_INTERNAL);
+        assert!(text.contains("unknown network code 0"), "{text}");
+    }
+}
+
+/// The child of each signer refuses the job of the other one: a mint signer
+/// validates no consignment, and a burn signer inspects no fascia.
+#[test]
+fn a_child_refuses_the_job_of_the_other_signer() {
+    let (io, _enclave) = UnixStream::pair().unwrap();
+    let (other, name) = if cfg!(rgb_to_evm) {
+        (inspect_job(), "fascia inspection")
+    } else {
+        (validate_job(), "consignment validation")
+    };
+    let refused = refusal_of(run_job(other, Ok(()), &build(false), &io));
+    let text = format!("this signer runs no {name} job");
+    assert_eq!(refused, (ipc::REFUSAL_INTERNAL, text));
+}
+
 /// A start frame needs its job and the limits in force: the child has no
 /// default of its own for either.
+#[cfg(rgb_to_evm)]
 #[test]
 fn a_start_frame_without_its_job_or_limits_is_refused() {
     let (io, _enclave) = UnixStream::pair().unwrap();
@@ -219,6 +314,7 @@ fn a_start_frame_without_its_job_or_limits_is_refused() {
     assert_eq!(refused, (ipc::REFUSAL_INTERNAL, text.into()));
 }
 
+#[cfg(rgb_to_evm)]
 fn assert_answer_refused<T: std::fmt::Debug>(
     answer: &impl Message,
     resolve: impl FnOnce(&EnclaveLink<'_>) -> Result<T>,
@@ -239,6 +335,7 @@ fn assert_answer_refused<T: std::fmt::Debug>(
     );
 }
 
+#[cfg(rgb_to_evm)]
 #[test]
 fn each_request_refuses_an_answer_of_another_kind() {
     let header = bitcoin::consensus::serialize(
@@ -271,6 +368,7 @@ fn each_request_refuses_an_answer_of_another_kind() {
     );
 }
 
+#[cfg(rgb_to_evm)]
 #[test]
 fn a_header_request_refuses_an_answer_without_a_body() {
     // A zero-length payload fails in framing. An unknown protobuf field
@@ -288,6 +386,7 @@ fn a_header_request_refuses_an_answer_without_a_body() {
     );
 }
 
+#[cfg(rgb_to_evm)]
 #[test]
 fn a_header_request_refuses_a_truncated_header() {
     let header = bitcoin::constants::genesis_block(bitcoin::Network::Regtest).header;
@@ -303,6 +402,7 @@ fn a_header_request_refuses_a_truncated_header() {
     );
 }
 
+#[cfg(rgb_to_evm)]
 #[test]
 fn a_lock_bind_request_refuses_a_truncated_lock_record() {
     let answer = ipc::ToChild {
@@ -314,6 +414,7 @@ fn a_lock_bind_request_refuses_a_truncated_lock_record() {
     assert_answer_refused(&answer, |link| link.bind(&[]), "bytes of lock records");
 }
 
+#[cfg(rgb_to_evm)]
 #[test]
 fn a_reject_list_request_refuses_an_invalid_decision() {
     let mut entries = vec![0; ipc::ENTRY_RECORD_BYTES];

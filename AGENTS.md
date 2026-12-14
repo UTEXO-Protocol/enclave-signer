@@ -292,9 +292,11 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   lock the enclave bound. Refuse on a resolver error or an rgb-lib warning.
   The burn signer runs rgb-lib's validation and inspection only in its
   validator child, and the enclave process gives each resolver answer
-  ([validator child](docs/tee-spec.md#validator-child-burn-signer)).
+  ([validator child](docs/tee-spec.md#validator-child)).
   Prove what a mint or refill transaction commits only with rgb-lib's
-  `inspect_fascia`, and refuse what it refuses. Give it the BFA schema for the
+  `inspect_fascia`, and refuse what it refuses. The mint signer runs it only
+  in its validator child, and applies its own rules to the inspection in the
+  enclave process. Give it the BFA schema for the
   pinned asset, so rgb-lib checks the structure of each transition of that
   asset, and refuse a bundle of the pinned asset that rgb-lib did not check
   against it. Read past a bundle of another contract; do not refuse it. The

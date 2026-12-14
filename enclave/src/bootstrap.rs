@@ -9,7 +9,7 @@ use crate::networks::rgb::spv::Network;
 use crate::networks::rgb::spv::{
     resolve_checkpoint, CheckpointSource, HeaderChain, CHECKPOINT_ENV,
 };
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 use crate::networks::rgb::validation::ChildReport;
 #[cfg(feature = "rgb-validation")]
 use crate::networks::rgb::validation::RgbValidator;
@@ -26,10 +26,10 @@ pub fn init_tracing() {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 }
 
-/// Runs this process as a validator child of the burn signer when its one
+/// Runs this process as a validator child of a signer when its one
 /// argument is `CHILD_ARG`. Returns the child's exit code, or `None` for the
 /// enclave. The host passes the enclave no argument, so it cannot pick this.
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 pub fn validator_child() -> Option<i32> {
     use crate::networks::rgb::validation::{serve_validator_child, CHILD_ARG};
     let mut args = std::env::args_os().skip(1);
@@ -41,7 +41,7 @@ pub fn validator_child() -> Option<i32> {
 
 /// Install the tracing subscriber of a validator child: the filter of
 /// [`init_tracing`], written to stderr, as the child's stdout goes nowhere.
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 pub(crate) fn init_child_tracing() {
     let filter = alloy_http_off(tracing_subscriber::EnvFilter::from_default_env());
     let _ = tracing_subscriber::fmt()
@@ -217,12 +217,12 @@ pub fn log_policy(policy: &SecurityPolicy) {
     }
 }
 
-/// Refuses to start a release burn signer whose validator child does not
+/// Refuses to start a release signer whose validator child does not
 /// start or confine itself, or whose kernel could end the enclave instead of
 /// a child when memory runs out. A release build first sets
 /// [`OVERCOMMIT_SYSCTL`]. A debug build logs a warning. `main` panics on the
 /// refusal.
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 pub fn check_validator_child(build: &BuildContext) -> Result<(), String> {
     use crate::networks::rgb::validation::{probe_validator_child, ChildProgram};
     let set = overcommit_for(build, std::path::Path::new(OVERCOMMIT_SYSCTL));
@@ -232,17 +232,17 @@ pub fn check_validator_child(build: &BuildContext) -> Result<(), String> {
 }
 
 /// The `vm.overcommit_memory` sysctl.
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 const OVERCOMMIT_SYSCTL: &str = "/proc/sys/vm/overcommit_memory";
 
 /// The `vm.overcommit_memory` value that grants each allocation
 /// (`OVERCOMMIT_ALWAYS` in `include/uapi/linux/mman.h`).
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 const OVERCOMMIT_ALWAYS: u64 = 1;
 
 /// Writes [`OVERCOMMIT_ALWAYS`] to the sysctl at `path` in a release build.
 /// A debug build leaves the setting of its host as it is.
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 fn overcommit_for(build: &BuildContext, path: &std::path::Path) -> Result<(), String> {
     if build.debug_or_test {
         return Ok(());
@@ -253,7 +253,7 @@ fn overcommit_for(build: &BuildContext, path: &std::path::Path) -> Result<(), St
 
 /// Judges the kernel policy and the report of a probe child for
 /// [`check_validator_child`].
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 fn judge_validator_child(
     kernel: Result<(), String>,
     report: crate::error::Result<ChildReport>,
@@ -296,7 +296,7 @@ fn judge_validator_child(
 /// Refuses kernel settings, and an OOM score adjustment of the enclave, under
 /// which an out-of-memory can end the enclave before a validator child, which
 /// has the highest OOM score. Only Linux has these values to read.
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 fn kernel_oom_policy() -> Result<(), String> {
     oom_policy(
         |name| std::fs::read_to_string(format!("/proc/sys/vm/{name}")),
@@ -306,7 +306,7 @@ fn kernel_oom_policy() -> Result<(), String> {
 
 /// [`kernel_oom_policy`] with `read` giving each `vm` sysctl by its name, and
 /// `enclave_adj` the OOM score adjustment of the enclave.
-#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[cfg(all(feature = "rgb-validation", unix))]
 fn oom_policy(
     read: impl Fn(&str) -> std::io::Result<String>,
     enclave_adj: std::io::Result<String>,
@@ -521,8 +521,8 @@ pub fn build_evm_rpc_client(
     }
 }
 
-/// The boot check of the validator child of the burn signer.
-#[cfg(all(test, feature = "rgb-validation", rgb_to_evm, unix))]
+/// The boot check of the validator child.
+#[cfg(all(test, feature = "rgb-validation", unix))]
 mod validator_child_tests {
     use super::{judge_validator_child, oom_policy, overcommit_for, OVERCOMMIT_ALWAYS};
     use crate::error::EnclaveError;
@@ -546,10 +546,10 @@ mod validator_child_tests {
         })
     }
 
-    /// A release burn signer starts only with a probe child that confined
+    /// A release signer starts only with a probe child that confined
     /// itself and a kernel that ends a child first. A debug build starts.
     #[test]
-    fn a_release_burn_signer_refuses_to_start_without_a_working_child() {
+    fn a_release_signer_refuses_to_start_without_a_working_child() {
         assert_eq!(
             judge_validator_child(Ok(()), report(true), &build(false)),
             Ok(())

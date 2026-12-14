@@ -68,11 +68,11 @@ compile_error!(
      mint path. Do not set direction cfgs by hand; `build.rs` derives them"
 );
 
-// The burn signer validates each consignment in a child process, over a Unix
-// socket pair.
-#[cfg(all(feature = "burn-signer", not(unix)))]
+// Each signer runs rgb-lib in a child process, over a Unix socket pair: the burn
+// signer its consignment validation, the mint signer its fascia inspection.
+#[cfg(all(feature = "rgb-validation", not(unix)))]
 compile_error!(
-    "burn-signer needs a Unix target: it runs RGB validation in a child process over a Unix \
+    "a signer role needs a Unix target: it runs rgb-lib in a validator child over a Unix \
      socket pair"
 );
 
