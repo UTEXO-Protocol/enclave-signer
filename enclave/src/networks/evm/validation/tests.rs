@@ -98,7 +98,7 @@ fn with_ctx<T>(config: &BridgeConfig, f: impl FnOnce(&ValidationContext<'_>) -> 
     ));
     let ctx = ValidationContext {
         bridge_config: config,
-        #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
+        #[cfg(feature = "rgb-validation")]
         rgb_validator: None,
         #[cfg(feature = "rgb-validation")]
         header_chain: &header_chain,
@@ -108,7 +108,7 @@ fn with_ctx<T>(config: &BridgeConfig, f: impl FnOnce(&ValidationContext<'_>) -> 
         anchor_binder: None,
         #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
         reject_list_reader: None,
-        #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
+        #[cfg(feature = "rgb-validation")]
         deadline: crate::test_support::far_deadline(),
     };
     f(&ctx)

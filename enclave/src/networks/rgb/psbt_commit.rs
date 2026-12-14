@@ -9,6 +9,11 @@
 //! carries, and each bundle commits the transitions it holds and no other. It
 //! reports each transition typed.
 //!
+//! A request runs `inspect_fascia` in a validator child
+//! ([`super::validation`]), so a fault of rgb-lib ends the child and not the
+//! enclave process. The child runs [`inspect_file`] and sends the inspection
+//! back. The rules below run in the enclave process.
+//!
 //! A fascia does not carry the schema of its assets, so the enclave gives
 //! rgb-lib the BFA schema for the pinned asset, the schema this image signs
 //! for. rgb-lib then checks the structure of every transition against it: the
@@ -26,18 +31,23 @@
 //! (F3-F6, M9) are those of `docs/mint-flow.md` section 5.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use bitcoin::psbt::Psbt;
 use rgb_lib::no_wallet::{inspect_fascia, RgbInspection, RgbOutputInfo};
 use rgb_lib::{AssetSchema, BitcoinNetwork, CloseMethod, ContractId, OpId, TypeOfTransition};
 
-use super::validation::decode_opid;
+use super::validation::{decode_opid, RgbValidator};
 use crate::config::BridgeConfig;
 use crate::error::{EnclaveError, Result};
 
 /// Tells whether `vout` of the tx being signed is an output of this enclave's
 /// Colored account, which is where rgb-lib puts the RGB change of a mint.
 pub(crate) type OwnVout<'a> = &'a dyn Fn(&Psbt, u32) -> bool;
+
+/// Runs rgb-lib's inspection of the fascia `bytes` of the PSBT's tx under the
+/// pins. A request runs it in a validator child ([`in_child`]).
+pub(crate) type Inspect<'a> = &'a dyn Fn(&Psbt, &[u8], Pin) -> Result<RgbInspection>;
 
 /// The types rgb-lib moves the other allocations of a spent UTXO with, of
 /// those the BFA schema defines. In the pinned contract a burn, a mint or a
@@ -70,7 +80,7 @@ pub struct Pin {
     /// mint rules report (M7). No binding, hash or signed value reads it: the
     /// lock binds the seal through the OpId, so the prefix only has to name
     /// the image's network.
-    network: BitcoinNetwork,
+    pub network: BitcoinNetwork,
 }
 
 impl Pin {
@@ -123,13 +133,14 @@ fn rgb_lib_network(cfg: &BridgeConfig) -> BitcoinNetwork {
 ///
 /// The size bound, `MAX_FASCIA_BYTES`, runs before the bytes reach a scratch
 /// file or rgb-lib. It bounds the bytes, and with them the bundles a fascia
-/// can hold, not the work of the MPC rebuild in [`inspect`].
+/// can hold, not the work of the MPC rebuild in [`inspect_file`].
 pub(crate) fn committed_transition(
     psbt: &Psbt,
     bytes: &[u8],
     field: &str,
     pin: Pin,
     own_vout: OwnVout<'_>,
+    inspect: Inspect<'_>,
 ) -> Result<Committed> {
     if bytes.is_empty() {
         return Err(EnclaveError::CrossCheck(format!(
@@ -139,7 +150,15 @@ pub(crate) fn committed_transition(
     }
     crate::config::check_fascia_size(field, bytes)?;
     let txid = psbt.unsigned_tx.compute_txid();
-    let inspection = inspect(psbt, bytes, field, pin)?;
+    let inspection = inspect(psbt, bytes, pin)?;
+    // rgb-lib refuses a fascia of another tx. The inspection comes from
+    // another process, so its txid is checked here too.
+    if inspection.txid != txid.to_string() {
+        return Err(EnclaveError::Internal(format!(
+            "the inspection of the {field} is of transaction {}, not of the PSBT's {txid}",
+            inspection.txid
+        )));
+    }
     let transition = pinned_transition(&inspection, field, pin, txid, psbt, own_vout)?;
     let opid = OpId::from(decode_opid(&transition.opid)?);
     Ok(Committed {
@@ -149,8 +168,41 @@ pub(crate) fn committed_transition(
     })
 }
 
-/// rgb-lib's wallet-less fascia inspection, over the request bytes in a
-/// scratch file: rgb-lib reads a fascia only from a path.
+/// The inspection of a request: [`inspect_file`] in a validator child of
+/// `validator`, which the enclave ends before `deadline`. Without a validator
+/// the request is refused.
+pub(crate) fn in_child(
+    validator: Option<&RgbValidator>,
+    deadline: Instant,
+) -> impl Fn(&Psbt, &[u8], Pin) -> Result<RgbInspection> + '_ {
+    move |psbt, bytes, pin| {
+        let validator = validator.ok_or_else(|| {
+            EnclaveError::CrossCheck(
+                "the fascia cannot be inspected: no RGB validator is configured - refusing to sign"
+                    .into(),
+            )
+        })?;
+        validator.inspect_in_child(psbt, bytes, pin.network, pin.contract, deadline)
+    }
+}
+
+/// [`inspect_file`] in this process, over `bytes` in a scratch file. The
+/// tests of the rules read a fascia this way; a request reads it through
+/// [`in_child`].
+#[cfg(test)]
+pub(crate) fn in_process(psbt: &Psbt, bytes: &[u8], pin: Pin) -> Result<RgbInspection> {
+    super::scratch::with_scratch_file("fascia", bytes, |path| {
+        let path = path.to_str().ok_or_else(|| {
+            EnclaveError::Internal(format!("scratch path {} is not UTF-8", path.display()))
+        })?;
+        inspect_file(psbt.to_string(), path, pin.network, pin.contract)
+    })
+}
+
+/// rgb-lib's wallet-less fascia inspection of the file at `path`, for the tx
+/// of `psbt`, the PSBT in base64 as rgb-lib parses it. A validator child runs
+/// it: rgb-lib reads a fascia only from a path, so the enclave writes the
+/// request bytes to a scratch file first.
 ///
 /// F5: no entropy is passed, so rgb-lib takes the one the fascia's MPC
 /// commitment carries, and refuses a concealed commitment that carries none.
@@ -165,33 +217,28 @@ pub(crate) fn committed_transition(
 /// asset to a schema: the binding is this image's, which signs for one BFA
 /// asset. The enclave knows the schema of no other contract, so rgb-lib
 /// checks the bundles of other contracts against none.
-fn inspect(psbt: &Psbt, bytes: &[u8], field: &str, pin: Pin) -> Result<RgbInspection> {
-    // rgb-lib parses the PSBT from its base64 form.
-    let psbt = psbt.to_string();
-    super::scratch::with_scratch_file(field, bytes, |path| {
-        let path = path.to_str().ok_or_else(|| {
-            EnclaveError::Internal(format!("scratch path {} is not UTF-8", path.display()))
-        })?;
-        let max_bytes = crate::config::MAX_FASCIA_BYTES as u64;
-        let max_bundles = crate::config::MAX_FASCIA_BUNDLES;
-        let inspected = inspect_fascia(
-            psbt,
-            path.to_string(),
-            None,
-            max_bytes,
-            max_bundles,
-            pin.network,
-            Some(HashMap::from([(
-                pin.contract.to_string(),
-                AssetSchema::Bfa,
-            )])),
-        );
-        inspected.map_err(|e| {
-            EnclaveError::CrossCheck(format!(
-                "rgb-lib refused the {field} of this tx: {e} - refusing to sign state moves the \
-                 enclave cannot see"
-            ))
-        })
+pub(crate) fn inspect_file(
+    psbt: String,
+    path: &str,
+    network: BitcoinNetwork,
+    contract: ContractId,
+) -> Result<RgbInspection> {
+    let max_bytes = crate::config::MAX_FASCIA_BYTES as u64;
+    let max_bundles = crate::config::MAX_FASCIA_BUNDLES;
+    let inspected = inspect_fascia(
+        psbt,
+        path.to_string(),
+        None,
+        max_bytes,
+        max_bundles,
+        network,
+        Some(HashMap::from([(contract.to_string(), AssetSchema::Bfa)])),
+    );
+    inspected.map_err(|e| {
+        EnclaveError::CrossCheck(format!(
+            "rgb-lib refused the fascia of this tx: {e} - refusing to sign state moves the \
+             enclave cannot see"
+        ))
     })
 }
 

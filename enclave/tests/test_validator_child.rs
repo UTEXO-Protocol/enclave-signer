@@ -1,21 +1,28 @@
-//! The burn signer binary as a validator child: the mode switch, the probe,
-//! and a burn whose validation the enclave ends before the request deadline.
-#![cfg(all(feature = "rgb-validation", rgb_to_evm))]
+//! The signer binary as a validator child: the mode switch and the probe on
+//! either signer, and on the burn signer a burn whose validation the enclave
+//! ends before the request deadline.
+#![cfg(all(feature = "rgb-validation", unix))]
 
 // The tests here use only the long burn of the shared fixture.
+#[cfg(rgb_to_evm)]
 #[allow(dead_code)]
 #[path = "support/bfa_burn.rs"]
 mod burn_fixture;
 
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(rgb_to_evm)]
+use std::time::Instant;
 
+#[cfg(rgb_to_evm)]
 use utexo_bridge_enclave::conn::RESPONSE_MARGIN;
 use utexo_bridge_enclave::networks::rgb::validation::{
     probe_validator_child, ChildProgram, CHILD_ARG,
 };
+#[cfg(rgb_to_evm)]
 use utexo_bridge_enclave::proto::enclave_response::Response;
 
+#[cfg(rgb_to_evm)]
 use burn_fixture::{exchange_until, Fixture, Route};
 
 const ENCLAVE: &str = env!("CARGO_BIN_EXE_utexo-bridge-enclave");
@@ -76,12 +83,14 @@ fn the_enclave_binary_answers_the_probe() {
 
 /// The time the validator child of the long burn gets before the enclave
 /// ends it. Its validation takes several times as long.
+#[cfg(rgb_to_evm)]
 const BUDGET: Duration = Duration::from_millis(300);
 
 /// A burn whose validation outlasts its deadline is refused before that
 /// deadline: the enclave ends its validator child, or starts none when the
 /// steps before it spent the time. The enclave then signs the same burn with
 /// the default deadline.
+#[cfg(rgb_to_evm)]
 #[test]
 fn a_burn_past_its_deadline_is_refused_before_it_and_the_enclave_signs_after() {
     let fixture = Fixture::after_transfers(Route::Direct, 2_000);

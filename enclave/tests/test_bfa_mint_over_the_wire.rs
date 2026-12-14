@@ -52,6 +52,7 @@ use utexo_bridge_enclave::keys::{AccountType, KeyManager};
 use utexo_bridge_enclave::networks::evm::events::{EvmReceiptProvider, LogEntry, ReceiptData};
 use utexo_bridge_enclave::networks::evm::reject_list::{entriesCall, lengthCall, Entry};
 use utexo_bridge_enclave::networks::rgb::spv::{checkpoint_for, HeaderChain, Network as SpvNet};
+use utexo_bridge_enclave::networks::rgb::validation::{ChildProgram, RgbValidator};
 use utexo_bridge_enclave::policy::{BuildContext, EvmDataSource, SecurityPolicy};
 use utexo_bridge_enclave::proto::enclave_request::Request;
 use utexo_bridge_enclave::proto::enclave_response::Response;
@@ -522,7 +523,10 @@ fn context(bridge_config: BridgeConfig, chain: DepositChain) -> ServerContext {
     );
     let launch = ctx.launch_mut().unwrap();
     launch.policy = policy;
-    // No RGB validator: the mint signer reads no consignment.
+    // The fascia inspection runs in a validator child: the enclave binary
+    // that cargo built for this test.
+    let child = ChildProgram::binary(env!("CARGO_BIN_EXE_utexo-bridge-enclave"));
+    launch.rgb_validator = Some(RgbValidator::new("regtest").unwrap().with_program(child));
     launch.evm_rpc_client = Some(Box::new(chain));
     ctx
 }

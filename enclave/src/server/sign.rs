@@ -141,7 +141,7 @@ fn sign(
 
     let validation_ctx = ValidationContext {
         bridge_config: &ctx.bridge_config,
-        #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
+        #[cfg(feature = "rgb-validation")]
         rgb_validator: ctx.launch()?.rgb_validator.as_ref(),
         #[cfg(feature = "rgb-validation")]
         header_chain: &ctx.header_chain,
@@ -159,7 +159,7 @@ fn sign(
         anchor_binder: Some(&anchor_binder),
         #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
         reject_list_reader: Some(&reject_list_reader),
-        #[cfg(all(feature = "rgb-validation", rgb_to_evm))]
+        #[cfg(feature = "rgb-validation")]
         deadline,
     };
     let source_validated = validate_source(req.amount, source_ref, &validation_ctx)?;

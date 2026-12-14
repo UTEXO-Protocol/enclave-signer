@@ -25,7 +25,7 @@ use crate::networks::rgb::psbt_validation::{
     assert_mint_sats, fee_key_path_inputs_scoped, MintFacts, MintRecipient,
 };
 use crate::networks::rgb::spv_crosscheck::ChainPins;
-use crate::networks::rgb::validation;
+use crate::networks::rgb::validation::{self, RgbValidator};
 use crate::proto::SignRightsRefillRequest;
 use crate::test_support::bfa_consignment::{self as gen, Committed as Made, History, Issue, Utxo};
 
@@ -202,14 +202,17 @@ fn route_mint_as(
         *bound.borrow_mut() = Some(mint.clone());
         Ok(())
     };
+    let validator = RgbValidator::new("regtest").unwrap();
     let mut ctx = ValidationContext {
         bridge_config: cfg,
+        rgb_validator: Some(&validator),
         header_chain: &chain,
         chain_pins: &ChainPins::new(),
         psbt_fee_key_paths: Some(&key_paths),
         mint_binder: Some(&binder),
         mint_sats: Some(&sats),
         own_colored_vout: Some(&own_vout),
+        deadline: crate::test_support::far_deadline(),
     };
     edit(&mut ctx);
     let result = validate_destination_anchor(destination, minted, commission, &ctx);
@@ -1488,7 +1491,20 @@ fn run_refill(
     request: &SignRightsRefillRequest,
     history: &History,
 ) -> Result<Vec<u32>> {
-    validate_rights_refill(request, &refill.psbt, &pinned(history), &|_, _| false)
+    refill_through_child(request, &refill.psbt, &pinned(history), &|_, _| false)
+}
+
+/// [`validate_rights_refill`] as a request runs it: with rgb-lib's inspection
+/// in a validator child, here a child of this test binary.
+fn refill_through_child(
+    request: &SignRightsRefillRequest,
+    psbt: &Psbt,
+    cfg: &BridgeConfig,
+    own_vout: psbt_commit::OwnVout<'_>,
+) -> Result<Vec<u32>> {
+    let validator = RgbValidator::new("regtest").unwrap();
+    let inspect = psbt_commit::in_child(Some(&validator), crate::test_support::far_deadline());
+    validate_rights_refill(request, psbt, cfg, own_vout, &inspect)
 }
 
 /// A refill's UTXO can hold other state too, which rgb-lib moves the same
@@ -1506,7 +1522,7 @@ fn a_refill_takes_another_assets_state_wherever_it_moves() {
             psbt_bytes: made.psbt.serialize(),
             fascia: made.fascia_bytes(),
         };
-        let read = validate_rights_refill(&request, &made.psbt, &pinned(&history), &|_, _| true);
+        let read = refill_through_child(&request, &made.psbt, &pinned(&history), &|_, _| true);
         assert_eq!(read.unwrap(), vec![1, 2, 3], "moved to vout {moved_to}");
     }
 }
@@ -1541,7 +1557,7 @@ fn refill_beside_a_second_right(side_output: TxOut, is_claimed: bool) -> Result<
         fascia: made.fascia_bytes(),
     };
     let own_vout = our_colored_vout(&keys);
-    validate_rights_refill(&request, &made.psbt, &pinned(&history), &own_vout)
+    refill_through_child(&request, &made.psbt, &pinned(&history), &own_vout)
 }
 
 /// RR7 refuses a propagate that closes two rights, so a second right moves by
@@ -1583,7 +1599,7 @@ fn an_unpinned_signer_refuses_a_refill() {
     let keys = fx::km();
     let (mut history, rights) = seeded(&keys);
     let (refill, request) = refill_request(&mut history, rights[0]);
-    let err = validate_rights_refill(&request, &refill.psbt, &BridgeConfig::default(), &|_, _| {
+    let err = refill_through_child(&request, &refill.psbt, &BridgeConfig::default(), &|_, _| {
         false
     })
     .unwrap_err()
@@ -1611,7 +1627,7 @@ fn refuses_a_refill_of_another_asset() {
     let (refill, request) = refill_request(&mut history, rights[0]);
     let (other, ..) = seeded_other();
     let err =
-        validate_rights_refill(&request, &refill.psbt, &pinned(&other), &|_, _| false).unwrap_err();
+        refill_through_child(&request, &refill.psbt, &pinned(&other), &|_, _| false).unwrap_err();
     assert!(
         err.to_string()
             .contains("no transition of the pinned RGB_ASSET_ID"),
@@ -1648,7 +1664,7 @@ fn reads_a_refill_a_real_rgb_lib_wallet_built() {
         ..Default::default()
     };
     let own_vout = our_colored_vout(&keys);
-    let rights = validate_rights_refill(&request, &psbt, &cfg, &own_vout).unwrap();
+    let rights = refill_through_child(&request, &psbt, &cfg, &own_vout).unwrap();
     assert_eq!(rights, vec![1, 2, 3]);
     assert!(rights.iter().all(|&vout| own_vout(&psbt, vout)));
 }
@@ -1658,7 +1674,7 @@ fn reads_a_refill_a_real_rgb_lib_wallet_built() {
 fn refuses_a_real_rgb_lib_refill_under_another_pin() {
     let (keys, request, psbt) = real_refill();
     let (_, _, other) = real_mint();
-    let err = validate_rights_refill(&request, &psbt, &other, &our_colored_vout(&keys))
+    let err = refill_through_child(&request, &psbt, &other, &our_colored_vout(&keys))
         .unwrap_err()
         .to_string();
     assert!(
@@ -1828,6 +1844,7 @@ fn a_refill_reads_the_same_from_the_fascia_as_from_consensus() {
         "fascia",
         psbt_commit::Pin::for_test(history.contract_id),
         &|_, _| false,
+        &psbt_commit::in_process,
     )
     .unwrap();
 

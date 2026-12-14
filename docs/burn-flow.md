@@ -37,7 +37,7 @@ no split.
 | Backend and listener | Operator servers | Nothing | Build the `fundsOut` calldata. Send the request. |
 | Parent | EC2 host | Nothing. On public Signet: its Bitcoin headers. | Moves bytes. Sends Bitcoin headers to the enclave. |
 | Burn signer | Nitro Enclave | Checks and keys | Checks the burn. Signs the release and the gas transaction. |
-| Validator child | Nitro Enclave, a process of the burn signer's binary for one request | Its verdict on one consignment ([specification](tee-spec.md#validator-child-burn-signer)) | Runs rgb-lib on the consignment in Stage 2. Asks the burn signer for each resolver answer. |
+| Validator child | Nitro Enclave, a process of the burn signer's binary for one request | Its verdict on one consignment ([specification](tee-spec.md#validator-child)) | Runs rgb-lib on the consignment in Stage 2. Asks the burn signer for each resolver answer. |
 | `MultisigProxy` and Bridge | EVM | Quorum and replay | Count signatures. Use the nonce. Check `burnId` again. |
 
 The burn signer takes no claim of the request as evidence. It reads the
@@ -151,7 +151,7 @@ check of B2.8 runs after Stage 3. B4.8 and B4.9 run before B4.4. The
 The rgb-lib part of Stage 2 runs in the validator child, a process of the
 burn signer's own binary that holds no key. The burn signer gives each
 resolver answer itself, ends the child before the request deadline and
-checks its verdict ([specification](tee-spec.md#validator-child-burn-signer)).
+checks its verdict ([specification](tee-spec.md#validator-child)).
 
 - **B2.1** The bytes must be a V1 transfer file. rgb-lib loads it; the
   burn signer does not decode it itself. Its genesis is the one the
@@ -500,7 +500,7 @@ the other.
 No check bounds the work of rgb-lib on a consignment before it runs. The
 request deadline bounds it: the burn signer ends its validator child at the
 kill time, before the deadline, so rgb-lib never runs past it
-([specification](tee-spec.md#validator-child-burn-signer)).
+([specification](tee-spec.md#validator-child)).
 
 A burn whose validation is ended this way is refused with error code 10
 ([specification](tee-spec.md#63-errors)), also when the time runs out

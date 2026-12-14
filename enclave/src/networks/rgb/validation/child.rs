@@ -1,27 +1,43 @@
-//! The validator child: this binary started with [`CHILD_ARG`]. It validates
-//! one consignment file and asks the enclave for every resolver answer.
+//! The validator child: this binary started with [`CHILD_ARG`]. It runs
+//! rgb-lib on one file that the enclave wrote, so a fault of rgb-lib ends the
+//! child and not the enclave process.
+//!
+//! - On the burn signer, it validates one consignment file and asks the
+//!   enclave for every resolver answer.
+//! - On the mint signer, it inspects one fascia file with `inspect_fascia`
+//!   and asks the enclave nothing.
 //!
 //! The child gets one socket as its fd 0, and of the enclave's environment
 //! only `RUST_LOG`.
-//! It decodes no request: the enclave sends the path of the file it wrote, the
-//! asset it bound, the limits in force and the one safe height of the
-//! validation.
+//! It decodes no request: the enclave sends the path of the file it wrote and
+//! the values the job needs, such as the asset it bound.
 
+#[cfg(rgb_to_evm)]
 use std::cell::Cell;
+#[cfg(rgb_to_evm)]
 use std::num::NonZeroU32;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
+#[cfg(rgb_to_evm)]
 use std::path::Path;
 
+#[cfg(rgb_to_evm)]
 use prost::bytes::Bytes;
+#[cfg(rgb_to_evm)]
 use prost::Message;
+#[cfg(rgb_to_evm)]
 use rgb_lib::ChainNet;
 
+#[cfg(rgb_to_evm)]
 use super::bfa::{AnchorBinder, BoundAnchors, MintAnchor};
 use super::ipc::{self, start, to_child, to_enclave};
+#[cfg(rgb_to_evm)]
 use super::reject_list::{ListAccess, RejectListContract, RejectListLog, RejectListReader};
+#[cfg(rgb_to_evm)]
 use super::types::ValidatedConsignment;
+#[cfg(rgb_to_evm)]
 use super::validator::RgbValidator;
+#[cfg(rgb_to_evm)]
 use super::witness::BuriedHeaders;
 use crate::error::{EnclaveError, Result};
 use crate::framing;
@@ -49,6 +65,7 @@ const EXIT_NO_START: i32 = 3;
 
 /// The error a resolver gets when the enclave refused its request. The
 /// enclave keeps the real reason, so this text never reaches a reply.
+#[cfg(rgb_to_evm)]
 const HELD_TEXT: &str = "the enclave refused this request";
 
 /// Runs the one job of a validator child and returns its exit code.
@@ -229,7 +246,9 @@ fn channel() -> std::io::Result<UnixStream> {
 }
 
 /// The last frame of the job that `start` names. A release `build` refuses a
-/// job it could not confine.
+/// job it could not confine. The child of a signer refuses the job of the
+/// other signer, so a mint signer runs no consignment validation and a burn
+/// signer no fascia inspection.
 fn run_job(
     start: ipc::Start,
     confined: std::result::Result<(), String>,
@@ -248,7 +267,7 @@ fn run_job(
             }
             return to_enclave::Body::Ready(ready(confined.is_ok()));
         }
-        Some(start::Job::Validate(job)) => job,
+        Some(job) => job,
         None => {
             return refused(&EnclaveError::Internal(
                 "the start frame names no job".into(),
@@ -258,13 +277,77 @@ fn run_job(
     if let Err(e) = confinement_outcome(confined, build) {
         return refused(&EnclaveError::Internal(e));
     }
-    let Some(limits) = start.limits else {
-        return refused(&EnclaveError::Internal(
-            "the start frame carries no limits".into(),
-        ));
+    match job {
+        #[cfg(rgb_to_evm)]
+        start::Job::Validate(job) => {
+            let Some(limits) = start.limits else {
+                return refused(&EnclaveError::Internal(
+                    "the start frame carries no limits".into(),
+                ));
+            };
+            crate::limits::adopt(&(&limits).into());
+            to_enclave::Body::Verdict(validate(job, io))
+        }
+        #[cfg(evm_to_rgb)]
+        start::Job::Inspect(job) => to_enclave::Body::Verdict(inspect(job)),
+        other => {
+            // The burn signer's validation is the only job that reads more
+            // than its start frame.
+            let _ = io;
+            refused(&EnclaveError::Internal(format!(
+                "this signer runs no {} job",
+                job_name(&other)
+            )))
+        }
+    }
+}
+
+/// The name of a job, for an error text.
+fn job_name(job: &start::Job) -> &'static str {
+    match job {
+        start::Job::Validate(_) => "consignment validation",
+        start::Job::Probe(_) => "probe",
+        start::Job::Inspect(_) => "fascia inspection",
+    }
+}
+
+/// Inspects the fascia file of `job` with rgb-lib, and sends the inspection
+/// in JSON. The enclave applies its own rules to it.
+#[cfg(evm_to_rgb)]
+fn inspect(job: ipc::Inspect) -> ipc::Verdict {
+    let outcome = match inspect_with(job) {
+        Ok(json) => ipc::verdict::Outcome::Inspected(json.into()),
+        Err(e) => ipc::verdict::Outcome::Refused(ipc::refusal(&e)),
     };
-    crate::limits::adopt(&(&limits).into());
-    to_enclave::Body::Verdict(validate(job, io))
+    ipc::Verdict {
+        outcome: Some(outcome),
+        peak_rss_bytes: status_bytes("VmHWM").unwrap_or(0),
+    }
+}
+
+/// The JSON of rgb-lib's inspection of the fascia file of `job`.
+#[cfg(evm_to_rgb)]
+fn inspect_with(job: ipc::Inspect) -> Result<Vec<u8>> {
+    let network = ipc::network_of(job.network).ok_or_else(|| {
+        EnclaveError::Internal(format!(
+            "the enclave sent the unknown network code {}",
+            job.network
+        ))
+    })?;
+    let contract = job.asset_id.parse().map_err(|e| {
+        EnclaveError::Internal(format!(
+            "the enclave sent an asset id that does not parse: {e}"
+        ))
+    })?;
+    let inspection = crate::networks::rgb::psbt_commit::inspect_file(
+        job.psbt,
+        &job.fascia_path,
+        network,
+        contract,
+    )?;
+    serde_json::to_vec(&inspection).map_err(|e| {
+        EnclaveError::Internal(format!("cannot encode the inspection of the fascia: {e}"))
+    })
 }
 
 /// A verdict that refuses with `e`.
@@ -275,6 +358,7 @@ fn refused(e: &EnclaveError) -> to_enclave::Body {
     })
 }
 
+#[cfg(rgb_to_evm)]
 /// Validates the file of `job`. A held refusal answers every refusal of the
 /// enclave, so the enclave returns the error it kept.
 fn validate(job: ipc::Validate, io: &UnixStream) -> ipc::Verdict {
@@ -300,6 +384,7 @@ fn validate(job: ipc::Validate, io: &UnixStream) -> ipc::Verdict {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// Validates the file of `job` in this process, with each resolver answer
 /// from the enclave.
 fn validate_with(job: &ipc::Validate, link: &EnclaveLink<'_>) -> Result<ValidatedConsignment> {
@@ -337,6 +422,7 @@ fn ready(confined: bool) -> ipc::Ready {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The child's end of its socket to the enclave. A resolver asks one question
 /// at a time, and `&UnixStream` reads and writes, so it needs no lock.
 struct EnclaveLink<'a> {
@@ -345,6 +431,7 @@ struct EnclaveLink<'a> {
     refused: Cell<bool>,
 }
 
+#[cfg(rgb_to_evm)]
 impl EnclaveLink<'_> {
     /// Sends `request` and reads its answer. After a refusal the child asks
     /// nothing more.
@@ -415,6 +502,7 @@ impl EnclaveLink<'_> {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The error of an answer of another kind than the request asked for.
 fn unexpected(asked: &str, answer: &to_child::Body) -> EnclaveError {
     let kind = match answer {
@@ -427,6 +515,7 @@ fn unexpected(asked: &str, answer: &to_child::Body) -> EnclaveError {
     EnclaveError::Internal(format!("the enclave answered {asked} with {kind}"))
 }
 
+#[cfg(rgb_to_evm)]
 /// The enclave chain as the child reads it: each header from the enclave, and
 /// the one safe height the enclave read before the child started.
 struct EnclaveHeaders<'a> {
@@ -434,6 +523,7 @@ struct EnclaveHeaders<'a> {
     safe: Option<NonZeroU32>,
 }
 
+#[cfg(rgb_to_evm)]
 impl BuriedHeaders for EnclaveHeaders<'_> {
     fn buried_header(&self, height: u32) -> Result<bitcoin::block::Header> {
         self.link.header(height)

@@ -129,7 +129,7 @@ pub(super) fn dispatch(
             #[cfg(all(feature = "rgb-validation", evm_to_rgb))]
             {
                 ctx.launch()
-                    .and_then(|_| handle_sign_rights_refill(ctx, req))
+                    .and_then(|_| handle_sign_rights_refill(ctx, req, deadline))
             }
             #[cfg(not(all(feature = "rgb-validation", evm_to_rgb)))]
             {

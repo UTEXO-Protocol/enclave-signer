@@ -1,8 +1,8 @@
 //! The request memory model.
 //!
 //! The enclave has a fixed amount of RAM and no swap. When its processes
-//! outgrow it, the kernel ends one of them: a validator child of the burn
-//! signer before the enclave, as each child sets the highest OOM score. So
+//! outgrow it, the kernel ends one of them: a validator child before the
+//! enclave, as each child sets the highest OOM score. So
 //! the heap a request can use must have a bound that does not depend on the
 //! request content:
 //!
@@ -27,14 +27,15 @@
 //!   PSBT at a time.
 //! - A fascia, at most `MAX_FASCIA_BYTES`. A parse alone stays within the
 //!   factor, but the core of the mint signer also runs rgb-lib's fascia
-//!   inspection, which decodes a second copy and builds a record for each
-//!   assignment. It takes about 31 times the bytes of the widest fascia
-//!   measured, one propagate of 4 400 rights (`rgb::psbt_commit`). The core
-//!   drops its own fascia first, so only one decoded fascia is live at a time.
-//!   The inspection also builds the BFA schema rules, whose heap does not
-//!   depend on the fascia (`FASCIA_SCHEMA_BYTES`). A small request with a
-//!   fascia therefore takes more than the factor, and the baseline counts
-//!   that heap for each worker.
+//!   inspection in a validator child. The inspection decodes a second copy
+//!   and builds a record for each assignment, and the child sends it to the
+//!   enclave in JSON, which the enclave decodes. On the widest fascia
+//!   measured, one propagate of 4 400 rights (`rgb::psbt_commit`), the child
+//!   and the enclave together take about 85 times its bytes. Only rgb-lib
+//!   decodes a fascia, so one decoded fascia is live at a time. The JSON
+//!   frame is at most [`INSPECTION_FRAME_BYTES`]. The inspection also builds
+//!   the BFA schema rules, whose heap does not depend on the fascia: the
+//!   baseline of the child counts it ([`VALIDATOR_BASELINE_BYTES`]).
 //! - Attestation documents, at most `attestation_verify::MAX_DOCUMENT_BYTES`:
 //!   about 48 times for a document of CBOR nulls.
 //! - Consignments, at most `max_consignment_bytes`: about 49 times for
@@ -114,8 +115,9 @@
 //! fascia parsing, and attestation documents. The tests of whole requests
 //! through `dispatch` are in `server::sign::request_memory` and
 //! `server::rights_refill`. The meter counts the calling thread, so the
-//! consignment tests run in-process the code of a validator child, and the
-//! tests of a burn through `dispatch` measure the enclave side.
+//! consignment and fascia tests run in-process the code of a validator child,
+//! and the tests of a burn or a refill through `dispatch` measure the enclave
+//! side.
 //!
 //! Connections waiting in the queue hold no heap: a worker reads the frame
 //! only when it starts the request.
@@ -127,15 +129,17 @@
 //! `MAX_FASCIA_BYTES` for a fascia, and never more than the frame. The heap
 //! meter does not count it. The file exists while the enclave keeps its
 //! decoded copy and rgb-lib decodes a second one, so it adds to the request
-//! peak. A request holds one such file at a time. A burn writes it before its
-//! validator child starts and removes it after the child is reaped.
+//! peak. A request holds one such file at a time. The enclave writes it
+//! before its validator child starts and removes it after the child is
+//! reaped.
 //!
-//! The burn signer runs rgb-lib in a validator child, at most one for each
-//! worker. Beside the validation heap, which the request bound counts, a
+//! Each signer runs rgb-lib in a validator child, at most one for each
+//! worker. Beside the heap of its job, which the request bound counts, a
 //! child takes [`validator_reserve`]: the process with rgb-lib's one-time
 //! state ([`VALIDATOR_BASELINE_BYTES`]), its stack ([`VALIDATOR_STACK_BYTES`])
-//! and its verdict frame, which the enclave reads while the child lives
-//! ([`validator_frame_bytes`]).
+//! and its verdict frame, which the enclave reads while the child lives: a
+//! consignment verdict on the burn signer ([`validator_frame_bytes`]), an
+//! inspection on the mint signer ([`INSPECTION_FRAME_BYTES`]).
 //!
 //! [`check_limits`] counts the heap of each worker at no less than the request
 //! bound of the image frame, and adds one file at the larger of the two limits
@@ -152,8 +156,9 @@ use crate::policy::{BuildContext, SignerRole};
 /// for most parsers that grow with their input. Reading a frame takes 3 times
 /// the frame. Consignment validation of a long history takes about 15 times
 /// the consignment, because rgb-lib's validation clones the copy it decodes.
-/// A fascia of many rights parses at about 11 times its bytes,
-/// and the mint signer's whole fascia core at about 31 times. The
+/// A fascia of many rights parses at about 11 times its bytes, and the mint
+/// signer's whole fascia core, in its validator child and in the enclave
+/// together, at about 85 times. The
 /// gas transaction parser stays under 0.1, and a PSBT whose bytes sit in
 /// large records about 1.5. A whole burn request through `dispatch` keeps no
 /// validation heap in the enclave, so it peaks at the read of its frame
@@ -180,25 +185,11 @@ pub(crate) const fn request_bound(frame: usize) -> usize {
     REQUEST_MEMORY_FACTOR * frame + ELEMENTS_BYTES
 }
 
-/// Heap rgb-lib's fascia inspection takes for the BFA schema rules. It builds
-/// them for each inspection and drops them with it, and their size does not
-/// depend on the fascia. The measured value is about 431 000 bytes: a refill
-/// of one right to three through `dispatch` peaks at 464 663 bytes with the
-/// schema rules and at 33 304 bytes without them
-/// (`server::rights_refill::tests::a_refill_through_dispatch_stays_within_the_request_bound`).
-/// A request of the mint signer runs one inspection at a time, so
-/// [`BASELINE_BYTES`] counts one for each worker. No formula reads this value:
-/// the test named above compares the peak of a refill with it.
-#[cfg(test)]
-pub const FASCIA_SCHEMA_BYTES: usize = 448 * 1024;
-
 /// Memory the enclave uses with no request in flight. This covers the binary
 /// and its root file system, the SPV header chain, the schema rules, the
 /// replay guards, the request queue and the forwarder connections (two
-/// threads each, at most `MAX_CONNECTIONS` for each forwarder). On the mint
-/// signer, it also covers the schema rules of one fascia inspection for each
-/// worker (`FASCIA_SCHEMA_BYTES`), which a request holds beyond its request
-/// bound. On the burn signer, each validator child builds its own schema rules
+/// threads each, at most `MAX_CONNECTIONS` for each forwarder). Each
+/// validator child builds its own schema rules for rgb-lib
 /// ([`VALIDATOR_BASELINE_BYTES`]). It also covers allocator overhead and
 /// fragmentation, which the tests do not count because they count requested
 /// bytes. The value is an estimate with headroom. The binary, the root file
@@ -240,8 +231,9 @@ pub(crate) const RUN_ENCLAVE_MEMORY_MIB: usize = 4096;
 
 // The largest four requests fit in the part above the baseline. After the
 // scratch files of `WORKER_THREADS` requests at the image consignment limit,
-// and the validator reserves of a burn signer, the kernel and the root file
-// system get at least 512 MiB of the launch value.
+// and the validator reserves of a burn signer, which are larger than those of
+// a mint signer, the kernel and the root file system get at least 512 MiB of
+// the launch value.
 const _: () = assert!(
     MIN_ENCLAVE_MEMORY_BYTES - BASELINE_BYTES == 4 * (24 * 1024 * 1024 * 24 + 64 * 1024 * 1024)
 );
@@ -256,14 +248,16 @@ const _: () = assert!(
 // See the hugepage rule in the doc of `RUN_ENCLAVE_MEMORY_MIB`.
 const _: () = assert!(RUN_ENCLAVE_MEMORY_MIB.is_multiple_of(1024));
 
-/// Memory one validator child takes beside the validation heap of its
+/// Memory one validator child takes beside the heap of the job of its
 /// request: the process, its runtime and rgb-lib's one-time state. The
 /// smallest burn of `tests/support/bfa_burn.rs`, 1679 bytes, peaked at up to
 /// 19.4 MiB resident in a debug child on macOS (aarch64); the value adds a
 /// margin.
 /// `tests/test_validator_child_memory.rs` checks it on Linux against an upper
 /// bound of the child's peak: the larger of that peak and the peak of the test
-/// process before the exec. An enclave logs the peak of each child in "RGB
+/// process before the exec. On the mint signer, a unit test of
+/// `rgb::validation::runner` checks the peak that the child of a small
+/// fascia inspection reports. An enclave logs the peak of each child in "RGB
 /// validator ended".
 pub const VALIDATOR_BASELINE_BYTES: usize = 48 * 1024 * 1024;
 
@@ -275,24 +269,31 @@ pub(crate) const VALIDATOR_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// consignment.
 pub(crate) const VALIDATOR_FRAME_FIXED_BYTES: usize = 64 * 1024;
 
-/// The largest frame the enclave reads from a validator child: a verdict,
-/// whose records take fewer bytes than its consignment.
+/// The largest frame the enclave reads from a validator child of the burn
+/// signer: a verdict, whose records take fewer bytes than its consignment.
 pub(crate) fn validator_frame_bytes(limits: &Limits) -> u64 {
     limits.max_consignment_bytes.min(limits.max_message_bytes) + VALIDATOR_FRAME_FIXED_BYTES as u64
 }
 
-/// What a burn holds beyond its request bound because rgb-lib runs in a
-/// child; zero for a build without validator children.
-pub(crate) fn validator_reserve(limits: &Limits, build: &BuildContext) -> u64 {
-    if !runs_validator_children(build) {
-        return 0;
-    }
-    (VALIDATOR_BASELINE_BYTES + VALIDATOR_STACK_BYTES) as u64 + validator_frame_bytes(limits)
-}
+/// The largest frame the enclave reads from a validator child of the mint
+/// signer: rgb-lib's inspection of a fascia, in JSON. The JSON of the widest
+/// fascia measured, scaled to `MAX_FASCIA_BYTES`, takes about 0.9 MiB
+/// (`rgb::psbt_commit` tests, which also check that it fits); the value adds
+/// [`VALIDATOR_FRAME_FIXED_BYTES`] and a margin. The enclave refuses a larger
+/// frame before it allocates it, and the request with it.
+pub(crate) const INSPECTION_FRAME_BYTES: usize = 2 * 1024 * 1024;
 
-/// The burn signer validates each consignment in a validator child.
-fn runs_validator_children(build: &BuildContext) -> bool {
-    build.rgb_validation && build.signer_role == SignerRole::Burn
+/// What a request holds beyond its request bound because rgb-lib runs in a
+/// child; zero for a build without validator children. The burn signer
+/// validates each consignment in a child, and the mint signer inspects each
+/// fascia in one.
+pub(crate) fn validator_reserve(limits: &Limits, build: &BuildContext) -> u64 {
+    let frame = match (build.rgb_validation, build.signer_role) {
+        (true, SignerRole::Burn) => validator_frame_bytes(limits),
+        (true, SignerRole::Mint) => INSPECTION_FRAME_BYTES as u64,
+        _ => return 0,
+    };
+    (VALIDATOR_BASELINE_BYTES + VALIDATOR_STACK_BYTES) as u64 + frame
 }
 
 /// [`validator_reserve`] of a burn signer at the image values.
@@ -300,6 +301,13 @@ const IMAGE_VALIDATOR_RESERVE_BYTES: usize = VALIDATOR_BASELINE_BYTES
     + VALIDATOR_STACK_BYTES
     + crate::config::DEFAULT_MAX_CONSIGNMENT_BYTES
     + VALIDATOR_FRAME_FIXED_BYTES;
+
+// The launch margin counts the reserve of a burn signer. The reserve of a mint
+// signer is smaller.
+const _: () = assert!(
+    INSPECTION_FRAME_BYTES
+        <= crate::config::DEFAULT_MAX_CONSIGNMENT_BYTES + VALIDATOR_FRAME_FIXED_BYTES
+);
 
 /// Refuses to start a release build with less usable memory than
 /// [`MIN_ENCLAVE_MEMORY_BYTES`], or than `limits`, the values in force at
@@ -556,33 +564,18 @@ pub(crate) mod peak {
     /// `WIRE_ELEMENT_BYTES` for each element. Tighter than the request bound,
     /// which takes the element limit. For a whole request through `dispatch`.
     pub(crate) fn assert_within_model(what: &str, frame_len: usize, elements: usize, peak: usize) {
-        assert_within_model_plus(what, frame_len, elements, 0, peak);
-    }
-
-    /// [`assert_within_model`] for a request that also holds `fixed` bytes
-    /// whose size does not depend on the request. For a request of the mint
-    /// signer with a fascia, `fixed` is `FASCIA_SCHEMA_BYTES`: the schema
-    /// rules that rgb-lib builds for the inspection of any fascia.
-    pub(crate) fn assert_within_model_plus(
-        what: &str,
-        frame_len: usize,
-        elements: usize,
-        fixed: usize,
-        peak: usize,
-    ) {
         let elements_bytes = super::WIRE_ELEMENT_BYTES * elements;
-        let budget = super::REQUEST_MEMORY_FACTOR * frame_len + elements_bytes + fixed;
-        // Signed: below zero when the element and fixed terms cover the peak.
-        let beyond = (peak as f64 - (elements_bytes + fixed) as f64) / frame_len.max(1) as f64;
+        let budget = super::REQUEST_MEMORY_FACTOR * frame_len + elements_bytes;
+        // Signed: below zero when the element term covers the peak.
+        let beyond = (peak as f64 - elements_bytes as f64) / frame_len.max(1) as f64;
         println!(
             "{what}: {frame_len} frame bytes, {elements} elements ({elements_bytes} bytes), \
-             {fixed} fixed bytes, peak heap {peak} bytes, factor {beyond:.2} beyond the elements \
-             and the fixed bytes, model {budget} bytes"
+             peak heap {peak} bytes, factor {beyond:.2} beyond the elements, model {budget} bytes"
         );
         assert!(
             peak <= budget,
             "{what}: peak heap {peak} bytes is above the model of {budget} bytes for a \
-             {frame_len}-byte frame with {elements} elements and {fixed} fixed bytes"
+             {frame_len}-byte frame with {elements} elements"
         );
     }
 
@@ -644,13 +637,15 @@ mod tests {
     }
 
     /// At boot, the limits in force need what a change to them needs: their
-    /// scratch files, and on a burn signer their validator reserves. A release
-    /// build starts at that total and refuses one byte less.
+    /// scratch files and their validator reserves. A release build starts at
+    /// that total and refuses one byte less.
     #[test]
     fn the_boot_check_needs_what_the_limits_in_force_need() {
         let image = Limits::DEFAULTS;
+        let mint_reserves =
+            WORKER_THREADS * validator_reserve(&image, &release(SignerRole::Mint)) as usize;
         let roles = [
-            (SignerRole::Mint, 0, "need 3112 MiB"),
+            (SignerRole::Mint, mint_reserves, "need 3344 MiB"),
             (SignerRole::Burn, image_reserves(), "need 3377 MiB"),
         ];
         for (role, reserves, need) in roles {
@@ -692,6 +687,15 @@ mod tests {
         WORKER_THREADS * IMAGE_VALIDATOR_RESERVE_BYTES
     }
 
+    /// A release build with no validator child, whose workers hold only their
+    /// heap and their scratch files.
+    fn without_children() -> BuildContext {
+        BuildContext {
+            rgb_validation: false,
+            ..release(SignerRole::Combined)
+        }
+    }
+
     /// A release build refuses limits that need more memory than it has, and
     /// the image limits fit the minimum with their scratch files and the
     /// reserves of a burn signer.
@@ -715,29 +719,29 @@ mod tests {
     #[test]
     fn a_smaller_frame_still_needs_the_heap_of_the_image_frame() {
         let image = Limits::DEFAULTS;
-        let mint = release(SignerRole::Mint);
+        let files_only = without_children();
         let smaller = Limits {
             max_message_bytes: image.max_message_bytes / 2,
             ..image
         };
         let fits =
             MIN_ENCLAVE_MEMORY_BYTES + WORKER_THREADS * smaller.scratch_file_bytes() as usize;
-        assert_eq!(needed_bytes(&smaller, &mint), fits);
-        assert!(check_limits_against(&smaller, Some(fits - 1), &mint).is_err());
-        assert!(check_limits_against(&smaller, Some(fits), &mint).is_ok());
+        assert_eq!(needed_bytes(&smaller, &files_only), fits);
+        assert!(check_limits_against(&smaller, Some(fits - 1), &files_only).is_err());
+        assert!(check_limits_against(&smaller, Some(fits), &files_only).is_ok());
     }
 
     /// Each worker can hold a scratch file of `max_consignment_bytes` or of
     /// `MAX_FASCIA_BYTES`, whichever is larger, beside its heap, and never more
     /// than its frame. So the image values need memory for them above the
-    /// minimum. A mint signer runs no validator child, so only its files count.
+    /// minimum. A build without validator children counts only its files.
     #[test]
     fn a_change_of_limits_counts_a_scratch_file_for_each_worker() {
         let image = Limits::DEFAULTS;
-        let mint = release(SignerRole::Mint);
+        let files_only = without_children();
         assert_eq!(image_scratch_files(), 40 * MIB);
         let fits = MIN_ENCLAVE_MEMORY_BYTES + image_scratch_files();
-        let err = check_limits_against(&image, Some(fits - 1), &mint).unwrap_err();
+        let err = check_limits_against(&image, Some(fits - 1), &files_only).unwrap_err();
         let need = format!("need {} MiB", fits.div_ceil(MIB));
         assert!(err.contains(&need), "{err}");
         assert!(
@@ -751,8 +755,8 @@ mod tests {
             ..image
         };
         let needed = fits + WORKER_THREADS * MIB;
-        assert!(check_limits_against(&larger, Some(needed - 1), &mint).is_err());
-        assert!(check_limits_against(&larger, Some(needed), &mint).is_ok());
+        assert!(check_limits_against(&larger, Some(needed - 1), &files_only).is_err());
+        assert!(check_limits_against(&larger, Some(needed), &files_only).is_ok());
 
         // Under the fascia limit, a fascia file sets the bound instead.
         let fascia = crate::config::MAX_FASCIA_BYTES;
@@ -761,8 +765,8 @@ mod tests {
             ..image
         };
         let needed = MIN_ENCLAVE_MEMORY_BYTES + WORKER_THREADS * fascia;
-        assert!(check_limits_against(&small, Some(needed - 1), &mint).is_err());
-        assert!(check_limits_against(&small, Some(needed), &mint).is_ok());
+        assert!(check_limits_against(&small, Some(needed - 1), &files_only).is_err());
+        assert!(check_limits_against(&small, Some(needed), &files_only).is_ok());
 
         // A frame cannot carry a larger file.
         let frame = image.max_message_bytes;
@@ -772,13 +776,14 @@ mod tests {
                 max_consignment_bytes: bytes,
                 ..image
             };
-            assert!(check_limits_against(&limits, Some(needed - 1), &mint).is_err());
-            assert!(check_limits_against(&limits, Some(needed), &mint).is_ok());
+            assert!(check_limits_against(&limits, Some(needed - 1), &files_only).is_err());
+            assert!(check_limits_against(&limits, Some(needed), &files_only).is_ok());
         }
     }
 
     /// The launch margin counts the reserve of a burn signer at the image
-    /// values. A build without validator children has none.
+    /// values. A mint signer holds a smaller one, for the frame of an
+    /// inspection. A build without validator children has none.
     #[test]
     fn validator_reserve_of_the_image_values_is_the_one_the_launch_margin_counts() {
         let image = Limits::DEFAULTS;
@@ -789,22 +794,25 @@ mod tests {
         assert_eq!(validator_frame_bytes(&image), frame);
         let child = (VALIDATOR_BASELINE_BYTES + VALIDATOR_STACK_BYTES) as u64;
         assert_eq!(reserve, child + frame);
-        let unvalidated = BuildContext {
+        let mint = validator_reserve(&image, &release(SignerRole::Mint));
+        assert_eq!(mint, child + INSPECTION_FRAME_BYTES as u64);
+        assert!(mint < reserve);
+        let unvalidated = |role| BuildContext {
             rgb_validation: false,
-            ..release(SignerRole::Burn)
+            ..release(role)
         };
         for build in [
-            release(SignerRole::Mint),
             release(SignerRole::Combined),
-            unvalidated,
+            unvalidated(SignerRole::Burn),
+            unvalidated(SignerRole::Mint),
         ] {
             assert_eq!(validator_reserve(&image, &build), 0, "{build:?}");
         }
     }
 
-    /// A burn signer needs the reserve of a validator child on each worker,
-    /// beside the request bound and the scratch file. A larger consignment
-    /// takes a larger verdict frame, up to the frame limit.
+    /// Each signer needs the reserve of a validator child on each worker,
+    /// beside the request bound and the scratch file. On the burn signer, a
+    /// larger consignment takes a larger verdict frame, up to the frame limit.
     #[test]
     fn a_change_of_limits_counts_a_validator_reserve_per_worker() {
         let image = Limits::DEFAULTS;
@@ -816,8 +824,11 @@ mod tests {
         assert!(err.contains(&need), "{err}");
         assert!(err.contains("their validator children"), "{err}");
         let mint = release(SignerRole::Mint);
-        let fits_mint = fits - image_reserves();
+        let fits_mint =
+            fits - image_reserves() + WORKER_THREADS * validator_reserve(&image, &mint) as usize;
         assert!(check_limits_against(&image, Some(fits_mint), &mint).is_ok());
+        let err = check_limits_against(&image, Some(fits_mint - 1), &mint).unwrap_err();
+        assert!(err.contains("their validator children"), "{err}");
 
         // One MiB more of consignment takes one more for the file and one
         // more for the verdict on each worker.

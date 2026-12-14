@@ -63,7 +63,14 @@ fn not_ours(_: &Psbt, _: u32) -> bool {
 fn read(tx: &Transaction, fascia: &Fascia, pin: ContractId) -> Result<Committed> {
     let psbt = Psbt::from_unsigned_tx(tx.clone()).unwrap();
     let bytes = gen::fascia_bytes(fascia);
-    committed_transition(&psbt, &bytes, "fascia", Pin::for_test(pin), &not_ours)
+    committed_transition(
+        &psbt,
+        &bytes,
+        "fascia",
+        Pin::for_test(pin),
+        &not_ours,
+        &in_process,
+    )
 }
 
 fn refusal(tx: &Transaction, fascia: &Fascia, pin: ContractId) -> String {
@@ -73,7 +80,14 @@ fn refusal(tx: &Transaction, fascia: &Fascia, pin: ContractId) -> String {
 /// The core on `tx` and raw `bytes`, for the fascia bytes no fixture builds.
 fn read_bytes(tx: &Transaction, bytes: &[u8], pin: ContractId) -> Result<Committed> {
     let psbt = Psbt::from_unsigned_tx(tx.clone()).unwrap();
-    committed_transition(&psbt, bytes, "fascia", Pin::for_test(pin), &not_ours)
+    committed_transition(
+        &psbt,
+        bytes,
+        "fascia",
+        Pin::for_test(pin),
+        &not_ours,
+        &in_process,
+    )
 }
 
 /// A PSBT that spends `inputs`, with RGB data `craft` writes, then committed
@@ -344,12 +358,7 @@ fn refuses_a_valid_tapret_fascia() {
     let (history, tx, fascia) = tapret_send();
     let pin = history.contract_id;
     let psbt = Psbt::from_unsigned_tx(tx.clone()).unwrap();
-    let inspection = inspect(
-        &psbt,
-        &gen::fascia_bytes(&fascia),
-        "fascia",
-        Pin::for_test(pin),
-    );
+    let inspection = in_process(&psbt, &gen::fascia_bytes(&fascia), Pin::for_test(pin));
     assert_eq!(
         inspection.unwrap().close_method,
         rgb_lib::CloseMethod::TapretFirst
@@ -437,7 +446,14 @@ fn read_owning_vout_2(tx: &Transaction, fascia: &Fascia, pin: ContractId) -> Res
     let psbt = Psbt::from_unsigned_tx(tx.clone()).unwrap();
     let bytes = gen::fascia_bytes(fascia);
     let own = |_: &Psbt, vout: u32| vout == 2;
-    committed_transition(&psbt, &bytes, "fascia", Pin::for_test(pin), &own)
+    committed_transition(
+        &psbt,
+        &bytes,
+        "fascia",
+        Pin::for_test(pin),
+        &own,
+        &in_process,
+    )
 }
 
 /// Another contract's bundle is read past wherever it moves its state: to
@@ -654,7 +670,7 @@ fn fascia_inspection_refuses_an_input_the_witness_does_not_spend() {
             }
         });
         let psbt = Psbt::from_unsigned_tx(tx).unwrap();
-        inspect(&psbt, &gen::fascia_bytes(&fascia), "fascia", pin)
+        in_process(&psbt, &gen::fascia_bytes(&fascia), pin)
     };
 
     let inspection = inspect_with_input(units.outpoint).unwrap();
@@ -837,7 +853,7 @@ fn refuses_transition_of_other_contract() {
 fn inspected(sent: &gen::Committed, pin: ContractId) -> (RgbInspection, Committed) {
     let bytes = sent.fascia_bytes();
     let psbt = Psbt::from_unsigned_tx(sent.tx.clone()).unwrap();
-    let inspection = inspect(&psbt, &bytes, "fascia", Pin::for_test(pin)).unwrap();
+    let inspection = in_process(&psbt, &bytes, Pin::for_test(pin)).unwrap();
     let committed = read(&sent.tx, &sent.fascia, pin).unwrap();
     (inspection, committed)
 }
@@ -904,7 +920,7 @@ fn the_inspection_reports_the_schema_each_bundle_was_checked_against() {
     let (ours, theirs, tx, fascia) = two_contracts();
     let psbt = Psbt::from_unsigned_tx(tx).unwrap();
     let bytes = gen::fascia_bytes(&fascia);
-    let inspection = inspect(&psbt, &bytes, "fascia", Pin::for_test(ours.contract_id)).unwrap();
+    let inspection = in_process(&psbt, &bytes, Pin::for_test(ours.contract_id)).unwrap();
     let checked = |cid: ContractId| {
         let operation = inspection
             .operations
@@ -955,39 +971,59 @@ fn widest_fascia() -> (History, gen::Committed) {
     (history, sent)
 }
 
-/// The whole core on that fascia: rgb-lib's parse of the scratch file and the
-/// inspection it builds, which holds a record for each right. Only rgb-lib
-/// decodes a fascia, so one decoded fascia is live at a time. The peak is
-/// above the request memory factor, so the check is the one `memory.rs` names
-/// for such a parser: a fascia at its size limit fits the request bound of a
-/// frame of that size.
+/// The whole core on that fascia, on both sides of the validator child. The
+/// child holds rgb-lib's parse of the scratch file and the inspection it
+/// builds, which holds a record for each right, and encodes that inspection
+/// in JSON. The enclave holds the JSON frame, decodes it and reads the
+/// transition. Only rgb-lib decodes a fascia, so one decoded fascia is live at
+/// a time. The peaks are above the request memory factor, so the check is the
+/// one `memory.rs` names for such a parser: at the fascia size limit, the two
+/// sides together fit the request bound of a frame of that size. The JSON at
+/// that limit fits the frame that the enclave reads from the child.
 #[test]
 fn the_fascia_core_stays_within_the_bound_of_its_size_limit() {
-    use crate::memory::peak;
+    use crate::memory::{peak, INSPECTION_FRAME_BYTES, VALIDATOR_FRAME_FIXED_BYTES};
 
     let (history, sent) = widest_fascia();
-    let (bytes, committed, peak) = peak::measure(
+    let pin = Pin::for_test(history.contract_id);
+    let psbt = Psbt::from_unsigned_tx(sent.tx.clone()).unwrap();
+    let (bytes, json, child) = peak::measure(
         || sent.fascia_bytes(),
-        |bytes| {
-            let psbt = Psbt::from_unsigned_tx(sent.tx.clone()).unwrap();
-            committed_transition(
-                &psbt,
-                bytes,
-                "fascia",
-                Pin::for_test(history.contract_id),
-                &not_ours,
-            )
+        |bytes| serde_json::to_vec(&in_process(&psbt, bytes, pin).unwrap()).unwrap(),
+    );
+    let (_, committed, enclave) = peak::measure(
+        || (),
+        |()| {
+            // The frame the enclave reads, then its decode.
+            let frame = json.clone();
+            let inspect = |_: &Psbt, _: &[u8], _: Pin| {
+                serde_json::from_slice(&frame).map_err(|e| EnclaveError::Internal(e.to_string()))
+            };
+            committed_transition(&psbt, &bytes, "fascia", pin, &not_ours, &inspect)
         },
     );
     assert!(bytes.len() > 60_000, "the fascia is not wide");
     committed.unwrap();
     println!(
-        "fascia core: {} input bytes, peak heap {peak} bytes, factor {:.2}",
+        "fascia core: {} input bytes, {} JSON bytes, peak heap {child} bytes in the child and \
+         {enclave} bytes in the enclave, factor {:.2}",
         bytes.len(),
-        peak as f64 / bytes.len() as f64
+        json.len(),
+        (child + enclave) as f64 / bytes.len() as f64
     );
-    // The peak grows with the fascia, so the bound is checked at the limit.
+    // The peaks and the JSON grow with the fascia, so they are checked at the
+    // limit.
     let limit = crate::config::MAX_FASCIA_BYTES;
-    let at_limit = peak * limit / bytes.len();
-    peak::assert_within_request_bound("fascia core at the fascia limit", limit, at_limit);
+    let at_limit = |n: usize| n * limit / bytes.len();
+    peak::assert_within_request_bound(
+        "fascia core at the fascia limit",
+        limit,
+        at_limit(child + enclave),
+    );
+    let frame = at_limit(json.len()) + VALIDATOR_FRAME_FIXED_BYTES;
+    assert!(
+        frame <= INSPECTION_FRAME_BYTES,
+        "the inspection frame of a fascia at the limit takes {frame} bytes, over \
+         {INSPECTION_FRAME_BYTES}"
+    );
 }

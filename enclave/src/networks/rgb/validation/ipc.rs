@@ -1,24 +1,38 @@
-//! The frames between the burn signer and its validator child, and the
-//! records they carry. Both ends are this binary, so these messages are not
-//! part of `enclave-proto`.
+//! The frames between a signer and its validator child, and the records they
+//! carry. Both ends are this binary, so these messages are not part of
+//! `enclave-proto`.
 //!
 //! A frame has the layout of a request frame (`crate::framing`). A message of
 //! the child has no repeated field: a list is one `bytes` field of records of
 //! fixed width, and each variable field is a `Bytes`. So the enclave decodes a
 //! frame of the child without a copy of it. The integers of a record are
-//! little-endian.
+//! little-endian. The one exception is the inspection of a fascia, which is
+//! rgb-lib's `RgbInspection` in JSON: each element of it takes more bytes in
+//! the frame than in memory.
+//!
+//! A burn signer sends `Validate` jobs and a mint signer `Inspect` jobs. The
+//! child of each signer refuses the job of the other one.
 
 use std::borrow::Cow;
 
+#[cfg(rgb_to_evm)]
 use bitcoin::hashes::Hash as _;
 use prost::bytes::Bytes;
+#[cfg(evm_to_rgb)]
+use rgb_lib::BitcoinNetwork;
+#[cfg(rgb_to_evm)]
 use rgb_lib::TypeOfTransition;
 
+#[cfg(rgb_to_evm)]
 use super::bfa::{MintAnchor, VerifiedLock};
+#[cfg(rgb_to_evm)]
 use super::reject_list::{OpoutKey, RejectListEntry, RejectListLog};
+#[cfg(rgb_to_evm)]
 use super::types::{ValidatedConsignment, WitnessBlock};
 use crate::error::EnclaveError;
+#[cfg(rgb_to_evm)]
 use crate::limits::Limits;
+#[cfg(rgb_to_evm)]
 use crate::memory::VALIDATOR_FRAME_FIXED_BYTES;
 use crate::server::dispatch::{fit_error_text, MAX_ERROR_TEXT_BYTES};
 
@@ -62,7 +76,7 @@ pub(super) struct Start {
     /// The values in force of the enclave.
     #[prost(message, optional, tag = "1")]
     pub limits: Option<crate::proto::Limits>,
-    #[prost(oneof = "start::Job", tags = "2, 3")]
+    #[prost(oneof = "start::Job", tags = "2, 3, 4")]
     pub job: Option<start::Job>,
 }
 
@@ -76,6 +90,9 @@ pub(super) mod start {
         /// Report how the child set itself up.
         #[prost(message, tag = "3")]
         Probe(super::Empty),
+        /// Inspect one fascia file.
+        #[prost(message, tag = "4")]
+        Inspect(super::Inspect),
     }
 }
 
@@ -100,6 +117,26 @@ pub(super) struct Validate {
     /// The contract id the enclave bound to its pins. rgb-lib refuses a
     /// consignment of another asset before it asks any resolver.
     #[prost(string, tag = "6")]
+    pub asset_id: String,
+}
+
+/// A fascia file to inspect with rgb-lib's `inspect_fascia`.
+#[derive(Clone, PartialEq, prost::Message)]
+pub(super) struct Inspect {
+    /// The PSBT in base64, as rgb-lib parses it. The fascia must be of its
+    /// transaction.
+    #[prost(string, tag = "1")]
+    pub psbt: String,
+    /// The absolute UTF-8 path of the fascia file that the enclave wrote.
+    #[prost(string, tag = "2")]
+    pub fascia_path: String,
+    /// The [`network_code`] of the network rgb-lib renders a concealed seal
+    /// with.
+    #[prost(uint32, tag = "3")]
+    pub network: u32,
+    /// The contract id of the `RGB_ASSET_ID` pin. rgb-lib checks each bundle
+    /// of this contract against the BFA schema.
+    #[prost(string, tag = "4")]
     pub asset_id: String,
 }
 
@@ -170,10 +207,10 @@ pub(super) struct ListAddress {
     pub address: Bytes,
 }
 
-/// The result of a `Validate` job.
+/// The result of a `Validate` or an `Inspect` job.
 #[derive(Clone, PartialEq, prost::Message)]
 pub(super) struct Verdict {
-    #[prost(oneof = "verdict::Outcome", tags = "1, 2")]
+    #[prost(oneof = "verdict::Outcome", tags = "1, 2, 4")]
     pub outcome: Option<verdict::Outcome>,
     /// `VmHWM` of the child, 0 where unknown. Only logged.
     #[prost(uint64, tag = "3")]
@@ -181,7 +218,8 @@ pub(super) struct Verdict {
 }
 
 pub(super) mod verdict {
-    /// The consignment the child validated, or why it did not.
+    /// The consignment the child validated, the fascia it inspected, or why
+    /// it did neither.
     #[derive(Clone, PartialEq, prost::Oneof)]
     pub enum Outcome {
         /// Boxed, so that a verdict stays as small as the other frames.
@@ -189,6 +227,9 @@ pub(super) mod verdict {
         Validated(Box<super::Validated>),
         #[prost(message, tag = "2")]
         Refused(super::Refusal),
+        /// rgb-lib's `RgbInspection` of the fascia, in JSON.
+        #[prost(bytes = "bytes", tag = "4")]
+        Inspected(prost::bytes::Bytes),
     }
 }
 
@@ -266,24 +307,30 @@ pub(super) const REFUSAL_HELD: u32 = 4;
 /// A contract id length the frame sizes allow for, in a start frame and in a
 /// verdict. The tests size the frames with it. The id the enclave sends is the
 /// `RGB_ASSET_ID` pin in its display form, which is far shorter.
-#[cfg(test)]
+#[cfg(all(test, rgb_to_evm))]
 pub(super) const MAX_CONTRACT_ID_BYTES: usize = 256;
 
+#[cfg(rgb_to_evm)]
 /// A 32-byte id, txid or hash.
 const ID_BYTES: usize = size_of::<[u8; 32]>();
+#[cfg(rgb_to_evm)]
 /// A witness block: txid in display order, height, hash in internal order.
 pub(super) const WITNESS_BLOCK_RECORD_BYTES: usize = ID_BYTES + size_of::<u32>() + ID_BYTES;
+#[cfg(rgb_to_evm)]
 /// A lock: lock id, minted amount, operation id, net amount.
 pub(super) const LOCK_RECORD_BYTES: usize =
     ID_BYTES + size_of::<u64>() + ID_BYTES + size_of::<u64>();
+#[cfg(rgb_to_evm)]
 /// A mint anchor: OpId, lock id, amount, before block.
 pub(super) const ANCHOR_RECORD_BYTES: usize =
     ID_BYTES + ID_BYTES + size_of::<u64>() + size_of::<u64>();
+#[cfg(rgb_to_evm)]
 /// A list entry: OpId, assignment type, output number, then 1 to reject or 0
 /// to allow.
 pub(super) const ENTRY_RECORD_BYTES: usize =
     ID_BYTES + size_of::<u16>() + size_of::<u16>() + size_of::<u8>();
 
+#[cfg(rgb_to_evm)]
 pub(super) fn pack_witness_blocks(blocks: &[WitnessBlock]) -> Vec<u8> {
     let mut out = Vec::with_capacity(blocks.len() * WITNESS_BLOCK_RECORD_BYTES);
     for block in blocks {
@@ -294,6 +341,7 @@ pub(super) fn pack_witness_blocks(blocks: &[WitnessBlock]) -> Vec<u8> {
     out
 }
 
+#[cfg(rgb_to_evm)]
 pub(super) fn unpack_witness_blocks(bytes: &[u8]) -> Result<Vec<WitnessBlock>, String> {
     let records = records::<WITNESS_BLOCK_RECORD_BYTES>(bytes, "witness block")?;
     let mut out = Vec::with_capacity(records.len());
@@ -308,6 +356,7 @@ pub(super) fn unpack_witness_blocks(bytes: &[u8]) -> Result<Vec<WitnessBlock>, S
     Ok(out)
 }
 
+#[cfg(rgb_to_evm)]
 pub(super) fn pack_locks(locks: &[VerifiedLock]) -> Vec<u8> {
     let mut out = Vec::with_capacity(locks.len() * LOCK_RECORD_BYTES);
     for lock in locks {
@@ -319,6 +368,7 @@ pub(super) fn pack_locks(locks: &[VerifiedLock]) -> Vec<u8> {
     out
 }
 
+#[cfg(rgb_to_evm)]
 pub(super) fn unpack_locks(bytes: &[u8]) -> Result<Vec<VerifiedLock>, String> {
     let records = records::<LOCK_RECORD_BYTES>(bytes, "lock")?;
     let mut out = Vec::with_capacity(records.len());
@@ -334,6 +384,7 @@ pub(super) fn unpack_locks(bytes: &[u8]) -> Result<Vec<VerifiedLock>, String> {
     Ok(out)
 }
 
+#[cfg(rgb_to_evm)]
 pub(super) fn pack_anchors(anchors: &[MintAnchor]) -> Vec<u8> {
     let mut out = Vec::with_capacity(anchors.len() * ANCHOR_RECORD_BYTES);
     for anchor in anchors {
@@ -345,6 +396,7 @@ pub(super) fn pack_anchors(anchors: &[MintAnchor]) -> Vec<u8> {
     out
 }
 
+#[cfg(rgb_to_evm)]
 pub(super) fn unpack_anchors(bytes: &[u8]) -> Result<Vec<MintAnchor>, String> {
     let records = records::<ANCHOR_RECORD_BYTES>(bytes, "mint anchor")?;
     let mut out = Vec::with_capacity(records.len());
@@ -360,6 +412,7 @@ pub(super) fn unpack_anchors(bytes: &[u8]) -> Result<Vec<MintAnchor>, String> {
     Ok(out)
 }
 
+#[cfg(rgb_to_evm)]
 /// The answer to a reject-list read. The log drops once packed.
 pub(super) fn pack_entries(log: RejectListLog) -> Entries {
     let mut entries = Vec::with_capacity(log.entries.len() * ENTRY_RECORD_BYTES);
@@ -375,6 +428,7 @@ pub(super) fn pack_entries(log: RejectListLog) -> Entries {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The log of an answer to a reject-list read. The packed list is freed once
 /// the log is built.
 pub(super) fn unpack_entries(answer: Entries) -> Result<RejectListLog, String> {
@@ -399,6 +453,7 @@ pub(super) fn unpack_entries(answer: Entries) -> Result<RejectListLog, String> {
     Ok(RejectListLog { entries, finalized })
 }
 
+#[cfg(rgb_to_evm)]
 /// The largest frame the enclave sends a child under `limits`: the answer to
 /// a reject-list read at `max_reject_list_entries`, which can be longer than
 /// a request frame. Each other frame of the enclave fits the fixed part.
@@ -409,6 +464,7 @@ pub(super) fn enclave_frame_bytes(limits: &Limits) -> u64 {
         .saturating_add(VALIDATOR_FRAME_FIXED_BYTES as u64)
 }
 
+#[cfg(rgb_to_evm)]
 /// The records of `N` bytes in `bytes`, or why they do not fit exactly.
 fn records<'a, const N: usize>(bytes: &'a [u8], what: &str) -> Result<&'a [[u8; N]], String> {
     match bytes.as_chunks::<N>() {
@@ -420,9 +476,11 @@ fn records<'a, const N: usize>(bytes: &'a [u8], what: &str) -> Result<&'a [[u8; 
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The fields of one record, read in order.
 struct Fields<'a>(&'a [u8]);
 
+#[cfg(rgb_to_evm)]
 impl Fields<'_> {
     fn take<const N: usize>(&mut self) -> Result<[u8; N], String> {
         let (field, rest) = self
@@ -434,6 +492,7 @@ impl Fields<'_> {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The wire code of a transition type.
 pub(super) fn transition_code(transition: TypeOfTransition) -> u32 {
     match transition {
@@ -448,6 +507,7 @@ pub(super) fn transition_code(transition: TypeOfTransition) -> u32 {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The transition type of a wire code, or `None` for a code of no type.
 pub(super) fn transition_type(code: u32) -> Option<TypeOfTransition> {
     Some(match code {
@@ -459,6 +519,33 @@ pub(super) fn transition_type(code: u32) -> Option<TypeOfTransition> {
         6 => TypeOfTransition::TransferLink,
         7 => TypeOfTransition::Mint,
         8 => TypeOfTransition::Propagate,
+        _ => return None,
+    })
+}
+
+/// The wire code of a network of rgb-lib.
+#[cfg(evm_to_rgb)]
+pub(super) fn network_code(network: BitcoinNetwork) -> u32 {
+    match network {
+        BitcoinNetwork::Mainnet => 1,
+        BitcoinNetwork::Testnet => 2,
+        BitcoinNetwork::Testnet4 => 3,
+        BitcoinNetwork::Signet => 4,
+        BitcoinNetwork::SignetCustom => 5,
+        BitcoinNetwork::Regtest => 6,
+    }
+}
+
+/// The network of a wire code, or `None` for a code of no network.
+#[cfg(evm_to_rgb)]
+pub(super) fn network_of(code: u32) -> Option<BitcoinNetwork> {
+    Some(match code {
+        1 => BitcoinNetwork::Mainnet,
+        2 => BitcoinNetwork::Testnet,
+        3 => BitcoinNetwork::Testnet4,
+        4 => BitcoinNetwork::Signet,
+        5 => BitcoinNetwork::SignetCustom,
+        6 => BitcoinNetwork::Regtest,
         _ => return None,
     })
 }
@@ -533,6 +620,7 @@ fn rebuilt(kind: u32, text: String) -> Result<EnclaveError, String> {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The outcome of a child after the enclave refused one of its requests.
 pub(super) fn held() -> verdict::Outcome {
     verdict::Outcome::Refused(Refusal {
@@ -541,6 +629,7 @@ pub(super) fn held() -> verdict::Outcome {
     })
 }
 
+#[cfg(rgb_to_evm)]
 /// What a child sends of the consignment it validated. A settling transition
 /// comes with its witness txid, or neither does.
 pub(super) fn validated(consignment: &ValidatedConsignment) -> Result<Validated, EnclaveError> {
@@ -573,5 +662,5 @@ pub(super) fn validated(consignment: &ValidatedConsignment) -> Result<Validated,
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, rgb_to_evm))]
 mod tests;

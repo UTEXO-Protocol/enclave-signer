@@ -1,6 +1,7 @@
-//! Runs one burn validation in a validator child and answers its resolvers.
-//! The enclave ends the child at its kill time, before the request deadline,
-//! also while the worker answers one of its questions.
+//! Runs one job in a validator child: a burn validation, whose resolvers the
+//! enclave answers, or the inspection of a mint's or a refill's fascia, which
+//! asks nothing. The enclave ends the child at its kill time, before the
+//! request deadline, also while the worker answers one of its questions.
 //!
 //! The child is this binary started with `CHILD_ARG`, so exec gives it a new
 //! address space. Of the enclave's environment it gets only `RUST_LOG`, and
@@ -10,6 +11,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
+#[cfg(rgb_to_evm)]
 use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -20,27 +22,36 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+#[cfg(rgb_to_evm)]
 use bitcoin::hashes::Hash as _;
 use prost::bytes::Bytes;
 use prost::Message;
+#[cfg(rgb_to_evm)]
 use rgb_lib::ChainNet;
+#[cfg(rgb_to_evm)]
 use sha2::{Digest, Sha256};
 
 use super::super::scratch::with_scratch_file;
+#[cfg(rgb_to_evm)]
 use super::bfa::AnchorBinder;
 use super::child::CHILD_ARG;
 #[cfg(any(test, debug_assertions, not(feature = "vsock")))]
 use super::child::TEST_ENTRY_ENV;
 use super::ipc::{self, start, to_child, to_enclave, verdict};
+#[cfg(rgb_to_evm)]
 use super::reject_list::{ListAccess, RejectListContract};
+#[cfg(rgb_to_evm)]
 use super::types::{TransitionSummary, ValidatedConsignment, WitnessBlock};
 use super::validator::RgbValidator;
+#[cfg(rgb_to_evm)]
 use super::witness::BuriedHeaders;
 use crate::conn::{DeadlineStream, RESPONSE_MARGIN};
 use crate::error::{EnclaveError, Result};
 use crate::framing;
+#[cfg(rgb_to_evm)]
 use crate::limits::Limits;
 use crate::memory::VALIDATOR_FRAME_FIXED_BYTES;
+#[cfg(rgb_to_evm)]
 use crate::networks::evm::events::with_calls_ending_by;
 
 /// The program of a validator child, its arguments and its environment beside
@@ -183,6 +194,7 @@ fn ready_of(io: &mut DeadlineStream<UnixStream>) -> Result<ipc::Ready> {
     }
 }
 
+#[cfg(rgb_to_evm)]
 impl RgbValidator {
     /// Validates `consignment` in a validator child, and answers the child's
     /// resolvers from `bind`, `headers` and `lists` in this process. The child
@@ -244,6 +256,57 @@ impl RgbValidator {
                 "RGB validator ended"
             );
             outcome(ex, status, lists.asset_id, self.chain_net, safe)
+        })
+    }
+}
+
+#[cfg(evm_to_rgb)]
+impl RgbValidator {
+    /// Inspects `fascia`, of the tx of `psbt`, with rgb-lib's
+    /// `inspect_fascia` in a validator child. It checks each bundle of
+    /// `contract` against the BFA schema and renders a concealed seal for
+    /// `network`. The child asks nothing. It ends at [`kill_time`], so the
+    /// reply is still written before `deadline`.
+    pub(crate) fn inspect_in_child(
+        &self,
+        psbt: &bitcoin::psbt::Psbt,
+        fascia: &[u8],
+        network: rgb_lib::BitcoinNetwork,
+        contract: rgb_lib::ContractId,
+        deadline: Instant,
+    ) -> Result<rgb_lib::no_wallet::RgbInspection> {
+        let program = self.program.as_ref().ok_or_else(|| {
+            EnclaveError::Internal("this RGB validator has no child program".into())
+        })?;
+        let kill_at = kill_time(deadline)?;
+        with_scratch_file("fascia", fascia, |path| {
+            let path = path.to_str().ok_or_else(|| {
+                EnclaveError::Internal(format!("scratch path {} is not UTF-8", path.display()))
+            })?;
+            let job = ipc::Inspect {
+                psbt: psbt.to_string(),
+                fascia_path: path.into(),
+                network: ipc::network_code(network),
+                asset_id: contract.to_string(),
+            };
+            let start = ipc::Start {
+                limits: None,
+                job: Some(start::Job::Inspect(job)),
+            };
+            // The write of the file took time.
+            kill_time(deadline)?;
+            let started = Instant::now();
+            let mut running = program.spawn(kill_at)?;
+            let _span = tracing::info_span!("rgb_validator", pid = running.pid()).entered();
+            let ended = running.until_killed(kill_at, |io| inspection(io, start, kill_at))?;
+            let status = running.finish();
+            tracing::info!(
+                elapsed_ms = millis(started.elapsed()),
+                peak_rss_kib = ended.peak_rss_bytes() / 1024,
+                outcome = ended.name(),
+                "RGB validator ended"
+            );
+            inspection_outcome(ended, status)
         })
     }
 }
@@ -367,6 +430,7 @@ impl Drop for Running {
 }
 
 /// The resolver answers the enclave gives its child.
+#[cfg(rgb_to_evm)]
 struct Services<'a> {
     headers: &'a dyn BuriedHeaders,
     bind: Option<AnchorBinder<'a>>,
@@ -396,6 +460,7 @@ impl Ended {
             _ if self.is_held() => "held",
             Ended::Verdict(verdict) => match &verdict.outcome {
                 Some(verdict::Outcome::Validated(_)) => "validated",
+                Some(verdict::Outcome::Inspected(_)) => "inspected",
                 Some(verdict::Outcome::Refused(_)) => "refused",
                 None => "empty verdict",
             },
@@ -425,6 +490,7 @@ impl Ended {
     }
 }
 
+#[cfg(rgb_to_evm)]
 /// The end of an exchange and what the enclave kept from it.
 struct Exchange {
     ended: Ended,
@@ -436,6 +502,7 @@ struct Exchange {
     requests: u64,
 }
 
+#[cfg(rgb_to_evm)]
 /// Starts the child's job and answers its requests until its verdict, the
 /// kill time, its end or a protocol error. A request after a refusal breaks
 /// the protocol. No state grows with the number of requests.
@@ -499,6 +566,7 @@ fn exchange<S: Read + Write>(
     ex
 }
 
+#[cfg(rgb_to_evm)]
 /// The answer to one request, or why the request breaks the protocol. A
 /// refused request keeps the enclave's error, and the child gets `Refused`.
 fn answer(
@@ -600,6 +668,7 @@ fn send<S: Write>(io: &mut S, body: to_child::Body) -> io::Result<()> {
     io.flush()
 }
 
+#[cfg(rgb_to_evm)]
 /// The result of a validation, from the end of its exchange and the status
 /// of its child. The enclave's own error of a refused request comes first.
 fn outcome(
@@ -637,23 +706,101 @@ fn outcome(
             Ok(e) => return Err(e),
             Err(what) => what,
         },
+        Ended::Verdict(ipc::Verdict {
+            outcome: Some(verdict::Outcome::Inspected(_)),
+            ..
+        }) => "a fascia inspection for a consignment validation".into(),
         Ended::Verdict(ipc::Verdict { outcome: None, .. }) => "a verdict with no outcome".into(),
         Ended::Deadline => {
             tracing::warn!("the enclave ended its RGB validator at the kill time");
             return Err(EnclaveError::RgbValidationTimedOut);
         }
         Ended::Closed => {
-            let e = ended_without_verdict(status);
+            let e = ended_without_verdict(status, CONSIGNMENT);
             tracing::error!("{e}");
             return Err(e);
         }
         Ended::Protocol(what) => what,
     };
-    let e = EnclaveError::Internal(format!("the RGB validator broke its protocol: {what}"));
-    tracing::error!("{e}");
-    Err(e)
+    Err(broke_protocol(what))
 }
 
+/// The error of a child that broke the protocol, as `what` says.
+fn broke_protocol(what: String) -> EnclaveError {
+    let e = EnclaveError::Internal(format!("the RGB validator broke its protocol: {what}"));
+    tracing::error!("{e}");
+    e
+}
+
+/// Starts an inspection job and reads its verdict: the only frame of the
+/// child. A request breaks the protocol, as an inspection asks nothing.
+#[cfg(evm_to_rgb)]
+fn inspection<S: Read + Write>(io: &mut S, start: ipc::Start, kill_at: Instant) -> Ended {
+    if let Err(e) = send(io, to_child::Body::Start(Box::new(start))) {
+        return io_end(&e, kill_at);
+    }
+    let cap = crate::memory::INSPECTION_FRAME_BYTES as u64;
+    let frame = match framing::read_frame_within(io, cap) {
+        Ok(frame) => frame,
+        Err(EnclaveError::Io(e)) => return io_end(&e, kill_at),
+        Err(e) => return Ended::Protocol(e.to_string()),
+    };
+    match ipc::ToEnclave::decode(Bytes::from(frame)) {
+        Ok(ipc::ToEnclave {
+            body: Some(to_enclave::Body::Verdict(verdict)),
+        }) => Ended::Verdict(verdict),
+        Ok(ipc::ToEnclave { body: Some(_) }) => {
+            Ended::Protocol("a request, but a fascia inspection asks nothing".into())
+        }
+        Ok(ipc::ToEnclave { body: None }) => Ended::Protocol("a frame with no message".into()),
+        Err(e) => Ended::Protocol(format!("a frame that does not decode: {e}")),
+    }
+}
+
+/// The inspection of a fascia, from the end of its exchange and the status of
+/// its child. The enclave applies its own rules to it
+/// (`rgb::psbt_commit`).
+#[cfg(evm_to_rgb)]
+fn inspection_outcome(
+    ended: Ended,
+    status: io::Result<ExitStatus>,
+) -> Result<rgb_lib::no_wallet::RgbInspection> {
+    let what = match ended {
+        Ended::Verdict(ipc::Verdict {
+            outcome: Some(verdict::Outcome::Inspected(json)),
+            ..
+        }) => match serde_json::from_slice(&json) {
+            Ok(inspection) => return Ok(inspection),
+            Err(e) => format!("an inspection that does not decode: {e}"),
+        },
+        // A held refusal breaks the protocol, as the enclave refused nothing.
+        Ended::Verdict(ipc::Verdict {
+            outcome: Some(verdict::Outcome::Refused(refusal)),
+            ..
+        }) => match ipc::refusal_error(&refusal) {
+            Ok(e) => return Err(e),
+            Err(what) => what,
+        },
+        Ended::Verdict(ipc::Verdict {
+            outcome: Some(verdict::Outcome::Validated(_)),
+            ..
+        }) => "a consignment verdict for a fascia inspection".into(),
+        Ended::Verdict(ipc::Verdict { outcome: None, .. }) => "a verdict with no outcome".into(),
+        Ended::Deadline => {
+            tracing::warn!("the enclave ended its RGB validator at the kill time");
+            return Err(EnclaveError::RgbValidationTimedOut);
+        }
+        Ended::Closed => {
+            let e = ended_without_verdict(status, FASCIA);
+            tracing::error!("{e}");
+            return Err(e);
+        }
+        Ended::Protocol(what) => what,
+    };
+    Err(broke_protocol(what))
+}
+
+#[cfg(rgb_to_evm)]
 /// The consignment of a verdict, after the checks that tie it to this
 /// validation, or what broke the protocol. Its mint locks must be the ones the
 /// enclave bound, whose digest is `answered_locks`.
@@ -709,6 +856,7 @@ fn into_validated(
     })
 }
 
+#[cfg(rgb_to_evm)]
 /// The settling transition of a verdict, with its witness txid. The witness
 /// must have a block in `witness_blocks`, which are in ascending order of
 /// their display-order txid.
@@ -746,10 +894,33 @@ fn settling_of(
     Ok((bitcoin::Txid::from_byte_array(txid), transition))
 }
 
+/// What a child read, for the error text of its crash: the job and its input.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Input {
+    job: &'static str,
+    name: &'static str,
+}
+
+/// The input of a burn validation.
+#[cfg(rgb_to_evm)]
+const CONSIGNMENT: Input = Input {
+    job: "RGB consignment validation",
+    name: "consignment",
+};
+
+/// The input of a fascia inspection.
+#[cfg(evm_to_rgb)]
+const FASCIA: Input = Input {
+    job: "RGB fascia inspection",
+    name: "fascia",
+};
+
 /// The error of a child that closed its end before its verdict. A crash
-/// refuses the consignment that caused it. Any other end is a fault of the
+/// refuses the `input` that caused it. Any other end is a fault of the
 /// enclave, as a retry may pass.
-fn ended_without_verdict(status: io::Result<ExitStatus>) -> EnclaveError {
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn ended_without_verdict(status: io::Result<ExitStatus>, input: Input) -> EnclaveError {
     let status = match status {
         Ok(status) => status,
         Err(e) => return EnclaveError::Internal(format!("could not reap the RGB validator: {e}")),
@@ -758,9 +929,9 @@ fn ended_without_verdict(status: io::Result<ExitStatus>) -> EnclaveError {
     if let Some(signal) = status.signal() {
         if let Some((_, name)) = CRASH_SIGNALS.iter().find(|(crash, _)| *crash == signal) {
             return EnclaveError::CrossCheck(format!(
-                "RGB consignment validation failed: the validator stopped on signal {signal} \
-                 ({name}): a panic, a failed allocation or a stack overflow on this consignment - \
-                 refusing to sign"
+                "{} failed: the validator stopped on signal {signal} ({name}): a panic, a failed \
+                 allocation or a stack overflow on this {} - refusing to sign",
+                input.job, input.name
             ));
         }
         // The enclave sends its kill only after the child closed its end.
@@ -787,5 +958,8 @@ const CRASH_SIGNALS: [(i32, &str); 5] = [
     (nix::libc::SIGFPE, "SIGFPE"),
 ];
 
-#[cfg(test)]
+#[cfg(all(test, rgb_to_evm))]
 mod tests;
+
+#[cfg(all(test, evm_to_rgb))]
+mod inspect_tests;

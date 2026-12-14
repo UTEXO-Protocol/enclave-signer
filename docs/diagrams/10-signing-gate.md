@@ -103,7 +103,7 @@ flowchart TD
   question, keeps its own error when it refuses one, and checks the verdict
   against the asset id it sent, the network, the mint locks it bound and its
   safe height
-  ([specification](../tee-spec.md#validator-child-burn-signer)).
+  ([specification](../tee-spec.md#validator-child)).
 - A burn signer reads no Bitcoin indexer. It reads the EVM RPC only for
   an asset whose genesis names a reject list (burn-flow B3.7 - B3.10), and
   only after rgb-lib found the pinned asset. It derives the lock of each mint in the history inside
