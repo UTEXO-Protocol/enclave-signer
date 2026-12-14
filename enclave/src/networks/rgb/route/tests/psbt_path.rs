@@ -430,6 +430,24 @@ fn refuses_a_mint_without_its_fascia() {
     assert!(bound.is_none(), "no deposit is read for a refused mint");
 }
 
+/// A mint signer inspects a fascia only in a validator child. With no
+/// validator it refuses the mint, code 3, and reads no deposit.
+#[test]
+fn refuses_a_mint_without_a_validator() {
+    let (history, mint) = valid_mint();
+    let (result, bound) = route_mint(&destination(&mint), &pinned(&history), 0, |ctx| {
+        ctx.rgb_validator = None;
+    });
+    let err = result.unwrap_err();
+    assert_eq!(err.error_code(), 3, "{err}");
+    assert!(
+        err.to_string()
+            .contains("the fascia cannot be inspected: no RGB validator is configured"),
+        "{err}"
+    );
+    assert!(bound.is_none(), "no deposit is read for a refused mint");
+}
+
 /// RGB keys a host leaves in the PSBT are not read: the fascia's mint binds.
 #[test]
 fn a_mint_ignores_rgb_keys_left_in_its_psbt() {

@@ -74,6 +74,8 @@ It does not verify EVM consensus.
 `finalized` head, the enclave refuses with error code 8. The parent turns
 that code into `FailedPrecondition` with the fixed prefix
 `evm event pending finality:`. The bridge treats it as a wait and retries.
+A fascia inspection that the enclave ends at the kill time has code 10, and
+the same request can pass later ([error codes](tee-spec.md#63-errors)).
 Other validation failures have code 3.
 
 **No consignment.** rgb-lib commits the PSBT and then strips its RGB keys. It

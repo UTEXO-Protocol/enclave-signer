@@ -281,6 +281,23 @@ fn signs_a_refill_with_one_unclosed_fee_input() {
     });
 }
 
+/// A mint signer inspects a fascia only in a validator child. With no
+/// validator it refuses a refill that would otherwise sign, code 3.
+#[test]
+fn refuses_a_refill_without_a_validator() {
+    let keys = fx::km();
+    let (history, refill) = build(&keys, &Shape::rights(2));
+    let mut ctx = context(&history.contract_id.to_string());
+    ctx.launch_mut().unwrap().rgb_validator = None;
+    let err = sign(&ctx, request(&refill)).unwrap_err();
+    assert_eq!(err.error_code(), 3, "{err}");
+    assert!(
+        err.to_string()
+            .contains("the fascia cannot be inspected: no RGB validator is configured"),
+        "{err}"
+    );
+}
+
 /// The output is the enclave's own on either account, so only RR9 stops this one.
 #[test]
 fn refuses_a_right_on_a_vanilla_output() {

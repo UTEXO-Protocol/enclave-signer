@@ -19,6 +19,7 @@ mod bfa_consignment;
 
 use std::io::{self, Cursor, Read, Write};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use alloy_sol_types::{sol, SolCall, SolEvent};
 use bfa_consignment::Committed;
@@ -47,12 +48,13 @@ use rgbstd::vm::WitnessOrd;
 use rgbstd::{BuilderSeal, ChainNet, ContractId, GraphSeal, Opout};
 use schemata::BridgedFungibleAsset;
 use utexo_bridge_enclave::config::{BridgeConfig, DEFAULT_MINT_WITNESS_SAT};
+use utexo_bridge_enclave::conn::RESPONSE_MARGIN;
 use utexo_bridge_enclave::framing;
 use utexo_bridge_enclave::keys::{AccountType, KeyManager};
 use utexo_bridge_enclave::networks::evm::events::{EvmReceiptProvider, LogEntry, ReceiptData};
 use utexo_bridge_enclave::networks::evm::reject_list::{entriesCall, lengthCall, Entry};
 use utexo_bridge_enclave::networks::rgb::spv::{checkpoint_for, HeaderChain, Network as SpvNet};
-use utexo_bridge_enclave::networks::rgb::validation::{ChildProgram, RgbValidator};
+use utexo_bridge_enclave::networks::rgb::validation::{ChildProgram, RgbValidator, TEST_ENTRY_ENV};
 use utexo_bridge_enclave::policy::{BuildContext, EvmDataSource, SecurityPolicy};
 use utexo_bridge_enclave::proto::enclave_request::Request;
 use utexo_bridge_enclave::proto::enclave_response::Response;
@@ -534,6 +536,21 @@ fn context(bridge_config: BridgeConfig, chain: DepositChain) -> ServerContext {
 /// One framed request in, one framed response out, as over vsock. The handler
 /// writes the response after the request in the cursor.
 fn sign_over_the_wire(ctx: &ServerContext, req: SignRequest) -> EnclaveResponse {
+    exchange(req, |wire| server::handle_connection(wire, ctx))
+}
+
+/// [`sign_over_the_wire`] with the request deadline at `deadline`.
+fn sign_over_the_wire_until(
+    ctx: &ServerContext,
+    req: SignRequest,
+    deadline: Instant,
+) -> EnclaveResponse {
+    exchange(req, |wire| {
+        server::handle_connection_until(wire, ctx, deadline)
+    })
+}
+
+fn exchange(req: SignRequest, handle: impl FnOnce(&mut Cursor<Vec<u8>>)) -> EnclaveResponse {
     let mut wire = Cursor::new(Vec::new());
     let request = EnclaveRequest {
         request: Some(Request::Sign(req)),
@@ -541,7 +558,7 @@ fn sign_over_the_wire(ctx: &ServerContext, req: SignRequest) -> EnclaveResponse 
     framing::write_message(&mut wire, &request).unwrap();
     let request_len = wire.position();
     wire.set_position(0);
-    server::handle_connection(&mut wire, ctx);
+    handle(&mut wire);
     wire.set_position(request_len);
     framing::read_message(&mut wire).unwrap()
 }
@@ -995,6 +1012,56 @@ fn retries_a_mint_after_a_failed_response_write() {
     let refused = refusal(&sign_over_the_wire(&ctx, sign_request(&minted)));
     assert!(
         refused.to_lowercase().contains("duplicate"),
+        "a delivered mint must be refused as a duplicate, got: {refused}"
+    );
+}
+
+/// The validator child of [`a_mint_whose_inspection_timed_out_signs_on_retry`]:
+/// this test binary run with [`TEST_ENTRY_ENV`]. It reads no job and sends no
+/// inspection, so the enclave ends it at the kill time.
+#[test]
+fn stalled_validator_child_entry() {
+    if std::env::var_os(TEST_ENTRY_ENV).is_none() {
+        return;
+    }
+    std::thread::sleep(Duration::from_secs(600));
+}
+
+/// An inspection that the enclave ends at the kill time refuses the mint with
+/// code 10 and reserves no replay key. The same request then signs on the
+/// same signer, with no restart, and only once.
+#[test]
+fn a_mint_whose_inspection_timed_out_signs_on_retry() {
+    let minted = build(None);
+    let chain = deposit_chain(&minted, LOCK_BLOCK, LOCK_BLOCK, vec![]);
+    let mut ctx = context(bridge_config(&minted.deposit.contract_id), chain);
+    let working = ctx.launch_mut().unwrap().rgb_validator.take();
+    let stalled = ChildProgram::test_entry("stalled_validator_child_entry").unwrap();
+    ctx.launch_mut().unwrap().rgb_validator =
+        Some(RgbValidator::new("regtest").unwrap().with_program(stalled));
+
+    let deadline = Instant::now() + RESPONSE_MARGIN + Duration::from_secs(3);
+    let response = sign_over_the_wire_until(&ctx, sign_request(&minted), deadline);
+    assert!(
+        Instant::now() < deadline,
+        "the reply came after its deadline"
+    );
+    let Some(Response::Error(error)) = response.response else {
+        panic!("expected the timeout refusal: {response:?}");
+    };
+    assert_eq!(error.code, 10, "{error:?}");
+
+    ctx.launch_mut().unwrap().rgb_validator = working;
+    let retried = sign_over_the_wire(&ctx, sign_request(&minted));
+    let (signed, count) = signed_psbt(&retried).expect("a timed-out mint may be retried");
+    assert_eq!(count, 1);
+    assert_eq!(
+        finalize(&signed, None).compute_txid(),
+        minted.deposit.mint.tx.compute_txid()
+    );
+    let refused = refusal(&sign_over_the_wire(&ctx, sign_request(&minted)));
+    assert!(
+        refused.contains("duplicate bridge operation"),
         "a delivered mint must be refused as a duplicate, got: {refused}"
     );
 }

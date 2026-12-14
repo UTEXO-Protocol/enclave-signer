@@ -45,7 +45,7 @@ mod tests;
 pub use asset_bind::pinned_asset;
 pub use bfa::{decode_opid, lock_id, AnchorBinder, BoundAnchors, MintAnchor, VerifiedLock};
 #[cfg(all(unix, any(test, debug_assertions, not(feature = "vsock"))))]
-pub use child::run_if_test_child;
+pub use child::{run_if_test_child, TEST_ENTRY_ENV};
 #[cfg(unix)]
 pub use child::{serve as serve_validator_child, CHILD_ARG};
 pub use reject_list::{

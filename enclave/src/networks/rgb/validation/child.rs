@@ -48,7 +48,7 @@ pub const CHILD_ARG: &str = "--rgb-validator";
 
 /// Set for a test binary that serves as a validator child.
 #[cfg(any(test, debug_assertions, not(feature = "vsock")))]
-pub(crate) const TEST_ENTRY_ENV: &str = "UTEXO_RGB_VALIDATOR_TEST_ENTRY";
+pub const TEST_ENTRY_ENV: &str = "UTEXO_RGB_VALIDATOR_TEST_ENTRY";
 
 /// Names the fault a test child acts out instead of its job.
 #[cfg(test)]

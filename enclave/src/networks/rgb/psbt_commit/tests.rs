@@ -257,6 +257,49 @@ fn refuses_a_fascia_of_a_sibling_tx_with_the_same_commitment() {
     assert!(err.contains("does not match PSBT TXID"), "{err}");
 }
 
+/// The inspection comes from a validator child, so the enclave checks its
+/// txid itself. A valid inspection of another tx is refused as a fault of the
+/// enclave, code 1, before any rule reads it.
+#[test]
+fn refuses_an_inspection_of_another_tx() {
+    let (mut history, rights) = issued(0xB1, &[0xA0, 0xA1]);
+    let ours = history.send_rights(rights[0], &[1, 2], vec![], vec![p2tr(1), p2tr(2)]);
+    let other = history.send_rights(rights[1], &[1, 2], vec![], vec![p2tr(1), p2tr(2)]);
+    let other_psbt = Psbt::from_unsigned_tx(other.tx.clone()).unwrap();
+    let other_bytes = gen::fascia_bytes(&other.fascia);
+    let inspect_other = |_: &Psbt, _: &[u8], pin: Pin| in_process(&other_psbt, &other_bytes, pin);
+    let psbt = Psbt::from_unsigned_tx(ours.tx.clone()).unwrap();
+    let err = committed_transition(
+        &psbt,
+        &gen::fascia_bytes(&ours.fascia),
+        "fascia",
+        Pin::for_test(history.contract_id),
+        &not_ours,
+        &inspect_other,
+    )
+    .unwrap_err();
+    assert_eq!(err.error_code(), 1, "{err}");
+    assert!(
+        err.to_string().contains(&format!(
+            "the inspection of the fascia is of transaction {}, not of the PSBT's {}",
+            other.tx.compute_txid(),
+            ours.tx.compute_txid()
+        )),
+        "{err}"
+    );
+    // The same inspection, of the right tx, is read.
+    let inspect_ours = |psbt: &Psbt, bytes: &[u8], pin: Pin| in_process(psbt, bytes, pin);
+    committed_transition(
+        &psbt,
+        &gen::fascia_bytes(&ours.fascia),
+        "fascia",
+        Pin::for_test(history.contract_id),
+        &not_ours,
+        &inspect_ours,
+    )
+    .unwrap();
+}
+
 /// The size bound runs before the bytes reach a scratch file or rgb-lib.
 #[test]
 fn refuses_a_fascia_over_its_size_limit() {
