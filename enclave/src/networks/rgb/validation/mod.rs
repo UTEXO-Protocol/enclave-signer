@@ -50,8 +50,6 @@ mod tests;
 
 pub use asset_bind::pinned_asset;
 pub use bfa::{decode_opid, lock_id, AnchorBinder, BoundAnchors, MintAnchor, VerifiedLock};
-#[cfg(all(unix, test))]
-pub(crate) use child::reached as reached_decoder;
 #[cfg(all(unix, evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
 pub use child::serve_stalling_on_inspection;
 #[cfg(all(unix, any(test, debug_assertions, not(feature = "vsock"))))]

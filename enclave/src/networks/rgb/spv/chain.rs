@@ -84,8 +84,8 @@ pub(crate) fn check_batch_shape(raw_headers: &[Vec<u8>]) -> Result<()> {
 #[cfg(feature = "rgb-validation")]
 pub(crate) fn decode_header_as_enclave(raw: &[u8]) {
     if let Ok(header) = deserialize::<Header>(raw) {
-        #[cfg(all(unix, test))]
-        crate::networks::rgb::validation::reached_decoder("header");
+        #[cfg(test)]
+        crate::test_support::decoder_probe::reached("header");
         // Mainnet checks the proof of work. Height 0 only names the header
         // in an error.
         let _ = crate::networks::rgb::spv::validation::check_pow(&header, 0, Network::Mainnet);

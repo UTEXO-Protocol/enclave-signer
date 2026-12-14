@@ -61,27 +61,11 @@ pub const TEST_ENTRY_ENV: &str = "UTEXO_RGB_VALIDATOR_TEST_ENTRY";
 #[cfg(test)]
 pub(super) const FAULT_ENV: &str = "UTEXO_RGB_VALIDATOR_FAULT";
 
-/// The fault of a lib-test child that runs its jobs and panics when it
-/// reaches the decoder that follows the prefix ([`reached`]).
-#[cfg(test)]
-pub(super) const PANIC_IN: &str = "panic-in:";
-
 /// The fault of lib-test children whose first child exits before its job,
 /// before the path of a marker file. A child that finds the file runs its
 /// jobs.
 #[cfg(test)]
 pub(super) const EXIT_ONCE: &str = "exit-once:";
-
-/// Marks that a decode reached `decoder`. A lib-test child with the fault
-/// [`PANIC_IN`]`decoder` panics here, so a test sees which decoders a decode
-/// job runs. Any other process goes on.
-#[cfg(test)]
-pub(crate) fn reached(decoder: &str) {
-    let fault = std::env::var(FAULT_ENV).unwrap_or_default();
-    if fault.strip_prefix(PANIC_IN) == Some(decoder) {
-        panic!("the test validator reached the decoder {decoder}");
-    }
-}
 
 /// The highest OOM score adjustment (`include/uapi/linux/oom.h`).
 #[cfg(target_os = "linux")]
@@ -468,7 +452,7 @@ fn run_decoder(job: ipc::Decode) -> Result<()> {
     match job.input {
         Some(ipc::decode::Input::Psbt(psbt)) => {
             #[cfg(test)]
-            reached("psbt");
+            crate::test_support::decoder_probe::reached("psbt");
             let _ = bitcoin::psbt::Psbt::deserialize(&psbt);
         }
         Some(ipc::decode::Input::Headers(headers)) => {

@@ -536,8 +536,8 @@ fn check_finality_snapshot(
 /// A validator child runs it on a receipt before the enclave reads the
 /// receipt (`capped_http::decode_as_enclave`).
 pub(crate) fn decode_deposit_logs(receipt: &ReceiptData) {
-    #[cfg(all(unix, test))]
-    crate::networks::rgb::validation::reached_decoder("deposit-logs");
+    #[cfg(test)]
+    crate::test_support::decoder_probe::reached("deposit-logs");
     for log in &receipt.logs {
         match log.topics.first() {
             Some(topic0) if topic0 == &*BRIDGE_FUNDS_IN_TOPIC0 => {

@@ -97,11 +97,11 @@ fn receipt_body() -> String {
 
 /// The child runs, on each input, the decoder that the enclave runs on it
 /// next, and no decoder of another input: a child that panics in one decoder
-/// crashes on the input of that decoder only.
+/// (`test_support::decoder_probe`) crashes on the input of that decoder only.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_child_runs_the_decoder_of_each_input() {
-    use super::super::child::PANIC_IN;
+    use crate::test_support::decoder_probe::PANIC_IN_ENV;
     let psbt = psbt_bytes();
     let headers = vec![header()];
     let receipt = receipt_body();
@@ -125,7 +125,7 @@ fn the_child_runs_the_decoder_of_each_input() {
         ]
     };
     for (decoder, _) in inputs() {
-        let program = faulty_program(&format!("{PANIC_IN}{decoder}"));
+        let program = healthy().with_env(PANIC_IN_ENV, decoder);
         for (decoded_by, input) in inputs() {
             let result = with_request_child(Some(program.clone()), far_deadline(), || {
                 decode_first(input)

@@ -160,8 +160,8 @@ impl Budgeted<'_> {
 /// each `eth_call` output before the enclave decodes the output, and does not
 /// know which function the call was, so it runs both.
 pub(crate) fn decode_call_output(out: &[u8]) {
-    #[cfg(all(unix, test))]
-    crate::networks::rgb::validation::reached_decoder("call-output");
+    #[cfg(test)]
+    crate::test_support::decoder_probe::reached("call-output");
     let _ = lengthCall::abi_decode_returns_validate(out);
     let _ = entriesCall::abi_decode_returns_validate(out);
 }
