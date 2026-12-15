@@ -92,7 +92,7 @@ checks them at launch.
 | `total_request_timeout_secs` | 90 | 10 | 86400 | Socket deadline of a request, from accept. |
 | `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one read or write on a request socket. A forwarder also gives this time to a write that moves no byte, and to the second direction of a connection after the first has ended ([outbound connections](tee-spec.md#outbound-connections)). |
 | `first_bytes_timeout_secs` | 10 | 1 | 3600 | Time for the first bytes of an egress client. |
-| `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call, the validator child's decode of its response included. |
+| `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Deadline for accepting an EVM RPC result, including the child and enclave decodes. |
 | `max_reject_list_entries` | 10000 | 1 | 2^32 | Entries of a reject list. |
 | `reject_list_page_entries` | 1000 | 1 | 2^20 | Entries in one RPC call that reads a reject list. |
 | `max_message_bytes` | 25165824 | 1048576 | 2^32 - 1 | Size of one frame. |
@@ -129,10 +129,11 @@ refuses the request and changes nothing.
 - Each value must be in its range.
 - Each per-call timeout must be at most `total_request_timeout_secs`:
   `io_idle_timeout_secs`, `first_bytes_timeout_secs` and `evm_rpc_timeout_secs`.
-  The EVM RPC calls of a sign request end 2 s before the deadline, which leaves
-  time to parse the last response. No other network call ends at the deadline,
-  so a longer timeout lets one stalled call hold a worker past it. With the
-  image timeouts, a deadline below 15 s also needs a lower
+  The EVM RPC calls of a sign request reserve a margin before the request
+  deadline. If synchronous decoding uses the remaining call time, the worker
+  returns a timeout when the decode finishes. Other network calls rely on
+  their own timeouts, so a longer timeout can hold a worker past the
+  deadline. With the image timeouts, a deadline below 15 s also needs a lower
   `evm_rpc_timeout_secs`.
 - `mint_replay_ttl_secs` must be above `total_request_timeout_secs`, so an entry
   outlives the request that made it.

@@ -779,6 +779,74 @@ fn the_kill_timer_ends_a_child_while_the_worker_answers_it() {
     assert_eq!(process_state(pid), None);
 }
 
+/// A nested RPC decode has sent its verdict but its timer kills the child
+/// before the worker resumes. The burn waiting for the list loses its
+/// validation and gets the nested timeout.
+#[test]
+fn a_late_rpc_kill_times_out_the_waiting_validation() {
+    let bytes = listed_burn().0.consignment();
+    let chain = mined(&witness_ids(&bytes));
+    let deadline = far_deadline();
+    let decoded = Cell::new(false);
+    let read = |_: &RejectListContract| {
+        let child = session::child_for_job(None, deadline)?;
+        let response = ipc::EvmResponse {
+            status: 200,
+            body: Bytes::from_static(br#"{"jsonrpc":"2.0","id":0,"result":"0x1"}"#),
+            methods: vec!["eth_chainId".into()],
+        };
+        let start = ipc::Start {
+            limits: None,
+            job: Some(start::Job::Decode(ipc::Decode {
+                input: Some(ipc::decode::Input::EvmResponse(response)),
+            })),
+        };
+        let end = Instant::now() + Duration::from_secs(1);
+        child.until_killed(end, |io| {
+            let ended = one_verdict(
+                io,
+                start,
+                VALIDATOR_FRAME_FIXED_BYTES as u64,
+                end,
+                "a decode",
+            );
+            assert!(
+                matches!(
+                    ended,
+                    Ended::Verdict(ipc::Verdict {
+                        outcome: Some(verdict::Outcome::Decoded(_)),
+                        ..
+                    })
+                ),
+                "{ended:?}"
+            );
+            decoded.set(true);
+            // The child waits for the list. EOF proves the timer has killed
+            // it before the worker returns from the nested job.
+            assert_eq!(child.io(later()).read(&mut [0]).unwrap(), 0);
+        })?;
+        Ok(RejectListLog::default())
+    };
+    let lists = ListAccess {
+        asset_id: &asset_of(&bytes),
+        read: Some(&read),
+    };
+    let err =
+        session::with_request_child(Some(session::default_program().unwrap()), deadline, || {
+            validator().validate_in_child(
+                &bytes,
+                Some(&bind_all),
+                &chain,
+                &lists,
+                &in_force(),
+                deadline,
+            )
+        })
+        .unwrap_err();
+    assert!(decoded.get(), "the child never returned the RPC verdict");
+    assert!(matches!(err, EnclaveError::RgbValidationTimedOut), "{err}");
+}
+
 /// A listed burn whose list read is still open at the kill time: the call ends
 /// there, long before `evm_rpc_timeout_secs`, and the burn is refused before
 /// the deadline as a validation that ran out of time. The read is the last

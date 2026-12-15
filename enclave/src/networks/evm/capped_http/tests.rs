@@ -1,6 +1,6 @@
 use alloy::rpc::json_rpc::{ResponsePacket, ResponsePayload};
 
-use super::decode;
+use super::{decode, decode_result};
 use crate::limits::{
     EVM_RPC_RESPONSE_RATE, MAX_BURN_RPC_RESPONSE_BYTES, MAX_EVM_RPC_RESPONSE_BYTES,
 };
@@ -101,4 +101,26 @@ fn a_block_at_the_burn_limit_fits_its_heap_rate() {
 fn an_http_error_is_refused() {
     assert!(decode(502, b"bad gateway").is_err());
     assert!(decode(200, b"not json").is_err());
+}
+
+#[test]
+fn each_typed_result_reads_an_alloy_error_payload() {
+    let body = br#"{"jsonrpc":"2.0","id":1,"result":{"code":-32602,"message":"invalid params"}}"#;
+    let ResponsePacket::Single(response) = decode(200, body).unwrap() else {
+        panic!("one reply");
+    };
+    let ResponsePayload::Success(result) = response.payload else {
+        panic!("a result");
+    };
+    for method in [
+        "eth_getTransactionReceipt",
+        "eth_getBlockByNumber",
+        "eth_chainId",
+        "eth_call",
+    ] {
+        let err = decode_result(method, &result).unwrap_err();
+        let payload = err.as_error_resp().expect("Alloy's error payload");
+        assert_eq!(payload.code, -32602, "{method}");
+        assert_eq!(payload.message, "invalid params", "{method}");
+    }
 }

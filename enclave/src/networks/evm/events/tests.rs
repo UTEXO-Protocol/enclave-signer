@@ -1174,6 +1174,31 @@ fn rgb_mint_deposit_id_binds_the_mint_and_its_amount() {
     assert!(rgb_mint_deposit_id(&cfg, &[1; 32], 0).is_err());
 }
 
+/// Tokio can return a ready future even when its deadline has passed. The
+/// caller must refuse its successful result and preserve a child's refusal.
+#[test]
+fn a_ready_rpc_result_obeys_the_absolute_deadline() {
+    use std::future::ready;
+    use std::time::{Duration, Instant};
+
+    let runtime = AlloyEvmClient::runtime().unwrap();
+    let time = CallTime {
+        timeout: Duration::ZERO,
+        end: Instant::now(),
+        cut: false,
+    };
+    let late = time.block_on(&runtime, || ready(Ok::<u64, EnclaveError>(42161)));
+    assert!(late.is_err());
+
+    let refused = time.block_on(&runtime, || {
+        ready(Err::<u64, _>(EnclaveError::RgbValidationTimedOut))
+    });
+    assert!(matches!(
+        refused,
+        Ok(Err(EnclaveError::RgbValidationTimedOut))
+    ));
+}
+
 /// The client lives as long as the enclave, so a change of the timeout must
 /// reach the next call of a client built before the change.
 #[test]

@@ -782,8 +782,8 @@ std::thread_local! {
 }
 
 /// The end of the time of the EVM JSON-RPC call that this thread runs now, if
-/// one runs. The validator child's decode of its response ends by then
-/// (`capped_http`), so the call ends within `evm_rpc_timeout_secs` too.
+/// one runs. The transport gives the validator child this deadline when it
+/// decodes the response.
 pub(crate) fn call_end() -> Option<std::time::Instant> {
     CALL_END.get()
 }
@@ -831,19 +831,22 @@ impl CallTime {
         }
     }
 
-    /// Runs the call that `call` makes on `runtime`, and ends it at the end
-    /// of its time. The validator child's decode of the response ends by the
-    /// same time ([`call_end`]): the transport runs it inside this
-    /// `block_on`, where the timeout cannot end it.
+    /// Runs the call under the same deadline as the child decoder. A synchronous
+    /// decode can finish in one poll after Tokio's timer expires, so check the
+    /// clock before accepting a successful result. Keep transport errors so a
+    /// child refusal reaches the caller with its original code.
     ///
-    /// `call` builds its future inside the async block. A `timeout` future
+    /// `call` builds its future inside the async block. A `timeout_at` future
     /// built as a `block_on` argument panics with "there is no reactor
     /// running", and `panic = "abort"` stops the enclave.
-    fn block_on<F: std::future::IntoFuture>(
+    fn block_on<F, T, E>(
         &self,
         runtime: &tokio::runtime::Runtime,
         call: impl FnOnce() -> F,
-    ) -> std::result::Result<F::Output, tokio::time::error::Elapsed> {
+    ) -> std::result::Result<F::Output, ()>
+    where
+        F: std::future::IntoFuture<Output = std::result::Result<T, E>>,
+    {
         /// Sets the end of the call back, also on an unwinding panic.
         struct Restore(Option<std::time::Instant>);
         impl Drop for Restore {
@@ -852,7 +855,12 @@ impl CallTime {
             }
         }
         let _restore = Restore(CALL_END.replace(Some(self.end)));
-        runtime.block_on(async { tokio::time::timeout(self.timeout, call()).await })
+        let result =
+            runtime.block_on(async { tokio::time::timeout_at(self.end.into(), call()).await });
+        match result {
+            Ok(Ok(_)) if std::time::Instant::now() >= self.end => Err(()),
+            other => other.map_err(|_| ()),
+        }
     }
 
     /// The error of a call of `method` that took all its time: the RPC
