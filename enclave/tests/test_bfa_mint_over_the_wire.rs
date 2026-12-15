@@ -339,12 +339,25 @@ fn issue_and_mint(
         Shape::Plain | Shape::FeeInput => {
             history.mint(right, issued, BEFORE_BLOCK, to, extra, outputs)
         }
-        Shape::KeepsRight => {
-            history.mint_keeping_right(right, issued, BEFORE_BLOCK, to, extra, outputs)
-        }
-        Shape::MovesRightTo(vout) | Shape::MovesRightBesideVanilla(vout) => {
-            history.mint_moving_right(right, issued, BEFORE_BLOCK, to, rights[1], vout, outputs)
-        }
+        Shape::KeepsRight => mint_keeping_right(
+            &mut history,
+            right,
+            issued,
+            BEFORE_BLOCK,
+            to,
+            extra,
+            outputs,
+        ),
+        Shape::MovesRightTo(vout) | Shape::MovesRightBesideVanilla(vout) => mint_moving_right(
+            &mut history,
+            right,
+            issued,
+            BEFORE_BLOCK,
+            to,
+            rights[1],
+            vout,
+            outputs,
+        ),
     };
 
     Deposit {
@@ -356,6 +369,68 @@ fn issue_and_mint(
         destination_address: String::new(),
         user_funding,
     }
+}
+
+/// A [`History::mint`] that also passes a new right on to vout 1. The schema
+/// refuses it.
+fn mint_keeping_right(
+    history: &mut History,
+    right: Utxo,
+    amount: u64,
+    before_block: u64,
+    to: BuilderSeal<GraphSeal>,
+    extra_inputs: Vec<OutPoint>,
+    outputs: Vec<TxOut>,
+) -> Committed {
+    let mint = history
+        .mint_transition(right, amount, before_block, to)
+        .add_rights(
+            "mintRight",
+            GraphSeal::with_blinded_vout(1u32, history.nonce),
+        )
+        .unwrap()
+        .complete_transition()
+        .unwrap();
+    history.commit_mint(
+        vec![mint],
+        amount,
+        before_block,
+        right,
+        extra_inputs,
+        outputs,
+    )
+}
+
+/// A [`History::mint`] whose bundle also moves the right `beside`, on the UTXO
+/// of `right`, to `vout`, as rgb-lib moves other state of the UTXO it spends.
+#[allow(clippy::too_many_arguments)]
+fn mint_moving_right(
+    history: &mut History,
+    right: Utxo,
+    amount: u64,
+    before_block: u64,
+    to: BuilderSeal<GraphSeal>,
+    beside: Utxo,
+    vout: u32,
+    outputs: Vec<TxOut>,
+) -> Committed {
+    assert_eq!(
+        beside.outpoint, right.outpoint,
+        "this fixture's mint tx spends only the UTXO of its right"
+    );
+    let moved = history.rights_transition(beside, &[vout]);
+    let mint = history
+        .mint_transition(right, amount, before_block, to)
+        .complete_transition()
+        .unwrap();
+    history.commit_mint(
+        vec![moved, mint],
+        amount,
+        before_block,
+        right,
+        vec![],
+        outputs,
+    )
 }
 
 fn log<E: SolEvent>(event: &E) -> LogEntry {

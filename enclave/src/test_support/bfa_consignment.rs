@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-use amplify::confinement::{Confined, U32};
+use amplify::confinement::Confined;
 use amplify::{ByteArray, Bytes20, Bytes32};
 use bitcoin::blockdata::opcodes::all::OP_RETURN;
 use bitcoin::blockdata::script::Builder;
@@ -45,7 +45,6 @@ use rgbstd::{
     Transition, TransitionBundle,
 };
 use schemata::{BridgedFungibleAsset, OS_ASSET, OS_MINT};
-use strict_encoding::StrictSerialize;
 
 /// The genesis timestamp of every generated asset.
 pub const ISSUED_AT: i64 = 1_700_000_000;
@@ -82,36 +81,40 @@ pub struct Committed {
     pub opid: OpId,
     pub tx: Transaction,
     // Only the mint signer's tests read the PSBT and the fascia.
-    #[allow(dead_code)]
+    #[cfg(evm_to_rgb)]
     pub psbt: Psbt,
-    #[allow(dead_code)]
+    #[cfg(evm_to_rgb)]
     pub fascia: Fascia,
 }
 
 impl Committed {
     fn of(opid: OpId, psbt: Psbt, fascia: Fascia) -> Self {
+        #[cfg(not(evm_to_rgb))]
+        let _ = fascia;
         Self {
             opid,
             tx: psbt.unsigned_tx.clone(),
+            #[cfg(evm_to_rgb)]
             psbt,
+            #[cfg(evm_to_rgb)]
             fascia,
         }
     }
 
     /// The lockId of this transition in this tx, as a mint's lock names it.
-    #[allow(dead_code)]
+    #[cfg(evm_to_rgb)]
     pub fn lock_id(&self) -> [u8; 32] {
         lock_id_bytes(self.opid, self.tx.compute_txid())
     }
 
     /// The fascia file bytes, as the bridge sends them.
-    #[allow(dead_code)]
+    #[cfg(evm_to_rgb)]
     pub fn fascia_bytes(&self) -> Vec<u8> {
         fascia_bytes(&self.fascia)
     }
 
     /// The committed transition, as the fascia discloses it.
-    #[allow(dead_code)]
+    #[cfg(evm_to_rgb)]
     pub fn transition(&self) -> Transition {
         self.fascia
             .bundles()
@@ -132,7 +135,8 @@ pub struct History {
     pub genesis: Genesis,
     pub bundles: Vec<WitnessBundle>,
     pub mints: Vec<Mint>,
-    nonce: u64,
+    /// The nonce of the last transition, which also blinds its seals.
+    pub nonce: u64,
 }
 
 /// The genesis global state a test may vary.
@@ -411,71 +415,8 @@ impl History {
         )
     }
 
-    #[cfg(evm_to_rgb)]
-    /// A [`Self::mint`] whose bundle also moves the right `beside`, on the
-    /// UTXO of `right`, to `vout`, as rgb-lib moves other state of the UTXO it
-    /// spends. A fixture of the mint wire test only.
-    #[allow(dead_code, clippy::too_many_arguments)]
-    pub fn mint_moving_right(
-        &mut self,
-        right: Utxo,
-        amount: u64,
-        before_block: u64,
-        to: BuilderSeal<GraphSeal>,
-        beside: Utxo,
-        vout: u32,
-        outputs: Vec<TxOut>,
-    ) -> Committed {
-        assert_eq!(
-            beside.outpoint, right.outpoint,
-            "this fixture's mint tx spends only the UTXO of its right"
-        );
-        let moved = self.rights_transition(beside, &[vout]);
-        let mint = self
-            .mint_transition(right, amount, before_block, to)
-            .complete_transition()
-            .unwrap();
-        self.commit_mint(
-            vec![moved, mint],
-            amount,
-            before_block,
-            right,
-            vec![],
-            outputs,
-        )
-    }
-
-    #[cfg(evm_to_rgb)]
-    /// A [`Self::mint`] that also passes a new right on to vout 1. The schema
-    /// refuses it; a refusal fixture of the mint wire test only.
-    #[allow(dead_code)]
-    pub fn mint_keeping_right(
-        &mut self,
-        right: Utxo,
-        amount: u64,
-        before_block: u64,
-        to: BuilderSeal<GraphSeal>,
-        extra_inputs: Vec<OutPoint>,
-        outputs: Vec<TxOut>,
-    ) -> Committed {
-        let mint = self
-            .mint_transition(right, amount, before_block, to)
-            .add_rights("mintRight", GraphSeal::with_blinded_vout(1u32, self.nonce))
-            .unwrap()
-            .complete_transition()
-            .unwrap();
-        self.commit_mint(
-            vec![mint],
-            amount,
-            before_block,
-            right,
-            extra_inputs,
-            outputs,
-        )
-    }
-
     /// The mint of `amount` to `to` on `right`, still open for more outputs.
-    fn mint_transition(
+    pub fn mint_transition(
         &mut self,
         right: Utxo,
         amount: u64,
@@ -495,7 +436,7 @@ impl History {
 
     /// Commits `transitions`, the mint last, in a tx that spends `right`, then
     /// `extra_inputs`, and records the mint's claim.
-    fn commit_mint(
+    pub fn commit_mint(
         &mut self,
         transitions: Vec<Transition>,
         amount: u64,
@@ -902,7 +843,10 @@ fn strip_rgb_data(psbt: &mut Psbt) {
 }
 
 /// The fascia file bytes, as rgb-lib's `write_fascia` writes them.
+#[cfg(evm_to_rgb)]
 pub fn fascia_bytes(fascia: &Fascia) -> Vec<u8> {
+    use amplify::confinement::U32;
+    use strict_encoding::StrictSerialize;
     fascia.to_strict_serialized::<U32>().unwrap().release()
 }
 

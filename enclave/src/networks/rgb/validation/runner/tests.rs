@@ -601,7 +601,7 @@ fn each_outcome_maps_to_its_wire_code() {
         kept: Some(header_wait()),
         ..ended(Ended::Closed)
     };
-    assert_eq!(code(kept, signaled(6)), 9);
+    assert_eq!(code(kept, signaled(nix::libc::SIGABRT)), 9);
     // A verdict that passes its checks.
     let validated = verdict_of(verdict::Outcome::Validated(Box::new(valid())));
     assert_eq!(code(ended(validated), exited(0)), 0);
@@ -622,7 +622,6 @@ fn each_outcome_maps_to_its_wire_code() {
     assert!(matches!(err, EnclaveError::RgbValidationTimedOut), "{err}");
     assert_eq!(err.error_code(), 10);
     // A child that ended before its verdict.
-    #[cfg(target_os = "linux")]
     for (signal, name) in CRASH_SIGNALS {
         let err = outcome_of(ended(Ended::Closed), signaled(signal)).unwrap_err();
         assert_eq!(err.error_code(), 3, "{err}");
@@ -630,15 +629,10 @@ fn each_outcome_maps_to_its_wire_code() {
             .to_string()
             .contains(&format!("signal {signal} ({name})")));
     }
-    #[cfg(target_os = "linux")]
-    {
-        let oom = text(ended(Ended::Closed), signaled(nix::libc::SIGKILL));
-        assert!(oom.contains("runs out of memory"), "{oom}");
-    }
-    #[cfg(not(target_os = "linux"))]
-    assert!(text(ended(Ended::Closed), signaled(6)).contains("ended with signal: 6"));
-    assert_eq!(code(ended(Ended::Closed), signaled(9)), 1);
-    assert_eq!(code(ended(Ended::Closed), signaled(15)), 1);
+    let oom = text(ended(Ended::Closed), signaled(nix::libc::SIGKILL));
+    assert!(oom.contains("runs out of memory"), "{oom}");
+    assert_eq!(code(ended(Ended::Closed), signaled(nix::libc::SIGKILL)), 1);
+    assert_eq!(code(ended(Ended::Closed), signaled(nix::libc::SIGTERM)), 1);
     let early = text(ended(Ended::Closed), exited(3));
     assert!(
         early.contains("ended with exit status: 3 before its verdict"),
@@ -872,8 +866,8 @@ fn a_validator_that_cannot_start_is_an_enclave_fault() {
     assert_eq!(none.error_code(), 1, "{none}");
 }
 
-/// A panic ends only the child. On Linux the burn is refused with code 3,
-/// as a retry repeats the crash.
+/// A panic ends only the child. The burn is refused with code 3, as a retry
+/// repeats the crash.
 #[test]
 fn a_panicking_validator_refuses_the_burn() {
     let err = faulty("panic")
@@ -887,16 +881,9 @@ fn a_panicking_validator_refuses_the_burn() {
         )
         .unwrap_err();
     let text = err.to_string();
-    #[cfg(target_os = "linux")]
-    {
-        assert_eq!(err.error_code(), 3, "{text}");
-        assert!(text.contains("signal 6 (SIGABRT)"), "{text}");
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        assert_eq!(err.error_code(), 1, "{text}");
-        assert!(text.contains("signal: 6"), "{text}");
-    }
+    assert_eq!(err.error_code(), 3, "{text}");
+    let abort = format!("signal {} (SIGABRT)", nix::libc::SIGABRT);
+    assert!(text.contains(&abort), "{text}");
 }
 
 /// A child that exits before its verdict is a fault of the enclave.

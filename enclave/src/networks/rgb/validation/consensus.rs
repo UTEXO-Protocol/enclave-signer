@@ -47,7 +47,6 @@ impl RgbValidator {
     /// enclave chain the consignment's SPV proofs are checked against; `lists`
     /// names the asset rgb-lib must find and supplies its reject list.
     // Only the validator child of the burn signer calls it.
-    #[cfg_attr(not(all(rgb_to_evm, unix)), allow(dead_code))]
     pub(super) fn validate_consignment_file(
         &self,
         path: &Path,

@@ -17,7 +17,6 @@ use std::io::{self, Read, Write};
 use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-#[cfg(target_os = "linux")]
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -960,7 +959,6 @@ fn settling_of(
 /// What a child read, for the error text of its crash: the job, its input
 /// and what the enclave refuses.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) struct Input {
     pub(super) job: &'static str,
     pub(super) name: &'static str,
@@ -986,13 +984,11 @@ const FASCIA: Input = Input {
 /// The error of a child that closed its end before its verdict. A crash
 /// refuses the `input` that caused it. Any other end is a fault of the
 /// enclave, as a retry may pass.
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 pub(super) fn ended_without_verdict(status: io::Result<ExitStatus>, input: Input) -> EnclaveError {
     let status = match status {
         Ok(status) => status,
         Err(e) => return EnclaveError::Internal(format!("could not reap the RGB validator: {e}")),
     };
-    #[cfg(target_os = "linux")]
     if let Some(signal) = status.signal() {
         if let Some((_, name)) = CRASH_SIGNALS.iter().find(|(crash, _)| *crash == signal) {
             return EnclaveError::CrossCheck(format!(
@@ -1016,7 +1012,6 @@ pub(super) fn ended_without_verdict(status: io::Result<ExitStatus>, input: Input
 
 /// The signals that end a child on a crash: an abort after a panic or a
 /// failed allocation, or a fault.
-#[cfg(target_os = "linux")]
 const CRASH_SIGNALS: [(i32, &str); 5] = [
     (nix::libc::SIGABRT, "SIGABRT"),
     (nix::libc::SIGSEGV, "SIGSEGV"),

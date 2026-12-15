@@ -10,10 +10,14 @@
 //! The binder lives in `server/bfa.rs`, because it reads the pins. This module
 //! holds the shapes it works on and rgb-lib's claim resolver.
 
+#[cfg(any(test, rgb_to_evm))]
 use std::cell::RefCell;
+#[cfg(any(test, rgb_to_evm))]
 use std::collections::BTreeSet;
 
-use rgb_lib::{BridgeLocation, Claim, ClaimResolverError, LockId, OpId, ResolveClaim};
+#[cfg(any(test, rgb_to_evm))]
+use rgb_lib::{BridgeLocation, Claim, ClaimResolverError, ResolveClaim};
+use rgb_lib::{LockId, OpId};
 
 use crate::error::{EnclaveError, Result};
 
@@ -64,6 +68,7 @@ pub fn lock_id(opid: OpId, witness_id: bitcoin::Txid) -> [u8; 32] {
 }
 
 /// One claim consensus left open.
+#[cfg(any(test, rgb_to_evm))]
 fn mint_anchor(claim: &Claim) -> MintAnchor {
     let Claim::Lock {
         opid,
@@ -81,6 +86,7 @@ fn mint_anchor(claim: &Claim) -> MintAnchor {
 
 /// The locks must be the anchors, one for one: an extra lock would be cited in
 /// settlement, a missing one would leave a mint unbacked.
+#[cfg(any(test, rgb_to_evm))]
 pub(super) fn check_bijection(anchors: &[MintAnchor], locks: &[VerifiedLock]) -> Result<()> {
     let wanted: BTreeSet<([u8; 32], u64)> = anchors.iter().map(|a| (a.lock_id, a.amount)).collect();
     let bound: BTreeSet<([u8; 32], u64)> = locks.iter().map(|l| (l.lock_id, l.minted)).collect();
@@ -97,12 +103,14 @@ pub(super) fn check_bijection(anchors: &[MintAnchor], locks: &[VerifiedLock]) ->
 
 /// rgb-lib's claim resolver: it confirms each mint claim only against the
 /// lock the binder binds to it, with no RPC, and keeps the pairs.
+#[cfg(any(test, rgb_to_evm))]
 pub(super) struct BindingResolver<'a> {
     bind: AnchorBinder<'a>,
     bound: RefCell<Vec<(MintAnchor, VerifiedLock)>>,
     failure: RefCell<Option<EnclaveError>>,
 }
 
+#[cfg(any(test, rgb_to_evm))]
 impl<'a> BindingResolver<'a> {
     pub(super) fn new(bind: AnchorBinder<'a>) -> Self {
         Self {
@@ -139,6 +147,7 @@ impl<'a> BindingResolver<'a> {
     }
 }
 
+#[cfg(any(test, rgb_to_evm))]
 impl ResolveClaim for BindingResolver<'_> {
     /// The pinned chain. rgb-ops refuses the resolver unless the genesis
     /// `bridgeLocation` names this chain, so the enclave reads no location of

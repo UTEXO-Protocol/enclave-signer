@@ -109,25 +109,18 @@ fn a_refusal_of_rgb_lib_crosses_the_boundary_with_its_text() {
     );
 }
 
-/// A panic in the child ends only the child. On Linux the request is refused
-/// with code 3, as a retry repeats the crash on the same fascia.
+/// A panic in the child ends only the child. The request is refused with
+/// code 3, as a retry repeats the crash on the same fascia.
 #[test]
 fn a_panicking_inspection_refuses_the_request() {
     let (history, sent) = rights_send(0xA4);
     let err = inspect(&faulty("panic"), &history, &sent, far_deadline()).unwrap_err();
     let text = err.to_string();
-    #[cfg(target_os = "linux")]
-    {
-        assert_eq!(err.error_code(), 3, "{text}");
-        assert!(text.contains("RGB fascia inspection failed"), "{text}");
-        assert!(text.contains("signal 6 (SIGABRT)"), "{text}");
-        assert!(text.contains("on this fascia"), "{text}");
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        assert_eq!(err.error_code(), 1, "{text}");
-        assert!(text.contains("signal: 6"), "{text}");
-    }
+    assert_eq!(err.error_code(), 3, "{text}");
+    assert!(text.contains("RGB fascia inspection failed"), "{text}");
+    let abort = format!("signal {} (SIGABRT)", nix::libc::SIGABRT);
+    assert!(text.contains(&abort), "{text}");
+    assert!(text.contains("on this fascia"), "{text}");
     assert_eq!(scratch_files_holding(&sent.fascia_bytes()), 0);
 }
 
