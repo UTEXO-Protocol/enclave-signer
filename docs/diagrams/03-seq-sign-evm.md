@@ -31,7 +31,7 @@ sequenceDiagram
     Rgb->>Rgb: cheap payload gate first:<br/>consignment bytes present, size caps,<br/>keccak256(consignment) == consignment_hash (integrity)
     Rgb->>Rgb: expected asset = pinned RGB_ASSET_ID,<br/>none pinned ⇒ REFUSE, no child
     Rgb->>Rgb: one safe height read, kill time = deadline - RESPONSE_MARGIN<br/>(passed => REFUSE, no child), consignment to a scratch file
-    Rgb->>Child: the child of the request, which its first job starts:<br/>this binary --rgb-validator, only RUST_LOG, fd 0 = socket pair;<br/>Start{limits in force, file path, chain, safe height,<br/>asset id = pinned RGB_ASSET_ID}
+    Rgb->>Child: the child of the request, which its first job starts:<br/>this binary --rgb-validator, only RUST_LOG, fd 0 = socket pair,<br/>Start{limits in force, file path, chain, safe height,<br/>asset id = pinned RGB_ASSET_ID}
     Note over Rgb,Child: every read and write on the socket stops at the kill time.<br/>A refused question: the enclave keeps its error, the child ends held.
     Child->>Child: one rgb-lib validate_consignment_with_resolver:<br/>loads the file (V1 TFR only), refuses another asset than<br/>the asset id sent, before any resolver question
     Child->>Child: phase 1 under the BFA rules, phase 2 through three resolvers
