@@ -183,10 +183,8 @@ decodes it at several steps. The enclave sends a PSBT to the child before it
 takes the lock of its keys, so a slow decode does not hold the keys from
 other requests. Before the child gets a header batch, the
 enclave refuses a batch over `max_headers_per_submit` and a header that is not
-80 bytes. Each EVM RPC call has a deadline that includes the child's decode
-and the enclave's typed result decode. Synchronous decoding in the enclave
-can finish after the deadline. The worker then discards the late result and
-returns the call's timeout error.
+80 bytes. The child's decode of an EVM RPC response counts against the
+call's `evm_rpc_timeout_secs` budget.
 
 These decodes stay in the enclave process: the request frame, the gas
 transaction and its calldata, attestation documents, the replies of the KMS

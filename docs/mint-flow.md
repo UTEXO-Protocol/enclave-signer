@@ -196,9 +196,8 @@ that made the spent right.
 
 The mint signer gets the receipt itself, through TLS to the pinned EVM RPC
 host. TLS ends inside the enclave. Each call has the timeout
-`evm_rpc_timeout_secs`. Both the validator child's decode and the enclave's
-typed decode count against it. The enclave refuses a result decoded after
-the deadline.
+`evm_rpc_timeout_secs`, which the validator child's decode of the response
+counts against.
 
 - **S2.1** `evm_tx_hash` and `funds_in_operation_id` must each be 32 bytes.
 - **S2.2** The receipt must exist and must be a success.
