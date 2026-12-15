@@ -129,7 +129,14 @@ fn decode_result(method: &str, result: &RawValue) -> Result<(), TransportError> 
 /// can run both decoders without copying the response for each method.
 fn typed_result<T: alloy::rpc::json_rpc::RpcRecv>(result: &RawValue) -> Result<T, TransportError> {
     let json = result.get();
-    serde_json::from_str(json).map_err(|e| TransportError::deser_err(e, json))
+    serde_json::from_str(json).map_err(|e| {
+        let err = TransportError::deser_err(e, json);
+        #[cfg(test)]
+        if err.is_error_resp() {
+            crate::test_support::decoder_probe::reached("error-payload");
+        }
+        err
+    })
 }
 
 /// The enclave's error for a response that its validator child did not

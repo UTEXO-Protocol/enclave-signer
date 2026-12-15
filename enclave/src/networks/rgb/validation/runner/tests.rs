@@ -15,7 +15,7 @@ use super::super::types::WitnessBlock;
 use super::*;
 use crate::memory::peak;
 use crate::test_support::bfa_consignment::burn_reason_for;
-use crate::test_support::{far_deadline, MinedBlocks};
+use crate::test_support::{far_deadline, rpc_reply, MinedBlocks};
 
 /// The asset id the enclave sends a scripted child.
 const CONTRACT: &str = "rgb:scripted-asset";
@@ -779,58 +779,46 @@ fn the_kill_timer_ends_a_child_while_the_worker_answers_it() {
     assert_eq!(process_state(pid), None);
 }
 
-/// A nested RPC decode has sent its verdict but its timer kills the child
-/// before the worker resumes. The burn waiting for the list loses its
-/// validation and gets the nested timeout.
+thread_local! {
+    /// The transport regression holds the next decode verdict until its RPC timer fires.
+    static WAIT_FOR_RPC_KILL: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn after_verdict(verdict: &ipc::Verdict) {
+    if !matches!(verdict.outcome, Some(verdict::Outcome::Decoded(_)))
+        || !WAIT_FOR_RPC_KILL.replace(false)
+    {
+        return;
+    }
+    let child = session::child_for_job(None, later()).unwrap();
+    // The child waits for the list answer. Only the timer can close its socket here.
+    let end = Instant::now() + Duration::from_secs(10);
+    assert_eq!(child.io(end).read(&mut [0]).unwrap(), 0);
+}
+
+/// The list reader uses the RPC transport while the burn child waits for its answer.
+/// A timer kill after the block response's decode verdict must reach the enclosing burn.
 #[test]
 fn a_late_rpc_kill_times_out_the_waiting_validation() {
+    use crate::networks::evm::{events::AlloyEvmClient, reject_list::read_reject_list};
+
+    let (tls, server) = rpc_reply::serve_once("/", |request| {
+        assert_eq!(request["method"], "eth_getBlockByNumber");
+        assert_eq!(request["params"][0], "latest");
+        let block: alloy::rpc::types::Block = Default::default();
+        Some(serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "result": block}))
+    });
+    let client = AlloyEvmClient::with_pinned_tls(&tls).unwrap();
+    crate::limits::change_for_test(|l| l.evm_rpc_timeout_secs = 2);
     let bytes = listed_burn().0.consignment();
     let chain = mined(&witness_ids(&bytes));
     let deadline = far_deadline();
-    let decoded = Cell::new(false);
-    let read = |_: &RejectListContract| {
-        let child = session::child_for_job(None, deadline)?;
-        let response = ipc::EvmResponse {
-            status: 200,
-            body: Bytes::from_static(br#"{"jsonrpc":"2.0","id":0,"result":"0x1"}"#),
-            methods: vec!["eth_chainId".into()],
-        };
-        let start = ipc::Start {
-            limits: None,
-            job: Some(start::Job::Decode(ipc::Decode {
-                input: Some(ipc::decode::Input::EvmResponse(response)),
-            })),
-        };
-        let end = Instant::now() + Duration::from_secs(1);
-        child.until_killed(end, |io| {
-            let ended = one_verdict(
-                io,
-                start,
-                VALIDATOR_FRAME_FIXED_BYTES as u64,
-                end,
-                "a decode",
-            );
-            assert!(
-                matches!(
-                    ended,
-                    Ended::Verdict(ipc::Verdict {
-                        outcome: Some(verdict::Outcome::Decoded(_)),
-                        ..
-                    })
-                ),
-                "{ended:?}"
-            );
-            decoded.set(true);
-            // The child waits for the list. EOF proves the timer has killed
-            // it before the worker returns from the nested job.
-            assert_eq!(child.io(later()).read(&mut [0]).unwrap(), 0);
-        })?;
-        Ok(RejectListLog::default())
-    };
+    let read = |list: &RejectListContract| read_reject_list(&client, &list.address, deadline);
     let lists = ListAccess {
         asset_id: &asset_of(&bytes),
         read: Some(&read),
     };
+    WAIT_FOR_RPC_KILL.set(true);
     let err =
         session::with_request_child(Some(session::default_program().unwrap()), deadline, || {
             validator().validate_in_child(
@@ -843,8 +831,13 @@ fn a_late_rpc_kill_times_out_the_waiting_validation() {
             )
         })
         .unwrap_err();
-    assert!(decoded.get(), "the child never returned the RPC verdict");
+    assert!(
+        !WAIT_FOR_RPC_KILL.get(),
+        "the child never returned the RPC verdict"
+    );
+    server.join().unwrap();
     assert!(matches!(err, EnclaveError::RgbValidationTimedOut), "{err}");
+    assert_eq!(err.error_code(), 10);
 }
 
 /// A listed burn whose list read is still open at the kill time: the call ends

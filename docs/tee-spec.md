@@ -303,7 +303,9 @@ next job of the request. The timer can send `SIGKILL` after the enclave read
 the verdict and before the timer stops. For a standalone job the verdict
 still counts, and the next job starts a new child. During a burn resolver
 call the same child also holds the unfinished consignment validation. If
-the RPC timer kills it after its decode verdict, the burn returns code 10.
+the nested timer kills it after its decode verdict, the burn returns code 10.
+When the nested timer fires, the enclave logs whether the EVM RPC call
+deadline or the validator kill time expired.
 After the end of the socket, the kill time or a broken protocol, the enclave
 stops the timer, sends `SIGKILL` and reaps the child. The enclave removes
 the scratch file once the child has sent its verdict or been reaped. The

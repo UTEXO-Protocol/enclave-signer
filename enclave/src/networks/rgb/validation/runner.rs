@@ -396,6 +396,15 @@ impl Running {
         if timer.fired() {
             let _ = session::end_child(self);
             if outer_job.is_err() {
+                let deadline = if end < self.kill_at {
+                    "EVM RPC call deadline"
+                } else {
+                    "validator kill time"
+                };
+                tracing::warn!(
+                    deadline,
+                    "the timer ended the shared RGB validator while it waited for a resolver answer"
+                );
                 return Err(EnclaveError::RgbValidationTimedOut);
             }
         }
@@ -816,7 +825,11 @@ pub(super) fn one_verdict<S: Read + Write>(
     match ipc::ToEnclave::decode(Bytes::from(frame)) {
         Ok(ipc::ToEnclave {
             body: Some(to_enclave::Body::Verdict(verdict)),
-        }) => Ended::Verdict(verdict),
+        }) => {
+            #[cfg(all(test, rgb_to_evm))]
+            tests::after_verdict(&verdict);
+            Ended::Verdict(verdict)
+        }
         Ok(ipc::ToEnclave { body: Some(_) }) => {
             Ended::Protocol(format!("a request, but {job} asks nothing"))
         }

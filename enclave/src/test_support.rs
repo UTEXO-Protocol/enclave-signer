@@ -4,6 +4,9 @@
 pub(crate) mod bfa_consignment;
 #[cfg(feature = "rgb-validation")]
 pub(crate) mod decoder_probe;
+#[cfg(all(feature = "rgb-validation", rgb_to_evm, unix))]
+#[path = "../tests/support/rpc_reply.rs"]
+pub(crate) mod rpc_reply;
 
 /// A `uint256` ABI word holding `value`.
 #[cfg(feature = "rgb-validation")]

@@ -98,7 +98,6 @@ fn receipt_body() -> String {
 /// The child runs, on each input, the decoder that the enclave runs on it
 /// next, and no decoder of another input: a child that panics in one decoder
 /// (`test_support::decoder_probe`) crashes on the input of that decoder only.
-#[cfg(target_os = "linux")]
 #[test]
 fn the_child_runs_the_decoder_of_each_input() {
     use crate::test_support::decoder_probe::PANIC_IN_ENV;
@@ -122,6 +121,13 @@ fn the_child_runs_the_decoder_of_each_input() {
                 "call-output",
                 evm_response(r#"{"jsonrpc":"2.0","id":0,"result":"0x"}"#, &["eth_call"]),
             ),
+            (
+                "error-payload",
+                evm_response(
+                    r#"{"jsonrpc":"2.0","id":0,"result":{"code":-32602,"message":"invalid params"}}"#,
+                    &["eth_call"],
+                ),
+            ),
         ]
     };
     for (decoder, _) in inputs() {
@@ -133,7 +139,7 @@ fn the_child_runs_the_decoder_of_each_input() {
             if decoded_by == decoder {
                 let e = result.unwrap_err();
                 assert!(
-                    e.to_string().contains("stopped on signal"),
+                    e.to_string().contains("SIGABRT"),
                     "{decoder} on its input: {e}"
                 );
             } else {
