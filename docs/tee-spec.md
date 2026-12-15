@@ -299,11 +299,14 @@ deadline is not made, and gives code 10 too. The decode of an EVM RPC
 response ends at the end of the time of its call when that comes first: the
 timer sends `SIGKILL` then, and the decode gets code 10 as at the kill time.
 After a verdict, the enclave stops the timer and the child waits for the
-next job of the request. After the end of the socket, the kill time or a
-broken protocol, the enclave stops the timer, sends `SIGKILL` and reaps the
-child. Then it removes the scratch file of the job: the child that read the
-file has sent its verdict or is reaped. The worker ends and reaps the child of
-the request before it writes the reply.
+next job of the request. The timer can send `SIGKILL` after the enclave read
+the verdict and before the timer stops. The verdict, read before the end of
+the job, stays its result, and the enclave reaps the killed child, so the
+next job of the request starts a new one. After the end of the socket, the
+kill time or a broken protocol, the enclave stops the timer, sends `SIGKILL`
+and reaps the child. Then it removes the scratch file of the job: the child
+that read the file has sent its verdict or is reaped. The worker ends and
+reaps the child of the request before it writes the reply.
 
 **Codes.** The enclave decides the result after it reaps the child. An
 error that the enclave kept before the kill time comes before any end of

@@ -50,12 +50,12 @@ mod tests;
 
 pub use asset_bind::pinned_asset;
 pub use bfa::{decode_opid, lock_id, AnchorBinder, BoundAnchors, MintAnchor, VerifiedLock};
-#[cfg(all(unix, evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
-pub use child::serve_stalling_on_inspection;
 #[cfg(all(unix, any(test, debug_assertions, not(feature = "vsock"))))]
 pub use child::{run_if_test_child, TEST_ENTRY_ENV};
 #[cfg(unix)]
 pub use child::{serve as serve_validator_child, CHILD_ARG};
+#[cfg(all(unix, evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
+pub use child::{serve_stalling_on_inspection, serve_stalling_on_psbt_decode};
 pub use reject_list::{
     ListAccess, OpoutKey, RejectListContract, RejectListEntry, RejectListLog, RejectListReader,
 };

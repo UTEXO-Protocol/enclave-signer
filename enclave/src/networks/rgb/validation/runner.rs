@@ -362,6 +362,11 @@ impl Running {
     /// `end`, the kill time or an earlier end of the job: the worker may then
     /// be in an answer that does not watch the time. Each read and write on
     /// the socket ends at `end` too. The timer stops before this returns.
+    ///
+    /// The timer can kill the child after `work` read a verdict and before
+    /// the timer stops. The verdict, read before `end`, stays the result of
+    /// the job, but a killed child is ended here, so the next job of the
+    /// request starts a new child and does not get the dead one.
     pub(super) fn until_killed<T>(
         &self,
         end: Instant,
@@ -370,7 +375,7 @@ impl Running {
         let end = end.min(self.kill_at);
         let timer = KillTimer::default();
         let child = &self.child;
-        std::thread::scope(|scope| {
+        let done = std::thread::scope(|scope| -> Result<T> {
             std::thread::Builder::new()
                 .name("rgb-validator-timer".into())
                 .spawn_scoped(scope, || timer.run(child, end))
@@ -381,7 +386,11 @@ impl Running {
                 })?;
             let _stop = StopTimer(&timer);
             Ok(work(&mut self.io(end)))
-        })
+        })?;
+        if timer.fired() {
+            let _ = session::end_child(self);
+        }
+        Ok(done)
     }
 
     /// Ends the child and reaps it. The kill does not change the status of a
@@ -396,9 +405,9 @@ impl Running {
 }
 
 /// The exit status a job's outcome reads, after a job that ended as `ended`.
-/// A verdict leaves the child for the next job of the request; any other end
-/// ends the child (`session::end_child`), so the outcome can read how it
-/// ended.
+/// A verdict leaves the child for the next job of the request, unless the
+/// kill timer ended it ([`Running::until_killed`]); any other end ends the
+/// child (`session::end_child`), so the outcome can read how it ended.
 pub(super) fn settle(running: &Running, ended: &Ended) -> io::Result<ExitStatus> {
     match ended {
         Ended::Verdict(_) => Ok(ExitStatus::default()),
@@ -413,8 +422,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Kills a child at its kill time from a thread of its own.
 #[derive(Default)]
 struct KillTimer {
-    stopped: Mutex<bool>,
+    state: Mutex<TimerState>,
     wake: Condvar,
+}
+
+#[derive(Default)]
+struct TimerState {
+    stopped: bool,
+    /// The timer killed the child.
+    fired: bool,
 }
 
 impl KillTimer {
@@ -422,19 +438,25 @@ impl KillTimer {
     /// holds the lock that a stop takes, and the worker stops the timer before
     /// it reaps, so the kill never reaches a reaped child.
     fn run(&self, child: &Mutex<Child>, kill_at: Instant) {
-        let mut stopped = lock(&self.stopped);
-        while !*stopped {
+        let mut state = lock(&self.state);
+        while !state.stopped {
             let left = kill_at.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 let _ = lock(child).kill();
+                state.fired = true;
                 return;
             }
-            stopped = self
+            state = self
                 .wake
-                .wait_timeout(stopped, left)
+                .wait_timeout(state, left)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// Whether the timer killed the child. Read after the timer thread ended.
+    fn fired(&self) -> bool {
+        lock(&self.state).fired
     }
 }
 
@@ -443,7 +465,7 @@ struct StopTimer<'a>(&'a KillTimer);
 
 impl Drop for StopTimer<'_> {
     fn drop(&mut self) {
-        *lock(&self.0.stopped) = true;
+        lock(&self.0.state).stopped = true;
         self.0.wake.notify_all();
     }
 }

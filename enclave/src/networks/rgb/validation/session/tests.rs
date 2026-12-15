@@ -278,6 +278,55 @@ fn a_job_without_a_verdict_ends_the_child() {
     std::fs::remove_file(&marker).unwrap();
 }
 
+/// The kill timer can fire after the job read its verdict and before the
+/// timer stops. The verdict stays the result of the job, and the next job of
+/// the request starts a new child in place of the killed one.
+#[test]
+fn a_verdict_read_before_a_late_kill_leaves_no_dead_child() {
+    let psbt = psbt_bytes();
+    with_request_child(Some(healthy()), far_deadline(), || {
+        let child = child_for_job(None, far_deadline()).unwrap();
+        let killed = child.pid();
+        let start = ipc::Start {
+            limits: None,
+            job: Some(start::Job::Decode(ipc::Decode {
+                input: Some(ipc::decode::Input::Psbt(Bytes::copy_from_slice(&psbt))),
+            })),
+        };
+        let end = Instant::now() + Duration::from_millis(500);
+        let ended = child
+            .until_killed(end, |io| {
+                let ended = one_verdict(
+                    io,
+                    start,
+                    VALIDATOR_FRAME_FIXED_BYTES as u64,
+                    end,
+                    "a decode",
+                );
+                // The timer fires while the work still runs.
+                std::thread::sleep(end.saturating_duration_since(Instant::now()));
+                std::thread::sleep(Duration::from_millis(200));
+                ended
+            })
+            .unwrap();
+        assert!(
+            matches!(
+                &ended,
+                Ended::Verdict(ipc::Verdict {
+                    outcome: Some(verdict::Outcome::Decoded(_)),
+                    ..
+                })
+            ),
+            "{ended:?}"
+        );
+        settle(&child, &ended).unwrap();
+        drop(child);
+        assert_eq!(request_child_pid(), None, "the killed child stayed");
+        decode_first(DecodeInput::Psbt(&psbt)).unwrap();
+        assert_ne!(request_child_pid(), Some(killed));
+    });
+}
+
 /// The child decodes a PSBT once for a request: a later decode site of the
 /// same PSBT sends no job, and another PSBT still goes to the child.
 #[test]

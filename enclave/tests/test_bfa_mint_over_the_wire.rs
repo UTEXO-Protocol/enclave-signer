@@ -55,7 +55,8 @@ use utexo_bridge_enclave::networks::evm::events::{EvmReceiptProvider, LogEntry, 
 use utexo_bridge_enclave::networks::evm::reject_list::{entriesCall, lengthCall, Entry};
 use utexo_bridge_enclave::networks::rgb::spv::{checkpoint_for, HeaderChain, Network as SpvNet};
 use utexo_bridge_enclave::networks::rgb::validation::{
-    serve_stalling_on_inspection, ChildProgram, RgbValidator, TEST_ENTRY_ENV,
+    serve_stalling_on_inspection, serve_stalling_on_psbt_decode, ChildProgram, RgbValidator,
+    TEST_ENTRY_ENV,
 };
 use utexo_bridge_enclave::policy::{BuildContext, EvmDataSource, SecurityPolicy};
 use utexo_bridge_enclave::proto::enclave_request::Request;
@@ -1022,15 +1023,16 @@ fn retries_a_mint_after_a_failed_response_write() {
 }
 
 /// The validator child of [`a_mint_whose_psbt_decode_timed_out_signs_on_retry`]:
-/// this test binary run with [`TEST_ENTRY_ENV`]. It reads no job and sends no
-/// verdict, so the enclave ends it at the kill time of its first job, the
-/// decode of the PSBT.
+/// this test binary run with [`TEST_ENTRY_ENV`]. It stalls when its first job
+/// is the decode of a PSBT, so the enclave ends it at the kill time of that
+/// decode, and it runs any other job. A mint that sent another job first would
+/// sign, and the test would fail.
 #[test]
-fn stalled_validator_child_entry() {
+fn psbt_decode_stalling_child_entry() {
     if std::env::var_os(TEST_ENTRY_ENV).is_none() {
         return;
     }
-    std::thread::sleep(Duration::from_secs(600));
+    std::process::exit(serve_stalling_on_psbt_decode());
 }
 
 /// The validator child of [`a_mint_whose_inspection_timed_out_signs_on_retry`]:
@@ -1084,7 +1086,7 @@ fn a_mint_whose_child_timed_out_signs_on_retry(entry: &str) {
 /// The kill time of the decode of the PSBT, the first job of the mint.
 #[test]
 fn a_mint_whose_psbt_decode_timed_out_signs_on_retry() {
-    a_mint_whose_child_timed_out_signs_on_retry("stalled_validator_child_entry");
+    a_mint_whose_child_timed_out_signs_on_retry("psbt_decode_stalling_child_entry");
 }
 
 /// The kill time of the fascia inspection, after the child decoded the PSBT.

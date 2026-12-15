@@ -84,7 +84,24 @@ const HELD_TEXT: &str = "the enclave refused this request";
 /// Runs the jobs of a validator child until the enclave closes its end, and
 /// returns the exit code.
 pub fn serve() -> i32 {
-    serve_jobs(|_| false)
+    serve_jobs(|_, _| false)
+}
+
+/// Serves as [`serve`] does, but never answers its first job when that job
+/// is the decode of a PSBT, so the enclave ends the child at its kill time: a
+/// test child that stalls on the decode of the PSBT of a mint, the first job
+/// of its request, and on nothing else.
+#[cfg(all(evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
+pub fn serve_stalling_on_psbt_decode() -> i32 {
+    serve_jobs(|job, number| {
+        number == 1
+            && matches!(
+                job,
+                Some(start::Job::Decode(ipc::Decode {
+                    input: Some(ipc::decode::Input::Psbt(_))
+                }))
+            )
+    })
 }
 
 /// Serves as [`serve`] does, but never answers a fascia inspection, so the
@@ -92,12 +109,12 @@ pub fn serve() -> i32 {
 /// inputs of a mint and stalls on its inspection.
 #[cfg(all(evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
 pub fn serve_stalling_on_inspection() -> i32 {
-    serve_jobs(|job| matches!(job, Some(start::Job::Inspect(_))))
+    serve_jobs(|job, _| matches!(job, Some(start::Job::Inspect(_))))
 }
 
 /// Runs the jobs of a validator child, and stalls on a job that `stalls`
-/// names.
-fn serve_jobs(stalls: impl Fn(&Option<start::Job>) -> bool) -> i32 {
+/// names from the job and its number in this child, counted from 1.
+fn serve_jobs(stalls: impl Fn(&Option<start::Job>, u64) -> bool) -> i32 {
     let confined = enter();
     let Ok(mut io) = channel() else {
         return EXIT_NO_CHANNEL;
@@ -121,7 +138,7 @@ fn serve_jobs(stalls: impl Fn(&Option<start::Job>) -> bool) -> i32 {
             }
         };
         jobs += 1;
-        if stalls(&start.job) {
+        if stalls(&start.job, jobs) {
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(3600));
             }
