@@ -98,7 +98,6 @@ fn receipt_body() -> String {
 /// The child runs, on each input, the decoder that the enclave runs on it
 /// next, and no decoder of another input: a child that panics in one decoder
 /// (`test_support::decoder_probe`) crashes on the input of that decoder only.
-#[cfg(target_os = "linux")]
 #[test]
 fn the_child_runs_the_decoder_of_each_input() {
     use crate::test_support::decoder_probe::PANIC_IN_ENV;
@@ -145,7 +144,6 @@ fn the_child_runs_the_decoder_of_each_input() {
 
 /// A child that crashes on an input refuses it with a cross-check error,
 /// which names the input, and the enclave does not decode it.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_crash_refuses_each_input() {
     let psbt = psbt_bytes();

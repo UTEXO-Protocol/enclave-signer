@@ -436,7 +436,6 @@ fn non_default_port_reaches_listener_with_host_header() {
 /// The validator child of the request decodes each RPC response before the
 /// enclave does. A child that crashes on the response refuses the call, with
 /// the child's error, although the response is valid.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_child_that_crashes_on_the_response_refuses_the_call() {
     let client = launched_client(serve(Some(RPC_TEST), false), CA_A_HEX);
@@ -452,10 +451,11 @@ fn a_child_that_crashes_on_the_response_refuses_the_call() {
     std::fs::remove_file(&path).unwrap();
     assert!(matches!(e, EnclaveError::CrossCheck(_)), "{e}");
     let text = e.to_string();
-    assert!(
-        text.contains("EVM RPC response decoding failed: the validator stopped on signal 6"),
-        "{text}"
+    let abort = format!(
+        "EVM RPC response decoding failed: the validator stopped on signal {}",
+        nix::libc::SIGABRT
     );
+    assert!(text.contains(&abort), "{text}");
 }
 
 /// The RPC timeout bounds the whole call, the child's decode of the response
