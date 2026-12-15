@@ -1,16 +1,23 @@
-//! The validator child: this binary started with [`CHILD_ARG`]. It runs
-//! rgb-lib on one file that the enclave wrote, so a fault of rgb-lib ends the
-//! child and not the enclave process.
+//! The validator child: this binary started with [`CHILD_ARG`]. It runs the
+//! code that reads external data of one request, so a fault in that code ends
+//! the child and not the enclave process. It runs the jobs of the request one
+//! after another, until the enclave closes its end:
 //!
 //! - On the burn signer, it validates one consignment file and asks the
 //!   enclave for every resolver answer.
 //! - On the mint signer, it inspects one fascia file with `inspect_fascia`
 //!   and asks the enclave nothing.
+//! - On both, it decodes a PSBT, the headers of a `SubmitHeaders` or an EVM
+//!   RPC response with the decoder that the enclave runs on them next. It
+//!   reports only that the decoder ended. During a validation it does so
+//!   while it waits for an answer, as the enclave decodes the EVM RPC
+//!   responses of a reject-list read then.
 //!
 //! The child gets one socket as its fd 0, and of the enclave's environment
 //! only `RUST_LOG`.
-//! It decodes no request: the enclave sends the path of the file it wrote and
-//! the values the job needs, such as the asset it bound.
+//! It decodes no request: the enclave sends the path of the file it wrote,
+//! the bytes to decode and the values the job needs, such as the asset it
+//! bound.
 
 #[cfg(rgb_to_evm)]
 use std::cell::Cell;
@@ -23,7 +30,6 @@ use std::path::Path;
 
 #[cfg(rgb_to_evm)]
 use prost::bytes::Bytes;
-#[cfg(rgb_to_evm)]
 use prost::Message;
 #[cfg(rgb_to_evm)]
 use rgb_lib::ChainNet;
@@ -41,6 +47,7 @@ use super::validator::RgbValidator;
 use super::witness::BuriedHeaders;
 use crate::error::{EnclaveError, Result};
 use crate::framing;
+use crate::memory::DECODE_STACK_BYTES;
 use crate::policy::BuildContext;
 
 /// The one argument that starts this binary as a validator child.
@@ -53,6 +60,12 @@ pub const TEST_ENTRY_ENV: &str = "UTEXO_RGB_VALIDATOR_TEST_ENTRY";
 /// Names the fault a test child acts out instead of its job.
 #[cfg(test)]
 pub(super) const FAULT_ENV: &str = "UTEXO_RGB_VALIDATOR_FAULT";
+
+/// The fault of lib-test children whose first child exits before its job,
+/// before the path of a marker file. A child that finds the file runs its
+/// jobs.
+#[cfg(test)]
+pub(super) const EXIT_ONCE: &str = "exit-once:";
 
 /// The highest OOM score adjustment (`include/uapi/linux/oom.h`).
 #[cfg(target_os = "linux")]
@@ -68,34 +81,106 @@ const EXIT_NO_START: i32 = 3;
 #[cfg(rgb_to_evm)]
 const HELD_TEXT: &str = "the enclave refused this request";
 
-/// Runs the one job of a validator child and returns its exit code.
+/// Runs the jobs of a validator child until the enclave closes its end, and
+/// returns the exit code.
 pub fn serve() -> i32 {
+    serve_jobs(|_, _| false)
+}
+
+/// Serves as [`serve`] does, but never answers its first job when that job
+/// is the decode of a PSBT, so the enclave ends the child at its kill time: a
+/// test child that stalls on the decode of the PSBT of a mint, the first job
+/// of its request, and on nothing else.
+#[cfg(all(evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
+pub fn serve_stalling_on_psbt_decode() -> i32 {
+    serve_jobs(|job, number| {
+        number == 1
+            && matches!(
+                job,
+                Some(start::Job::Decode(ipc::Decode {
+                    input: Some(ipc::decode::Input::Psbt(_))
+                }))
+            )
+    })
+}
+
+/// Serves as [`serve`] does, but never answers a fascia inspection, so the
+/// enclave ends the child at its kill time: a test child that decodes the
+/// inputs of a mint and stalls on its inspection.
+#[cfg(all(evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
+pub fn serve_stalling_on_inspection() -> i32 {
+    serve_jobs(|job, _| matches!(job, Some(start::Job::Inspect(_))))
+}
+
+/// Runs the jobs of a validator child, and stalls on a job that `stalls`
+/// names from the job and its number in this child, counted from 1.
+fn serve_jobs(stalls: impl Fn(&Option<start::Job>, u64) -> bool) -> i32 {
     let confined = enter();
     let Ok(mut io) = channel() else {
         return EXIT_NO_CHANNEL;
     };
     crate::bootstrap::init_child_tracing();
     let _span = tracing::info_span!("rgb_validator", pid = std::process::id()).entered();
-    let start = match framing::read_message::<ipc::ToChild>(&mut io) {
-        Ok(ipc::ToChild {
-            body: Some(to_child::Body::Start(start)),
-        }) => *start,
-        Ok(_) => {
-            tracing::error!("the first frame of the enclave is not a start frame");
-            return EXIT_NO_START;
+    let build = BuildContext::current();
+    let mut jobs = 0u64;
+    loop {
+        let start = match read_start(&mut io) {
+            Ok(Some(start)) => start,
+            // The enclave ends the child once the request has no more jobs.
+            Ok(None) if jobs > 0 => return 0,
+            Ok(None) => {
+                tracing::error!("the enclave closed its end before a start frame");
+                return EXIT_NO_START;
+            }
+            Err(e) => {
+                tracing::error!("no start frame from the enclave: {e}");
+                return EXIT_NO_START;
+            }
+        };
+        jobs += 1;
+        if stalls(&start.job, jobs) {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
         }
-        Err(e) => {
-            tracing::error!("no start frame from the enclave: {e}");
-            return EXIT_NO_START;
-        }
-    };
-    let body = run_job(start, confined, &BuildContext::current(), &io);
-    match framing::write_message(&mut io, &ipc::ToEnclave { body: Some(body) }) {
-        Ok(()) => 0,
-        Err(e) => {
+        let body = run_job(start, confined.clone(), &build, &io);
+        give_back_freed_heap();
+        if let Err(e) = framing::write_message(&mut io, &ipc::ToEnclave { body: Some(body) }) {
             tracing::error!("could not send the result to the enclave: {e}");
-            EXIT_NO_CHANNEL
+            return EXIT_NO_CHANNEL;
         }
+    }
+}
+
+/// The next start frame, or `None` when the enclave closed its end between
+/// two jobs. The frame shares its bytes with the fields of the job, so a
+/// `Decode` job holds its input once.
+fn read_start(io: &mut UnixStream) -> Result<Option<ipc::Start>> {
+    let frame = match framing::read_frame_within(io, ipc::START_FRAME_CAP) {
+        Ok(frame) => frame,
+        Err(EnclaveError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+            return Ok(None)
+        }
+        Err(e) => return Err(e),
+    };
+    match ipc::ToChild::decode(prost::bytes::Bytes::from(frame))?.body {
+        Some(to_child::Body::Start(start)) => Ok(Some(*start)),
+        _ => Err(EnclaveError::Internal(
+            "a frame of the enclave that is not a start frame".into(),
+        )),
+    }
+}
+
+/// Gives the heap that the last job freed back to the kernel, so the child
+/// holds no copy of a decoded input when the enclave decodes it
+/// ([`crate::memory`]). Only glibc keeps freed heap resident.
+#[allow(unsafe_code)]
+fn give_back_freed_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only returns free memory of the allocator to the
+    // kernel. It has no precondition.
+    unsafe {
+        nix::libc::malloc_trim(0);
     }
 }
 
@@ -290,6 +375,7 @@ fn run_job(
         }
         #[cfg(evm_to_rgb)]
         start::Job::Inspect(job) => to_enclave::Body::Verdict(inspect(job)),
+        start::Job::Decode(job) => to_enclave::Body::Verdict(decode(job)),
         other => {
             // The burn signer's validation is the only job that reads more
             // than its start frame.
@@ -308,6 +394,32 @@ fn job_name(job: &start::Job) -> &'static str {
         start::Job::Validate(_) => "consignment validation",
         start::Job::Probe(_) => "probe",
         start::Job::Inspect(_) => "fascia inspection",
+        start::Job::Decode(_) => "decode",
+    }
+}
+
+/// Runs the decoder of `job` on a thread with [`DECODE_STACK_BYTES`] of
+/// stack, and reports that it ended. A panic in the decoder aborts the
+/// child, and a stack overflow ends it on a signal. The enclave then refuses
+/// the input without decoding it.
+fn decode(job: ipc::Decode) -> ipc::Verdict {
+    let ran = std::thread::Builder::new()
+        .name("decode".into())
+        .stack_size(DECODE_STACK_BYTES)
+        .spawn(move || run_decoder(job))
+        .map_err(|e| EnclaveError::Internal(format!("cannot start the decode thread: {e}")))
+        .and_then(|thread| {
+            thread.join().map_err(|_| {
+                EnclaveError::Internal("the decode thread ended without its result".into())
+            })?
+        });
+    let outcome = match ran {
+        Ok(()) => ipc::verdict::Outcome::Decoded(ipc::Empty {}),
+        Err(e) => ipc::verdict::Outcome::Refused(ipc::refusal(&e)),
+    };
+    ipc::Verdict {
+        outcome: Some(outcome),
+        peak_rss_bytes: status_bytes("VmHWM").unwrap_or(0),
     }
 }
 
@@ -348,6 +460,43 @@ fn inspect_with(job: ipc::Inspect) -> Result<Vec<u8>> {
     serde_json::to_vec(&inspection).map_err(|e| {
         EnclaveError::Internal(format!("cannot encode the inspection of the fascia: {e}"))
     })
+}
+
+/// Runs on the input of `job` the decoder that the enclave runs on it next.
+/// The decoder's result does not matter: the enclave decodes the input again
+/// and keeps its own result.
+fn run_decoder(job: ipc::Decode) -> Result<()> {
+    match job.input {
+        Some(ipc::decode::Input::Psbt(psbt)) => {
+            #[cfg(test)]
+            crate::test_support::decoder_probe::reached("psbt");
+            let _ = bitcoin::psbt::Psbt::deserialize(&psbt);
+        }
+        Some(ipc::decode::Input::Headers(headers)) => {
+            for raw in &headers.raw {
+                crate::networks::rgb::spv::chain::decode_header_as_enclave(raw);
+            }
+        }
+        Some(ipc::decode::Input::EvmResponse(response)) => {
+            let status = u16::try_from(response.status).map_err(|_| {
+                EnclaveError::Internal(format!(
+                    "the enclave sent the HTTP status {}",
+                    response.status
+                ))
+            })?;
+            crate::networks::evm::capped_http::decode_as_enclave(
+                &response.methods,
+                status,
+                &response.body,
+            );
+        }
+        None => {
+            return Err(EnclaveError::Internal(
+                "the enclave sent a decode job with no input".into(),
+            ))
+        }
+    }
+    Ok(())
 }
 
 /// A verdict that refuses with `e`.
@@ -446,11 +595,32 @@ impl EnclaveLink<'_> {
                 body: Some(request),
             },
         )?;
-        // The frame drops once decoded.
-        let answer = {
+        let answer = loop {
             let cap = ipc::enclave_frame_bytes(&crate::limits::get());
             let frame = framing::read_frame_within(&mut io, cap)?;
-            ipc::ToChild::decode(&frame[..])?
+            // A decode job shares the bytes of its frame.
+            let frame = ipc::ToChild::decode(Bytes::from(frame))?;
+            match frame.body {
+                // The enclave decodes an input of its answer, such as an EVM
+                // RPC response, and has this child decode it first.
+                Some(to_child::Body::Start(start)) => {
+                    let Some(start::Job::Decode(job)) = start.job else {
+                        return Err(EnclaveError::Internal(
+                            "the enclave started a job other than a decode during a validation"
+                                .into(),
+                        ));
+                    };
+                    let verdict = decode(job);
+                    give_back_freed_heap();
+                    framing::write_message(
+                        &mut io,
+                        &ipc::ToEnclave {
+                            body: Some(to_enclave::Body::Verdict(verdict)),
+                        },
+                    )?;
+                }
+                _ => break frame,
+            }
         };
         match answer.body {
             Some(to_child::Body::Refused(_)) => {

@@ -8,11 +8,15 @@
 //! - `consensus.rs`: run rgb-lib validation over a consignment file.
 //! - `child.rs`: the validator child, which runs that validation for the burn
 //!   signer and asks it for every resolver answer, or rgb-lib's fascia
-//!   inspection for the mint signer.
+//!   inspection for the mint signer, and the decoders of external bytes for
+//!   both.
 //! - `ipc.rs`: the frames between a signer and its validator child.
-//! - `runner.rs`: run a burn validation or a fascia inspection in a validator
-//!   child, answer the resolvers of a validation and end the child before the
-//!   request deadline.
+//! - `runner.rs`: run a burn validation, a fascia inspection or a decode in a
+//!   validator child, answer the resolvers of a validation and end the child
+//!   before the request deadline.
+//! - `session.rs`: the one validator child of a request, and the decode of
+//!   each PSBT, header batch and EVM RPC response in it before the enclave
+//!   decodes it.
 //! - `consignment.rs`: read rgb-lib's inspection of the accepted file into
 //!   plain shapes.
 //! - `types.rs`: those shapes.
@@ -34,6 +38,8 @@ mod ipc;
 mod reject_list;
 #[cfg(unix)]
 mod runner;
+#[cfg(unix)]
+mod session;
 mod source;
 mod types;
 mod validator;
@@ -48,11 +54,17 @@ pub use bfa::{decode_opid, lock_id, AnchorBinder, BoundAnchors, MintAnchor, Veri
 pub use child::{run_if_test_child, TEST_ENTRY_ENV};
 #[cfg(unix)]
 pub use child::{serve as serve_validator_child, CHILD_ARG};
+#[cfg(all(unix, evm_to_rgb, any(test, debug_assertions, not(feature = "vsock"))))]
+pub use child::{serve_stalling_on_inspection, serve_stalling_on_psbt_decode};
 pub use reject_list::{
     ListAccess, OpoutKey, RejectListContract, RejectListEntry, RejectListLog, RejectListReader,
 };
 #[cfg(unix)]
 pub use runner::{probe as probe_validator_child, ChildProgram, ChildReport};
+#[cfg(all(unix, test))]
+pub(crate) use session::faulty_program;
+#[cfg(unix)]
+pub use session::{decode_first, default_program, with_request_child, DecodeInput};
 pub use source::assert_consignment_size;
 #[cfg(rgb_to_evm)]
 pub(crate) use source::validate_source;

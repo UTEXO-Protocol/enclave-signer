@@ -173,7 +173,7 @@ fn signed_psbt_response((signed_psbt, inputs_signed): (Vec<u8>, usize)) -> Resul
 #[cfg(evm_to_rgb)]
 pub(super) fn handle_sign_btc(ctx: &ServerContext, req: SignBtcRequest) -> Result<EnclaveResponse> {
     // In production, the plain-BTC path runs only if the attested policy
-    // enables it. `validate_btc_request` has the same rule, but this check
+    // enables it. `validate_btc_psbt` has the same rule, but this check
     // reads the policy that attestation `user_data` commits to.
     if let crate::policy::SecurityPolicy::Production(p) = &ctx.launch()?.policy {
         if !p.allow_vanilla_psbt {
@@ -185,11 +185,20 @@ pub(super) fn handle_sign_btc(ctx: &ServerContext, req: SignBtcRequest) -> Resul
         }
     }
 
+    // An uninitialized enclave fails here with KeyNotInitialized, before any
+    // work.
+    ctx.state.with_keys(|_| Ok(()))?;
+    // The shape allowlist, outside the key lock: the validator child decodes
+    // the PSBT first, and the other requests need the keys meanwhile.
+    let psbt = crate::networks::rgb::psbt_validation::parse_psbt_shape(&req.psbt_bytes)?;
     // Output self-ownership, fee policy and amount cap. These use the enclave
-    // keys, so an uninitialized enclave fails here with KeyNotInitialized.
+    // keys.
     ctx.state.with_keys(|keys| {
-        crate::networks::rgb::btc_crosscheck::validate_btc_request(&req, &ctx.bridge_config, keys)
+        crate::networks::rgb::btc_crosscheck::validate_btc_psbt(&psbt, &ctx.bridge_config, keys)
     })?;
+    // The signer parses the bytes again. Only one parsed copy is alive at a
+    // time (`memory.rs`).
+    drop(psbt);
 
     // Vanilla account only, so plain-BTC signing cannot move RGB funds.
     // createUtxos and sendBtc spend only vanilla UTXOs.

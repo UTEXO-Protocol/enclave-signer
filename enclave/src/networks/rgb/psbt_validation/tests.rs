@@ -31,6 +31,27 @@ fn minimal_valid_psbt_bytes() -> Vec<u8> {
         .serialize()
 }
 
+/// The validator child of the request decodes the PSBT first. A child that
+/// crashes on it refuses a PSBT of a valid shape.
+#[cfg(all(feature = "rgb-validation", target_os = "linux"))]
+#[test]
+fn a_crash_on_the_psbt_refuses_it_before_the_shape_check() {
+    use crate::networks::rgb::validation::{faulty_program, with_request_child};
+    let psbt = minimal_valid_psbt_bytes();
+    parse_psbt_shape(&psbt).unwrap();
+    let e = with_request_child(
+        Some(faulty_program("panic")),
+        crate::test_support::far_deadline(),
+        || parse_psbt_shape(&psbt),
+    )
+    .unwrap_err();
+    assert_eq!(e.error_code(), 3, "{e}");
+    assert!(
+        e.to_string().contains("on this PSBT - refusing to sign"),
+        "{e}"
+    );
+}
+
 // PSBT shape allowlist tests
 
 #[test]

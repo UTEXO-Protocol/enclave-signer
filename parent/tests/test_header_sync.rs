@@ -16,6 +16,7 @@ use tonic::Request;
 
 use utexo_bridge_enclave::config::BridgeConfig;
 use utexo_bridge_enclave::networks::rgb::spv::{checkpoint_for, Checkpoint, HeaderChain, Network};
+use utexo_bridge_enclave::networks::rgb::validation::ChildProgram;
 use utexo_bridge_enclave::server::{self as enclave_server, ServerContext};
 use utexo_bridge_enclave::state::EnclaveState;
 use utexo_bridge_parent::enclave_proto::{
@@ -36,6 +37,15 @@ const TEST_MNEMONIC: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
 type Chain = Vec<[u8; 80]>;
+
+/// The validator child of the enclave: the enclave starts this test binary
+/// with only this test, which serves the jobs of one request and exits.
+#[test]
+fn rgb_validator_child() {
+    if let Some(code) = utexo_bridge_enclave::networks::rgb::validation::run_if_test_child() {
+        std::process::exit(code);
+    }
+}
 
 fn block_hash(h: &[u8]) -> Vec<u8> {
     deserialize::<Header>(h)
@@ -211,7 +221,11 @@ fn start_real_enclave_at(checkpoint: Checkpoint) -> u16 {
     let state = EnclaveState::new(bitcoin::Network::Bitcoin);
     state.initialize_from_mnemonic(TEST_MNEMONIC).unwrap();
     let chain = Mutex::new(HeaderChain::new(Network::Regtest, checkpoint));
-    let ctx = Arc::new(ServerContext::new(state, BridgeConfig::from_env(), chain));
+    let mut ctx = ServerContext::new(state, BridgeConfig::from_env(), chain);
+    // The headers of each `SubmitHeaders` go to its validator child: this
+    // test binary, running only `rgb_validator_child`.
+    ctx.validator_program = Some(ChildProgram::test_entry("rgb_validator_child").unwrap());
+    let ctx = Arc::new(ctx);
     std::thread::spawn(move || {
         for s in listener.incoming().flatten() {
             enclave_server::handle_connection(s, &ctx);

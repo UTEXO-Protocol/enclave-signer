@@ -47,6 +47,52 @@ use crate::networks::rgb::spv::validation::{
     Predecessor, MEDIAN_TIME_SPAN, RETARGET_INTERVAL,
 };
 
+/// The bytes of a serialized block header.
+pub(crate) const HEADER_BYTES: usize = 80;
+
+/// Refuses a batch that [`HeaderChain::submit_headers`] refuses before it
+/// decodes a header: more than `max_headers_per_submit` headers, or a header
+/// that is not [`HEADER_BYTES`] long. The `SubmitHeaders` handler checks this
+/// before a validator child decodes the batch, so the child gets no more
+/// bytes than the memory model counts (`memory::decode_frame_bytes`).
+pub(crate) fn check_batch_shape(raw_headers: &[Vec<u8>]) -> Result<()> {
+    // Per-call cap. The frame size limit (`max_message_bytes`) alone allows
+    // about one header for each 80 bytes.
+    let max = crate::limits::get().max_headers_per_submit as usize;
+    if raw_headers.len() > max {
+        return Err(SpvError::BatchTooLarge {
+            len: raw_headers.len(),
+            max,
+        });
+    }
+    match raw_headers.iter().position(|raw| raw.len() != HEADER_BYTES) {
+        Some(index) => Err(SpvError::HeaderParse {
+            index,
+            message: format!(
+                "the header has {} bytes, not {HEADER_BYTES}",
+                raw_headers[index].len()
+            ),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Runs, on one raw header, the decoder that [`HeaderChain::submit_headers`]
+/// runs, and the checks of the header that read no other header: its proof
+/// of work against its own target, and its work. A validator child runs it
+/// on each header of a `SubmitHeaders` before the enclave decodes the batch.
+#[cfg(feature = "rgb-validation")]
+pub(crate) fn decode_header_as_enclave(raw: &[u8]) {
+    if let Ok(header) = deserialize::<Header>(raw) {
+        #[cfg(test)]
+        crate::test_support::decoder_probe::reached("header");
+        // Mainnet checks the proof of work. Height 0 only names the header
+        // in an error.
+        let _ = crate::networks::rgb::spv::validation::check_pow(&header, 0, Network::Mainnet);
+        let _ = header.work();
+    }
+}
+
 /// Most stored headers that one `SubmitHeaders` request can replace. A batch
 /// with more work and fewer headers lowers the tip, and the next request
 /// counts from there. A deeper split needs the operator.
@@ -283,16 +329,7 @@ impl HeaderChain {
         now_unix: u64,
     ) -> Result<SubmitOutcome> {
         let tip = self.tip_height();
-
-        // Per-call cap. The frame size limit (`max_message_bytes`) alone
-        // allows about one header for each 80 bytes.
-        let max = crate::limits::get().max_headers_per_submit as usize;
-        if raw_headers.len() > max {
-            return Err(SpvError::BatchTooLarge {
-                len: raw_headers.len(),
-                max,
-            });
-        }
+        check_batch_shape(raw_headers)?;
 
         // Empty batch: no-op. The reorg path needs a non-empty staged batch.
         if raw_headers.is_empty() {

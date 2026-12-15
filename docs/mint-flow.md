@@ -74,8 +74,10 @@ It does not verify EVM consensus.
 `finalized` head, the enclave refuses with error code 8. The parent turns
 that code into `FailedPrecondition` with the fixed prefix
 `evm event pending finality:`. The bridge treats it as a wait and retries.
-A fascia inspection that the enclave ends at the kill time has code 10, and
-the same request can pass later ([error codes](tee-spec.md#63-errors)).
+A validator child that the enclave ends at the kill time, in the fascia
+inspection or in the decode of the PSBT or of an EVM RPC response, gives code
+10. So does the decode of an EVM RPC response that outlasts the time of its
+call. The same request can pass later ([error codes](tee-spec.md#63-errors)).
 Other validation failures have code 3.
 
 **No consignment.** rgb-lib commits the PSBT and then strips its RGB keys. It
@@ -194,7 +196,8 @@ that made the spent right.
 
 The mint signer gets the receipt itself, through TLS to the pinned EVM RPC
 host. TLS ends inside the enclave. Each call has the timeout
-`evm_rpc_timeout_secs`.
+`evm_rpc_timeout_secs`, which the validator child's decode of the response
+counts against.
 
 - **S2.1** `evm_tx_hash` and `funds_in_operation_id` must each be 32 bytes.
 - **S2.2** The receipt must exist and must be a success.
@@ -232,6 +235,11 @@ a panic, ends the child and refuses the request; the enclave process and its
 seed stay up. The enclave checks that the inspection is of the PSBT's
 transaction, and runs the rules below on it in its own process. It ends the
 child before the request deadline and then refuses with code 10.
+
+The same child first decodes the PSBT and each EVM RPC response of the
+request, with the decoder that the enclave runs on them next. A crash of
+that decoder ends the child and refuses the request with code 3, before the
+enclave decodes the bytes ([specification](tee-spec.md#validator-child)).
 
 - **M0** The mint transaction has at most `mint_max_inputs` inputs and
   `mint_max_outputs` outputs. The enclave checks this before it inspects a

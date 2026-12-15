@@ -52,7 +52,26 @@ pub(super) fn wrong_signer_role(what: &str) -> EnclaveError {
 /// Dispatch one request. A sign or `GetClone` that reserves a replay key
 /// returns the reservation uncommitted. The caller commits it after the
 /// response is written.
+///
+/// The request runs its validator child jobs in one child, which ends before
+/// this returns, so before the reply is written
+/// ([`crate::networks::rgb::validation::with_request_child`]).
 pub(super) fn dispatch(
+    request: EnclaveRequest,
+    ctx: &ServerContext,
+    deadline: std::time::Instant,
+) -> (EnclaveResponse, Option<ReplayReservation<'_>>) {
+    #[cfg(feature = "rgb-validation")]
+    return crate::networks::rgb::validation::with_request_child(
+        ctx.validator_program.clone(),
+        deadline,
+        || dispatch_request(request, ctx, deadline),
+    );
+    #[cfg(not(feature = "rgb-validation"))]
+    dispatch_request(request, ctx, deadline)
+}
+
+fn dispatch_request(
     request: EnclaveRequest,
     ctx: &ServerContext,
     deadline: std::time::Instant,

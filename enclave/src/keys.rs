@@ -328,7 +328,9 @@ impl KeyManager {
     /// Sign the PSBT inputs of our keys, optionally of one BIP-86 account only.
     ///
     /// The bridge PSBT path passes `Some(Colored)` and `SignBtc` `Some(Vanilla)`,
-    /// so the plain-BTC path never signs an RGB-allocated input.
+    /// so the plain-BTC path never signs an RGB-allocated input. The handlers
+    /// call it through [`crate::state::EnclaveState::sign_psbt_scoped`], which
+    /// has the validator child decode the PSBT first.
     pub fn sign_psbt_scoped(
         &self,
         psbt_bytes: &[u8],

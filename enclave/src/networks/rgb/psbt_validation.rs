@@ -67,6 +67,12 @@ pub(crate) fn parse_psbt_shape(psbt_bytes: &[u8]) -> Result<Psbt> {
         return Err(EnclaveError::CrossCheck("psbt_bytes is empty".into()));
     }
     crate::config::check_psbt_size("psbt_bytes", psbt_bytes)?;
+    // The validator child decodes the PSBT first, so a panic in the decoder
+    // ends the child and not the enclave.
+    #[cfg(feature = "rgb-validation")]
+    crate::networks::rgb::validation::decode_first(
+        crate::networks::rgb::validation::DecodeInput::Psbt(psbt_bytes),
+    )?;
     let psbt = Psbt::deserialize(psbt_bytes)
         .map_err(|e| EnclaveError::CrossCheck(format!("psbt_bytes is not a valid PSBT: {e}")))?;
     if psbt.unsigned_tx.input.is_empty() {

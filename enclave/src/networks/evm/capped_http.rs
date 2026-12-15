@@ -1,10 +1,20 @@
 //! The EVM JSON-RPC HTTP transport. It refuses a response body over
 //! [`EVM_RPC_RESPONSE_CAP`] before parsing it: a receipt holds every log of its
 //! transaction, so a depositor chooses its size.
+//!
+//! The validator child of the request decodes each response body first, with
+//! the decoders that the enclave runs on it next ([`decode_as_enclave`]). The
+//! enclave decodes the body only after the child ended its decode, so a panic
+//! in serde_json, alloy or the enclave's own reading of a receipt or an
+//! `eth_call` output ends the child, not the enclave.
 
 use alloy::rpc::json_rpc::{RequestPacket, ResponsePacket};
 use alloy::transports::http::reqwest;
 use alloy::transports::{RpcError, TransportError, TransportErrorKind, TransportFut};
+use prost::bytes::Bytes;
+use serde_json::value::RawValue;
+
+use crate::error::EnclaveError;
 
 use crate::limits::{MAX_BURN_RPC_RESPONSE_BYTES, MAX_EVM_RPC_RESPONSE_BYTES};
 
@@ -51,7 +61,88 @@ impl CappedHttp {
             }
             body.extend_from_slice(&chunk);
         }
+        let body = Bytes::from(body);
+        let methods = request.method_names().map(str::to_owned).collect();
+        crate::networks::rgb::validation::decode_first(
+            crate::networks::rgb::validation::DecodeInput::EvmResponse {
+                status: status.as_u16(),
+                body: body.clone(),
+                methods,
+                ends_by: super::events::call_end(),
+            },
+        )
+        .map_err(|e| TransportErrorKind::custom(ChildRefused(e)))?;
         decode(status.as_u16(), &body)
+    }
+}
+
+/// Runs, on `body`, each decoder that the enclave runs on a response to a
+/// request of `methods`: the JSON-RPC packet ([`decode`]), the result of each
+/// method as alloy reads it for the enclave's calls, and the enclave's own
+/// reading of a receipt and of an `eth_call` output. The child does not match
+/// a response to its request, so it reads each result as each method of the
+/// request. A validator child runs this before the enclave decodes the body.
+pub(crate) fn decode_as_enclave(methods: &[String], status: u16, body: &[u8]) {
+    let Ok(packet) = decode(status, body) else {
+        return;
+    };
+    for payload in packet.payloads() {
+        if let Some(result) = payload.as_success() {
+            for method in methods {
+                decode_result(method, result);
+            }
+        }
+    }
+}
+
+/// Reads `result` as alloy reads the result of `method` for
+/// [`super::events::AlloyEvmClient`], and then as the enclave reads that.
+fn decode_result(method: &str, result: &RawValue) {
+    use alloy::primitives::{Bytes, U64};
+    use alloy::rpc::types::{Block, TransactionReceipt};
+    let json = result.get();
+    match method {
+        "eth_getTransactionReceipt" => {
+            if let Ok(Some(receipt)) = serde_json::from_str::<Option<TransactionReceipt>>(json) {
+                if let Ok(receipt) = super::events::map_alloy_receipt(receipt) {
+                    super::events::decode_deposit_logs(&receipt);
+                }
+            }
+        }
+        "eth_getBlockByNumber" => {
+            let _ = serde_json::from_str::<Option<Block>>(json);
+        }
+        "eth_chainId" => {
+            let _ = serde_json::from_str::<U64>(json);
+        }
+        "eth_call" => {
+            if let Ok(out) = serde_json::from_str::<Bytes>(json) {
+                super::reject_list::decode_call_output(&out);
+            }
+        }
+        // The enclave makes no other call.
+        _ => {}
+    }
+}
+
+/// The enclave's error for a response that its validator child did not
+/// decode to the end: the child crashed on it, ran past its kill time or
+/// broke its protocol. [`child_error`] gives it back to the caller of the
+/// RPC, through alloy.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct ChildRefused(EnclaveError);
+
+/// The error of the validator child inside `e`, or `e` when it holds none.
+pub(crate) fn child_error(e: TransportError) -> Result<EnclaveError, TransportError> {
+    match e {
+        RpcError::Transport(TransportErrorKind::Custom(custom)) => {
+            match custom.downcast::<ChildRefused>() {
+                Ok(refused) => Ok(refused.0),
+                Err(custom) => Err(RpcError::Transport(TransportErrorKind::Custom(custom))),
+            }
+        }
+        other => Err(other),
     }
 }
 

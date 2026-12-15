@@ -125,7 +125,9 @@ where
 {
     use std::sync::mpsc::{sync_channel, TrySendError};
     use std::sync::{Arc, Mutex};
-    use utexo_bridge_enclave::conn::{DeadlineStream, MAX_QUEUED_CONNECTIONS, WORKER_THREADS};
+    use utexo_bridge_enclave::conn::{
+        DeadlineStream, MAX_QUEUED_CONNECTIONS, WORKER_STACK_BYTES, WORKER_THREADS,
+    };
     use utexo_bridge_enclave::limits;
 
     let ctx = Arc::new(ctx);
@@ -136,7 +138,8 @@ where
     for worker_id in 0..WORKER_THREADS {
         let rx = Arc::clone(&rx);
         let ctx = Arc::clone(&ctx);
-        std::thread::spawn(move || loop {
+        let worker = std::thread::Builder::new().stack_size(WORKER_STACK_BYTES);
+        let spawned = worker.spawn(move || loop {
             // Hold the queue lock only to dequeue, so workers run concurrently.
             let next = {
                 let guard = match rx.lock() {
@@ -159,6 +162,9 @@ where
                 Err(_) => break,
             }
         });
+        if let Err(e) = spawned {
+            panic!("cannot start worker {worker_id}: {e}");
+        }
     }
 
     for stream in incoming {

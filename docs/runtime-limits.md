@@ -92,7 +92,7 @@ checks them at launch.
 | `total_request_timeout_secs` | 90 | 10 | 86400 | Socket deadline of a request, from accept. |
 | `io_idle_timeout_secs` | 10 | 2 | 3600 | Longest block of one read or write on a request socket. A forwarder also gives this time to a write that moves no byte, and to the second direction of a connection after the first has ended ([outbound connections](tee-spec.md#outbound-connections)). |
 | `first_bytes_timeout_secs` | 10 | 1 | 3600 | Time for the first bytes of an egress client. |
-| `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call. |
+| `evm_rpc_timeout_secs` | 15 | 1 | 3600 | Time for one EVM RPC call, the validator child's decode of its response included. |
 | `max_reject_list_entries` | 10000 | 1 | 2^32 | Entries of a reject list. |
 | `reject_list_page_entries` | 1000 | 1 | 2^20 | Entries in one RPC call that reads a reject list. |
 | `max_message_bytes` | 25165824 | 1048576 | 2^32 - 1 | Size of one frame. |
@@ -154,12 +154,17 @@ refuses the request and changes nothing.
   up to `max_consignment_bytes` and a fascia file up to `MAX_FASCIA_BYTES`, and
   never more than `max_message_bytes`. A request holds one such file at a time.
   The enclave removes the file when rgb-lib ends, also after a refusal: it
-  writes the file before its validator child starts and removes it after it
-  reaps the child. The reserve is the memory of a validator child beside the
-  request heap: its process, its stack, and the verdict frame that the enclave
-  reads (`memory::validator_reserve`). On the burn signer that frame grows
+  writes the file before the job of the validator child that reads it, and
+  removes it when the job ends, after the verdict of the child or after it
+  reaps a child that ended without one. The reserve is the memory of the validator child of a
+  request beside the request heap: its process, its two stacks, and its
+  largest frame (`memory::validator_reserve`). That frame is the larger of the
+  verdict frame that the enclave reads and the frame of a decode job
+  (`memory::decode_frame_bytes`). On the burn signer the verdict frame grows
   with `max_consignment_bytes`; on the mint signer it is the inspection frame
-  of the widest fascia, `memory::INSPECTION_FRAME_BYTES`. This check counts one
+  of the widest fascia, `memory::INSPECTION_FRAME_BYTES`. A decode job carries
+  a PSBT of up to `max_psbt_bytes` on the mint signer, the headers of one
+  `SubmitHeaders`, or one EVM RPC response at its size limit. This check counts one
   file at the larger of the two limits and one reserve for each request, and
   the boot check counts them the same way for the values in force at boot. A
   refusal states how many MiB the new limits need. A

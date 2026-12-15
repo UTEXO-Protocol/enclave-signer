@@ -527,11 +527,22 @@ impl EnclaveState {
     /// Sign a PSBT for one BIP-86 account only
     /// (see [`crate::keys::KeyManager::sign_psbt_scoped`]). The plain-BTC path
     /// uses `Some(AccountType::Vanilla)`, so it cannot co-sign a Colored input.
+    ///
+    /// The validator child decodes the PSBT first, outside the key lock, so a
+    /// slow decode does not hold the keys of other requests. A request whose
+    /// PSBT it decoded at an earlier step does not send it again.
     pub fn sign_psbt_scoped(
         &self,
         psbt_bytes: &[u8],
         allowed_account: Option<crate::keys::AccountType>,
     ) -> Result<(Vec<u8>, usize)> {
+        // An uninitialized enclave refuses before any work.
+        self.with_active(|_| Ok(()))?;
+        crate::config::check_psbt_size("psbt_bytes", psbt_bytes)?;
+        #[cfg(feature = "rgb-validation")]
+        crate::networks::rgb::validation::decode_first(
+            crate::networks::rgb::validation::DecodeInput::Psbt(psbt_bytes),
+        )?;
         self.with_active(|km| km.sign_psbt_scoped(psbt_bytes, allowed_account))
     }
 

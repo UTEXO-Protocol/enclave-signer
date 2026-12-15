@@ -2,6 +2,8 @@
 
 #[cfg(feature = "rgb-validation")]
 pub(crate) mod bfa_consignment;
+#[cfg(feature = "rgb-validation")]
+pub(crate) mod decoder_probe;
 
 /// A `uint256` ABI word holding `value`.
 #[cfg(feature = "rgb-validation")]

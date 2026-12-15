@@ -54,7 +54,10 @@ use utexo_bridge_enclave::keys::{AccountType, KeyManager};
 use utexo_bridge_enclave::networks::evm::events::{EvmReceiptProvider, LogEntry, ReceiptData};
 use utexo_bridge_enclave::networks::evm::reject_list::{entriesCall, lengthCall, Entry};
 use utexo_bridge_enclave::networks::rgb::spv::{checkpoint_for, HeaderChain, Network as SpvNet};
-use utexo_bridge_enclave::networks::rgb::validation::{ChildProgram, RgbValidator, TEST_ENTRY_ENV};
+use utexo_bridge_enclave::networks::rgb::validation::{
+    serve_stalling_on_inspection, serve_stalling_on_psbt_decode, ChildProgram, RgbValidator,
+    TEST_ENTRY_ENV,
+};
 use utexo_bridge_enclave::policy::{BuildContext, EvmDataSource, SecurityPolicy};
 use utexo_bridge_enclave::proto::enclave_request::Request;
 use utexo_bridge_enclave::proto::enclave_response::Response;
@@ -523,12 +526,15 @@ fn context(bridge_config: BridgeConfig, chain: DepositChain) -> ServerContext {
             checkpoint_for(SpvNet::Regtest),
         )),
     );
+    // The PSBT, the EVM RPC responses and the fascia inspection go to the
+    // validator child of the request: the enclave binary that cargo built for
+    // this test.
+    ctx.validator_program = Some(ChildProgram::binary(env!(
+        "CARGO_BIN_EXE_utexo-bridge-enclave"
+    )));
     let launch = ctx.launch_mut().unwrap();
     launch.policy = policy;
-    // The fascia inspection runs in a validator child: the enclave binary
-    // that cargo built for this test.
-    let child = ChildProgram::binary(env!("CARGO_BIN_EXE_utexo-bridge-enclave"));
-    launch.rgb_validator = Some(RgbValidator::new("regtest").unwrap().with_program(child));
+    launch.rgb_validator = Some(RgbValidator::new("regtest").unwrap());
     launch.evm_rpc_client = Some(Box::new(chain));
     ctx
 }
@@ -1016,29 +1022,40 @@ fn retries_a_mint_after_a_failed_response_write() {
     );
 }
 
-/// The validator child of [`a_mint_whose_inspection_timed_out_signs_on_retry`]:
-/// this test binary run with [`TEST_ENTRY_ENV`]. It reads no job and sends no
-/// inspection, so the enclave ends it at the kill time.
+/// The validator child of [`a_mint_whose_psbt_decode_timed_out_signs_on_retry`]:
+/// this test binary run with [`TEST_ENTRY_ENV`]. It stalls when its first job
+/// is the decode of a PSBT, so the enclave ends it at the kill time of that
+/// decode, and it runs any other job. A mint that sent another job first would
+/// sign, and the test would fail.
 #[test]
-fn stalled_validator_child_entry() {
+fn psbt_decode_stalling_child_entry() {
     if std::env::var_os(TEST_ENTRY_ENV).is_none() {
         return;
     }
-    std::thread::sleep(Duration::from_secs(600));
+    std::process::exit(serve_stalling_on_psbt_decode());
 }
 
-/// An inspection that the enclave ends at the kill time refuses the mint with
-/// code 10 and reserves no replay key. The same request then signs on the
-/// same signer, with no restart, and only once.
+/// The validator child of [`a_mint_whose_inspection_timed_out_signs_on_retry`]:
+/// this test binary run with [`TEST_ENTRY_ENV`]. It runs each decode and
+/// stalls on the fascia inspection, so the enclave ends it at the kill time of
+/// the inspection.
 #[test]
-fn a_mint_whose_inspection_timed_out_signs_on_retry() {
+fn inspection_stalling_child_entry() {
+    if std::env::var_os(TEST_ENTRY_ENV).is_none() {
+        return;
+    }
+    std::process::exit(serve_stalling_on_inspection());
+}
+
+/// A mint whose validator child the enclave ends at the kill time of the job
+/// of `entry` gets code 10 and reserves no replay key. The same request then
+/// signs on the same signer, with no restart, and only once.
+fn a_mint_whose_child_timed_out_signs_on_retry(entry: &str) {
     let minted = build(None);
     let chain = deposit_chain(&minted, LOCK_BLOCK, LOCK_BLOCK, vec![]);
     let mut ctx = context(bridge_config(&minted.deposit.contract_id), chain);
-    let working = ctx.launch_mut().unwrap().rgb_validator.take();
-    let stalled = ChildProgram::test_entry("stalled_validator_child_entry").unwrap();
-    ctx.launch_mut().unwrap().rgb_validator =
-        Some(RgbValidator::new("regtest").unwrap().with_program(stalled));
+    let working = ctx.validator_program.take();
+    ctx.validator_program = Some(ChildProgram::test_entry(entry).unwrap());
 
     let deadline = Instant::now() + RESPONSE_MARGIN + Duration::from_secs(3);
     let response = sign_over_the_wire_until(&ctx, sign_request(&minted), deadline);
@@ -1051,7 +1068,7 @@ fn a_mint_whose_inspection_timed_out_signs_on_retry() {
     };
     assert_eq!(error.code, 10, "{error:?}");
 
-    ctx.launch_mut().unwrap().rgb_validator = working;
+    ctx.validator_program = working;
     let retried = sign_over_the_wire(&ctx, sign_request(&minted));
     let (signed, count) = signed_psbt(&retried).expect("a timed-out mint may be retried");
     assert_eq!(count, 1);
@@ -1064,6 +1081,18 @@ fn a_mint_whose_inspection_timed_out_signs_on_retry() {
         refused.contains("duplicate bridge operation"),
         "a delivered mint must be refused as a duplicate, got: {refused}"
     );
+}
+
+/// The kill time of the decode of the PSBT, the first job of the mint.
+#[test]
+fn a_mint_whose_psbt_decode_timed_out_signs_on_retry() {
+    a_mint_whose_child_timed_out_signs_on_retry("psbt_decode_stalling_child_entry");
+}
+
+/// The kill time of the fascia inspection, after the child decoded the PSBT.
+#[test]
+fn a_mint_whose_inspection_timed_out_signs_on_retry() {
+    a_mint_whose_child_timed_out_signs_on_retry("inspection_stalling_child_entry");
 }
 
 /// After the response is written, the deposit is spent: a changed request for

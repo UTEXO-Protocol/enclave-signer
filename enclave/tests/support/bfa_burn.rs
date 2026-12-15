@@ -440,10 +440,13 @@ impl Fixture {
         let state = EnclaveState::new(Network::Regtest);
         state.initialize_from_seed(SEED).unwrap();
         let mut ctx = ServerContext::new(state, config, Mutex::new(chain));
+        // The validation and the EVM RPC responses of each request go to its
+        // validator child.
+        ctx.validator_program = Some(child());
         let list_reads = Arc::new(AtomicUsize::new(0));
         let launch = ctx.launch_mut().unwrap();
         // SPV supplies every witness.
-        launch.rgb_validator = Some(RgbValidator::new("regtest").unwrap().with_program(child()));
+        launch.rgb_validator = Some(RgbValidator::new("regtest").unwrap());
         launch.evm_rpc_client = Some(Box::new(EmptyRejectList(list_reads.clone())));
         // The operator's route list holds the pair of the LayerZero burn.
         launch.endpoints.lz_routes = vec![utexo_bridge_enclave::config::LzRoute {

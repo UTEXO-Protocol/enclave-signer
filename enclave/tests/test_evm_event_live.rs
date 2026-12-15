@@ -22,8 +22,12 @@ use attestation_verify::EvmFinalityTag;
 
 use utexo_bridge_enclave::networks::evm::events::{verify_funds_in_event, AlloyEvmClient};
 
+#[path = "support/scoped_rpc.rs"]
+mod scoped_rpc;
+use scoped_rpc::Scoped;
+
 struct Live {
-    client: AlloyEvmClient,
+    client: Scoped,
     finality_tag: EvmFinalityTag,
     bridge: [u8; 20],
     tx: [u8; 32],
@@ -74,7 +78,9 @@ fn live() -> Live {
         path: "/".into(),
     };
     Live {
-        client: AlloyEvmClient::with_pinned_tls(&tls).expect("build RPC client"),
+        client: Scoped(Box::new(
+            AlloyEvmClient::with_pinned_tls(&tls).expect("build RPC client"),
+        )),
         finality_tag: match std::env::var("EVM_FINALITY_TAG") {
             Ok(value) => value.parse().expect("EVM_FINALITY_TAG"),
             Err(std::env::VarError::NotPresent) => EvmFinalityTag::Safe,

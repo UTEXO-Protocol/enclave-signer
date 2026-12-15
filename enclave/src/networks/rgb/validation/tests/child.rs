@@ -257,3 +257,56 @@ fn a_reject_list_longer_than_a_request_frame_reaches_the_child() {
     let (here, there) = here_and_in_child(&bytes, &chain, &lists);
     assert_same(&there.unwrap(), &here.unwrap());
 }
+
+/// A decode that the enclave runs while the child of the request waits for a
+/// reject list goes to that child, over the same socket: the child decodes
+/// the RPC response inside its wait, then ends its validation as here.
+#[test]
+fn a_decode_during_a_list_read_goes_to_the_waiting_child() {
+    use super::super::session::{self, decode_first, with_request_child, DecodeInput};
+    let bytes = listed_burn().0.consignment();
+    let pids = std::cell::RefCell::new(Vec::new());
+    let read = |_: &RejectListContract| {
+        decode_first(DecodeInput::EvmResponse {
+            status: 200,
+            body: prost::bytes::Bytes::from_static(br#"{"jsonrpc":"2.0","id":0,"result":"0x"}"#),
+            methods: vec!["eth_call".into()],
+            ends_by: None,
+        })?;
+        pids.borrow_mut().push(session::request_child_pid());
+        Ok(RejectListLog::default())
+    };
+    let lists = ListAccess {
+        asset_id: &asset_of(&bytes),
+        read: Some(&read),
+    };
+    let chain = mined(&witness_ids(&bytes));
+    let validator = validator();
+    let here = validator
+        .validate_consignment(
+            &bytes,
+            Some(&bind_all),
+            &chain,
+            &open_lists(&asset_of(&bytes)),
+        )
+        .unwrap();
+    let (there, child) =
+        with_request_child(session::default_program().ok(), far_deadline(), || {
+            let there = validator.validate_in_child(
+                &bytes,
+                Some(&bind_all),
+                &chain,
+                &lists,
+                &crate::limits::get(),
+                far_deadline(),
+            );
+            (there, session::request_child_pid())
+        });
+    assert_same(&there.unwrap(), &here);
+    let child = child.expect("the request has a child");
+    assert_eq!(
+        *pids.borrow(),
+        vec![Some(child)],
+        "one decode, in the child of the request"
+    );
+}

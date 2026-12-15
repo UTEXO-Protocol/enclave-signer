@@ -126,12 +126,24 @@ pub fn test_context(
             Network::Regtest,
             checkpoint_for(Network::Regtest),
         ));
-        ServerContext::new(state, bridge_config, header_chain)
+        let mut ctx = ServerContext::new(state, bridge_config, header_chain);
+        ctx.validator_program = Some(validator_program());
+        ctx
     }
     #[cfg(not(feature = "rgb-validation"))]
     {
         ServerContext::new(state, bridge_config)
     }
+}
+
+/// The validator child of a test request: the enclave binary that cargo
+/// built for the test. The default program of a context is the running
+/// binary, which here is the test binary.
+#[cfg(feature = "rgb-validation")]
+pub fn validator_program() -> utexo_bridge_enclave::networks::rgb::validation::ChildProgram {
+    utexo_bridge_enclave::networks::rgb::validation::ChildProgram::binary(env!(
+        "CARGO_BIN_EXE_utexo-bridge-enclave"
+    ))
 }
 
 /// Send a request to a test server and return the response. Each request

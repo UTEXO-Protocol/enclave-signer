@@ -22,6 +22,17 @@ pub(super) fn handle_submit_headers(
         .map_err(|e| EnclaveError::Internal(format!("system clock is before UNIX_EPOCH: {e}")))?
         .as_secs();
 
+    // The validator child decodes the batch first, so a panic in the decoder
+    // ends the child and not the enclave. The shape check keeps the batch it
+    // gets within the memory model. It runs before the chain lock: other
+    // requests read the chain meanwhile.
+    crate::networks::rgb::spv::chain::check_batch_shape(&req.headers)?;
+    if !req.headers.is_empty() {
+        crate::networks::rgb::validation::decode_first(
+            crate::networks::rgb::validation::DecodeInput::Headers(&req.headers),
+        )?;
+    }
+
     let mut chain = ctx
         .header_chain
         .lock()
@@ -44,6 +55,9 @@ pub(super) fn handle_submit_headers(
         })),
     })
 }
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn handle_get_last_saved_block(
     ctx: &ServerContext,

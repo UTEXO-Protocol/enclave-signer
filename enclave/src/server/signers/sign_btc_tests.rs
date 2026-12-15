@@ -41,6 +41,35 @@ fn refuses_the_next_plain_btc_signature_once_the_hour_is_full() {
     );
 }
 
+/// The validator child decodes the PSBT before the handler takes the key
+/// lock: while its decode stalls, another request gets the keys at once.
+#[cfg(unix)]
+#[test]
+fn a_stalled_psbt_decode_holds_no_key_lock() {
+    use crate::networks::rgb::validation::{faulty_program, with_request_child};
+    use std::time::{Duration, Instant};
+    let ctx = context();
+    let deadline = Instant::now() + crate::conn::RESPONSE_MARGIN + Duration::from_secs(4);
+    std::thread::scope(|scope| {
+        let signing = scope.spawn(|| {
+            with_request_child(Some(faulty_program("stall")), deadline, || {
+                handle_sign_btc(&ctx, request())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let asked = Instant::now();
+        ctx.state.with_keys(|_| Ok(())).unwrap();
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(!signing.is_finished(), "the decode must still stall");
+        let e = signing.join().unwrap().unwrap_err();
+        assert!(matches!(e, EnclaveError::RgbValidationTimedOut), "{e}");
+    });
+}
+
 /// A request its checks refuse signs nothing, so it uses no slot.
 #[test]
 fn a_refused_request_does_not_count_against_the_rate_limit() {
