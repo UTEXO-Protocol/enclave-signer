@@ -6,13 +6,18 @@
 //! reads them over the pinned EVM RPC. rgb-lib decides from them which opouts
 //! the list rejects and allows, and walks the history with that.
 
+#[cfg(any(test, rgb_to_evm))]
 use std::cell::{Cell, RefCell};
 
+#[cfg(any(test, rgb_to_evm))]
 use rgb_lib::no_wallet::{EvmRejectList, EvmRejectListEntry, ResolveRejectList};
+#[cfg(any(test, rgb_to_evm))]
 use rgb_lib::EvmContract;
 use rgb_lib::{AssignmentType, OpId, Opout};
 
-use crate::error::{EnclaveError, Result};
+#[cfg(any(test, rgb_to_evm))]
+use crate::error::EnclaveError;
+use crate::error::Result;
 
 /// One operation output: OpId, assignment type and output number, the
 /// layout of the contract's `Entry`.
@@ -79,6 +84,7 @@ pub struct ListAccess<'a> {
 /// rgb-lib's reject-list resolver. rgb-lib names the list: it decodes the
 /// location from the genesis it has validated, and the expected asset id has
 /// already fixed that genesis. The resolver keeps the reader's own error.
+#[cfg(any(test, rgb_to_evm))]
 pub(super) struct ListResolver<'a> {
     read: RejectListReader<'a>,
     /// The list rgb-lib asked for, for the refusal text.
@@ -86,6 +92,7 @@ pub(super) struct ListResolver<'a> {
     failure: RefCell<Option<EnclaveError>>,
 }
 
+#[cfg(any(test, rgb_to_evm))]
 impl<'a> ListResolver<'a> {
     pub(super) fn new(read: RejectListReader<'a>) -> Self {
         Self {
@@ -112,6 +119,7 @@ impl<'a> ListResolver<'a> {
     }
 }
 
+#[cfg(any(test, rgb_to_evm))]
 impl ResolveRejectList for ListResolver<'_> {
     /// The enclave has no egress to a URL, and its host would be untrusted.
     fn get_url_reject_list(&self, _url: &str) -> std::result::Result<String, rgb_lib::Error> {

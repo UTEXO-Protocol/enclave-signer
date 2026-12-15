@@ -6,6 +6,7 @@ use super::runner::ChildProgram;
 use crate::error::EnclaveError;
 use crate::error::Result;
 use crate::networks::rgb::spv::Network;
+#[cfg(any(test, rgb_to_evm))]
 use rgb_lib::ChainNet;
 
 /// Runs rgb-lib for the configured Bitcoin network in a validator child: the
@@ -16,7 +17,9 @@ use rgb_lib::ChainNet;
 /// indexer call.
 #[derive(Debug)]
 pub struct RgbValidator {
-    #[cfg_attr(not(rgb_to_evm), allow(dead_code))]
+    /// The chain a burn's consignment must be on. A fascia inspection
+    /// reads no chain.
+    #[cfg(any(test, rgb_to_evm))]
     pub(super) chain_net: ChainNet,
     /// The program a validator child runs; `None` inside a validator child.
     #[cfg(unix)]
@@ -27,14 +30,16 @@ impl RgbValidator {
     /// Creates a validator for `bitcoin_network`, a `BITCOIN_NETWORK` value
     /// (see [`Network::from_env_str`]).
     pub fn new(bitcoin_network: &str) -> Result<Self> {
-        let chain_net = Network::from_env_str(bitcoin_network)
-            .map_err(|e| {
-                EnclaveError::Internal(format!("unknown bitcoin network {bitcoin_network}: {e}"))
-            })?
-            .chain_net();
+        let network = Network::from_env_str(bitcoin_network).map_err(|e| {
+            EnclaveError::Internal(format!("unknown bitcoin network {bitcoin_network}: {e}"))
+        })?;
+        // A mint signer keeps no chain, but it still refuses an unknown network.
+        #[cfg(not(any(test, rgb_to_evm)))]
+        let _ = network;
         tracing::info!(%bitcoin_network, "RGB validator configured");
         Ok(Self {
-            chain_net,
+            #[cfg(any(test, rgb_to_evm))]
+            chain_net: network.chain_net(),
             #[cfg(unix)]
             program: Some(child_program()?),
         })

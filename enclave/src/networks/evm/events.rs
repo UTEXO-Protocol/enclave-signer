@@ -254,12 +254,14 @@ pub fn verify_funds_in_event(
 }
 
 /// The fields of one `BridgeFundsIn` log from the pinned emitter. Only the
-/// mint direction decodes it.
-#[cfg_attr(not(evm_to_rgb), allow(dead_code))]
+/// mint direction reads them. Each role runs the decoder on a receipt in its
+/// validator child ([`decode_deposit_logs`]).
 struct BridgeFundsInRecord {
     operation_id: [u8; 32],
+    #[cfg(evm_to_rgb)]
     gross: u64,
     net: u64,
+    #[cfg(evm_to_rgb)]
     commission: u64,
     dest_chain_id: u64,
     destination_address: String,
@@ -284,11 +286,19 @@ fn decode_bridge_funds_in(log: &LogEntry) -> Result<BridgeFundsInRecord> {
             log.data.len()
         )));
     }
+    let gross = decode_u64_word(&log.data, BFI_AMOUNT_OFF, "amount")?;
+    let net = decode_u64_word(&log.data, BFI_NET_AMOUNT_OFF, "netAmount")?;
+    let commission = decode_u64_word(&log.data, BFI_TOKEN_COMMISSION_OFF, "tokenCommission")?;
+    // The burn signer keeps neither value, but its decoder refuses the same logs.
+    #[cfg(not(evm_to_rgb))]
+    let _ = (gross, commission);
     Ok(BridgeFundsInRecord {
         operation_id,
-        gross: decode_u64_word(&log.data, BFI_AMOUNT_OFF, "amount")?,
-        net: decode_u64_word(&log.data, BFI_NET_AMOUNT_OFF, "netAmount")?,
-        commission: decode_u64_word(&log.data, BFI_TOKEN_COMMISSION_OFF, "tokenCommission")?,
+        #[cfg(evm_to_rgb)]
+        gross,
+        net,
+        #[cfg(evm_to_rgb)]
+        commission,
         dest_chain_id: decode_u64_word(&log.data, BFI_DEST_CHAIN_ID_OFF, "destinationChainId")?,
         destination_address: decode_abi_string(
             &log.data,

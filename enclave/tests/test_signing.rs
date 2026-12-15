@@ -47,7 +47,7 @@ sol! {
 /// Pinned `BridgeConfig` that matches the defaults of `valid_sign_evm_request`.
 /// Tests that must pass the production fail-closed gate use it, because env is
 /// empty in CI.
-#[allow(dead_code)]
+#[cfg(all(feature = "rgb-validation", rgb_to_evm))]
 fn pinned_bridge_config() -> BridgeConfig {
     BridgeConfig {
         chain_id: 1,
@@ -63,7 +63,7 @@ fn pinned_bridge_config() -> BridgeConfig {
 /// Pinned `BridgeConfig` for the plain-BTC (`SignBtc`) path. It sets only the
 /// value caps. The destination rule needs no config: outputs pay to scripts
 /// that the enclave proves it controls.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn btc_capped_config(max_total_sats: u64) -> BridgeConfig {
     BridgeConfig {
         btc_max_total_sats: max_total_sats,
@@ -185,7 +185,7 @@ fn minimal_valid_psbt_bytes() -> Vec<u8> {
 /// The public wallet material that a listener sees: the master fingerprint and
 /// the BIP-86 account xpubs from `InitializeKey`. Tests build self-paying
 /// plain-BTC PSBTs from it, with no secret and no post-boot config.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 struct EnclaveWallet {
     fingerprint: bitcoin::bip32::Fingerprint,
     account_xpub: bitcoin::bip32::Xpub,
@@ -194,7 +194,7 @@ struct EnclaveWallet {
 
 /// NUMS internal key (BIP-341 unspendable key path), for script-tree
 /// addresses the enclave must not treat as its own.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 const NUMS_INTERNAL: [u8; 32] = [
     0x50, 0x92, 0x9b, 0x74, 0xc1, 0xa0, 0x49, 0x54, 0xb7, 0x8b, 0x4b, 0x60, 0x35, 0xe9, 0x7a, 0x5e,
     0x07, 0x8a, 0x5a, 0x0f, 0x28, 0xec, 0x96, 0xd5, 0x47, 0xbf, 0xee, 0x9a, 0xce, 0x80, 0x3a, 0xc0,
@@ -202,7 +202,7 @@ const NUMS_INTERNAL: [u8; 32] = [
 
 /// Initialize the enclave key and keep the public wallet material from the
 /// response.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn init_wallet(port: u16) -> EnclaveWallet {
     use std::str::FromStr;
 
@@ -230,7 +230,7 @@ fn init_wallet(port: u16) -> EnclaveWallet {
 /// An enclave BIP-86 key-path address at `m/86'/0'/0'/chain/index`. The test
 /// server runs on mainnet, so the coin type is 0. It holds the `script_pubkey`
 /// and the PSBT material that proves the enclave owns the address.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 struct OurAddress {
     spk: bitcoin::ScriptBuf,
     xonly: bitcoin::XOnlyPublicKey,
@@ -238,19 +238,19 @@ struct OurAddress {
     fingerprint: bitcoin::bip32::Fingerprint,
 }
 
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn our_address(wallet: &EnclaveWallet, chain: u32, index: u32) -> OurAddress {
     address_on_account(wallet, &wallet.account_xpub, 0, chain, index)
 }
 
 /// The colored (RGB) counterpart of [`our_address`], at
 /// `m/86'/827166'/0'/chain/index`. `create_utxo` funds this account.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn our_colored_address(wallet: &EnclaveWallet, chain: u32, index: u32) -> OurAddress {
     address_on_account(wallet, &wallet.account_xpub_colored, 827166, chain, index)
 }
 
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn address_on_account(
     wallet: &EnclaveWallet,
     account_xpub: &bitcoin::bip32::Xpub,
@@ -285,13 +285,13 @@ fn address_on_account(
 }
 
 /// A taproot address the enclave has no key in.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn foreign_address() -> bitcoin::ScriptBuf {
     let secp = bitcoin::secp256k1::Secp256k1::new();
     bitcoin::ScriptBuf::new_p2tr(&secp, foreign_xonly(0xB1), None)
 }
 
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn foreign_xonly(b: u8) -> bitcoin::XOnlyPublicKey {
     let secp = bitcoin::secp256k1::Secp256k1::new();
     let sk = bitcoin::secp256k1::SecretKey::from_slice(&[b; 32]).unwrap();
@@ -302,13 +302,13 @@ fn foreign_xonly(b: u8) -> bitcoin::XOnlyPublicKey {
 /// Build a plain-BTC PSBT that spends `input_sats` from an enclave address and
 /// pays `outputs`. Inputs carry key-path metadata; outputs carry none, so the
 /// enclave proves none of them its own.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn btc_psbt(from: &OurAddress, input_sats: u64, outputs: &[(bitcoin::ScriptBuf, u64)]) -> Vec<u8> {
     btc_psbt_from(&[(from, input_sats)], outputs)
 }
 
 /// [`btc_psbt`] over many enclave inputs, each on its own deterministic prevout.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn btc_psbt_from(inputs: &[(&OurAddress, u64)], outputs: &[(bitcoin::ScriptBuf, u64)]) -> Vec<u8> {
     use bitcoin::hashes::Hash;
     use bitcoin::psbt::Psbt;
@@ -353,7 +353,7 @@ fn btc_psbt_from(inputs: &[(&OurAddress, u64)], outputs: &[(bitcoin::ScriptBuf, 
 /// Like [`btc_psbt`], but each output is an enclave address with the BIP-371
 /// metadata that proves it (`PSBT_OUT_TAP_INTERNAL_KEY`,
 /// `_TAP_BIP32_DERIVATION`). `create_utxo` produces this shape.
-#[allow(dead_code)]
+#[cfg(evm_to_rgb)]
 fn btc_psbt_to_ours(from: &OurAddress, input_sats: u64, outputs: &[(&OurAddress, u64)]) -> Vec<u8> {
     use bitcoin::psbt::Psbt;
 

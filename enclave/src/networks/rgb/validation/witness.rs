@@ -1,14 +1,19 @@
 //! The adapter that lets rgb-lib place each witness from the SPV proof the
 //! consignment carries, against the enclave's own header chain.
 
+#[cfg(any(test, rgb_to_evm))]
 use std::cell::RefCell;
 use std::num::NonZeroU32;
 
 use bitcoin::block::Header;
+#[cfg(any(test, rgb_to_evm))]
 use bitcoin::Txid;
+#[cfg(any(test, rgb_to_evm))]
 use rgb_lib::{ChainNet, ResolveWitness, WitnessResolverError, WitnessStatus};
 
-use crate::error::{EnclaveError, Result};
+#[cfg(any(test, rgb_to_evm))]
+use crate::error::EnclaveError;
+use crate::error::Result;
 
 /// The enclave's header chain, as consignment validation reads it.
 pub trait BuriedHeaders {
@@ -25,6 +30,7 @@ pub trait BuriedHeaders {
 /// only where its SPV proof holds against a header of the enclave's chain.
 /// rgb-lib reports the hash of that header with the witness, so this keeps no
 /// record of the headers it served.
+#[cfg(any(test, rgb_to_evm))]
 pub(super) struct HeadersOnlyResolver<'a> {
     chain_net: ChainNet,
     headers: &'a dyn BuriedHeaders,
@@ -32,6 +38,7 @@ pub(super) struct HeadersOnlyResolver<'a> {
     failure: RefCell<Option<EnclaveError>>,
 }
 
+#[cfg(any(test, rgb_to_evm))]
 impl<'a> HeadersOnlyResolver<'a> {
     pub(super) fn new(chain_net: ChainNet, headers: &'a dyn BuriedHeaders) -> Self {
         Self {
@@ -53,6 +60,7 @@ impl<'a> HeadersOnlyResolver<'a> {
     }
 }
 
+#[cfg(any(test, rgb_to_evm))]
 impl ResolveWitness for HeadersOnlyResolver<'_> {
     /// Reached for a witness with no proof, or with one that does not hold.
     fn resolve_witness(

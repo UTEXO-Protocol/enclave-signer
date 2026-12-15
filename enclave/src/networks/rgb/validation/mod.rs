@@ -31,7 +31,9 @@ mod asset_bind;
 mod bfa;
 #[cfg(unix)]
 mod child;
+#[cfg(any(test, rgb_to_evm))]
 mod consensus;
+#[cfg(any(test, rgb_to_evm))]
 mod consignment;
 #[cfg(unix)]
 mod ipc;

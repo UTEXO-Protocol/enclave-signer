@@ -83,8 +83,11 @@ rustls = { version = "0.23", default-features = false, features = ["logging", "p
 
 [target.'cfg(target_os = "linux")'.dependencies]
 vsock = { version = "0.5", optional = true }
-nix = { version = "0.31.2", features = ["socket", "time", "resource"] }
 aws-nitro-enclaves-nsm-api = { version = "0.5", optional = true }
+
+# On every Unix, the validator runner names the signal that ended a child.
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31.2", features = ["socket", "time", "resource"] }
 
 [features]
 # A plain `cargo build` has no signer role and no RGB validation. RGB needs a
