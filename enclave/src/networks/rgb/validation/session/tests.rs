@@ -121,6 +121,13 @@ fn the_child_runs_the_decoder_of_each_input() {
                 "call-output",
                 evm_response(r#"{"jsonrpc":"2.0","id":0,"result":"0x"}"#, &["eth_call"]),
             ),
+            (
+                "error-payload",
+                evm_response(
+                    r#"{"jsonrpc":"2.0","id":0,"result":{"code":-32602,"message":"invalid params"}}"#,
+                    &["eth_call"],
+                ),
+            ),
         ]
     };
     for (decoder, _) in inputs() {
@@ -132,7 +139,7 @@ fn the_child_runs_the_decoder_of_each_input() {
             if decoded_by == decoder {
                 let e = result.unwrap_err();
                 assert!(
-                    e.to_string().contains("stopped on signal"),
+                    e.to_string().contains("SIGABRT"),
                     "{decoder} on its input: {e}"
                 );
             } else {

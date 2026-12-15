@@ -169,10 +169,11 @@ headers of a `SubmitHeaders` or the body of an EVM RPC response, the child
 runs the decoder that the enclave runs on those bytes next. For a PSBT that is
 `Psbt::deserialize`. For a header it is the consensus decode, the proof of
 work against the header's own target and its work. For an EVM RPC response it
-is the JSON-RPC packet decode, the decode of each result into the alloy type
-that the enclave reads, and the decode of a receipt's deposit logs and of an
-`eth_call` result. The decoders are deterministic, and the child decodes on a
-thread with half the stack of a worker thread (`DECODE_STACK_BYTES`). So when
+is the JSON-RPC packet decode, Alloy's typed result decode, and the decode
+of a receipt's deposit logs and of an `eth_call` result. If a result has the
+wrong type, Alloy also tries to read it as an RPC error in both processes.
+The decoders are deterministic, and the child decodes on a thread with half
+the stack of a worker thread (`DECODE_STACK_BYTES`). So when
 the child ends its decode, the enclave's decode of the same bytes ends too.
 The enclave then decodes the bytes itself, and keeps its own result and its
 own error. The decode covers only the code that the child runs: the checks of
@@ -182,9 +183,8 @@ decodes it at several steps. The enclave sends a PSBT to the child before it
 takes the lock of its keys, so a slow decode does not hold the keys from
 other requests. Before the child gets a header batch, the
 enclave refuses a batch over `max_headers_per_submit` and a header that is not
-80 bytes. The decode of an EVM RPC response ends by the end of the time of
-its call, `evm_rpc_timeout_secs` from its start, so the call, the decode
-included, ends within that time.
+80 bytes. The child's decode of an EVM RPC response counts against the
+call's `evm_rpc_timeout_secs` budget.
 
 These decodes stay in the enclave process: the request frame, the gas
 transaction and its calldata, attestation documents, the replies of the KMS
@@ -292,21 +292,24 @@ writes no scratch file, starts no child and refuses with a timeout, code 1. It
 checks the time again after it writes the file. Each read and write on the
 socket stops at the kill time. A timer thread of the worker sends `SIGKILL`
 at the kill time, also while the worker answers a question, and each EVM
-RPC call of an answer ends at the kill time too. An answer still open at
-the kill time ends the validation as the kill time does, code 10, and the
+RPC call of an answer uses the kill time as its latest deadline. An answer
+still open at the kill time ends the validation with code 10, and the
 enclave logs the call it cut. A reject-list call that no longer fits the
 deadline is not made, and gives code 10 too. The decode of an EVM RPC
 response ends at the end of the time of its call when that comes first: the
 timer sends `SIGKILL` then, and the decode gets code 10 as at the kill time.
 After a verdict, the enclave stops the timer and the child waits for the
 next job of the request. The timer can send `SIGKILL` after the enclave read
-the verdict and before the timer stops. The verdict, read before the end of
-the job, stays its result, and the enclave reaps the killed child, so the
-next job of the request starts a new one. After the end of the socket, the
-kill time or a broken protocol, the enclave stops the timer, sends `SIGKILL`
-and reaps the child. Then it removes the scratch file of the job: the child
-that read the file has sent its verdict or is reaped. The worker ends and
-reaps the child of the request before it writes the reply.
+the verdict and before the timer stops. For a standalone job the verdict
+still counts, and the next job starts a new child. During a burn resolver
+call the same child also holds the unfinished consignment validation. If
+the nested timer kills it after its decode verdict, the burn returns code 10.
+When the nested timer fires, the enclave logs whether the EVM RPC call
+deadline or the validator kill time expired.
+After the end of the socket, the kill time or a broken protocol, the enclave
+stops the timer, sends `SIGKILL` and reaps the child. The enclave removes
+the scratch file once the child has sent its verdict or been reaped. The
+worker ends and reaps the child of the request before it writes the reply.
 
 **Codes.** The enclave decides the result after it reaps the child. An
 error that the enclave kept before the kill time comes before any end of
@@ -701,7 +704,7 @@ prefix.
 | 7 | `GetClone`: seed-export cap reached | `RESOURCE_EXHAUSTED` |
 | 8 | The deposit receipt is above the `safe` or `finalized` head. The caller waits and retries. | `FAILED_PRECONDITION`, with the fixed prefix `evm event pending finality:` |
 | 9 | The header chain has not reached a block that a proof names, or has not buried it at the required depth. The caller waits for the signer's headers and retries. The message ends with `[needs tip N, has tip M]`: the tip height the enclave needs, a lower bound, and the one it has. A block at or below the checkpoint is code 3, since no header comes for it. | `FAILED_PRECONDITION`, with the fixed prefix `bitcoin headers pending:` |
-| 10 | The enclave ended its validator child at the kill time, before the request deadline, or during the decode of an EVM RPC response at the end of the time of its call. The consignment, the fascia or the bytes of a decode job got no verdict. The same request can pass later, when the enclave runs fewer validator children at once. A kill time that passes before the child starts, or while the enclave reads a reject list, is code 1; a reject list that the time left cannot read is code 3. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
+| 10 | A validator job ran out of time. This includes a burn whose RPC timer killed the child while it was waiting for a resolver answer, even if its nested decode returned a verdict. A reject-list read that can no longer fit before the deadline also gets this code. The same request can pass on retry. | `FAILED_PRECONDITION`, with the fixed prefix `rgb validation timed out:` |
 
 ## 7. Bitcoin header chain (SPV)
 

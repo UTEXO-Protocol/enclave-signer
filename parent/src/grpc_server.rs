@@ -402,7 +402,7 @@ impl ParentAdapterService {
                 "bitcoin headers pending: {}",
                 err.message
             )),
-            // Stable wire prefix of a validation the enclave ended at its kill time.
+            // Stable wire prefix for a validator job that ran out of time.
             10 => Status::failed_precondition(format!(
                 "rgb validation timed out: {}",
                 err.message

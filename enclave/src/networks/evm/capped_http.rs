@@ -89,7 +89,7 @@ pub(crate) fn decode_as_enclave(methods: &[String], status: u16, body: &[u8]) {
     for payload in packet.payloads() {
         if let Some(result) = payload.as_success() {
             for method in methods {
-                decode_result(method, result);
+                let _ = decode_result(method, result);
             }
         }
     }
@@ -97,32 +97,46 @@ pub(crate) fn decode_as_enclave(methods: &[String], status: u16, body: &[u8]) {
 
 /// Reads `result` as alloy reads the result of `method` for
 /// [`super::events::AlloyEvmClient`], and then as the enclave reads that.
-fn decode_result(method: &str, result: &RawValue) {
+fn decode_result(method: &str, result: &RawValue) -> Result<(), TransportError> {
     use alloy::primitives::{Bytes, U64};
     use alloy::rpc::types::{Block, TransactionReceipt};
-    let json = result.get();
     match method {
         "eth_getTransactionReceipt" => {
-            if let Ok(Some(receipt)) = serde_json::from_str::<Option<TransactionReceipt>>(json) {
+            if let Some(receipt) = typed_result::<Option<TransactionReceipt>>(result)? {
                 if let Ok(receipt) = super::events::map_alloy_receipt(receipt) {
                     super::events::decode_deposit_logs(&receipt);
                 }
             }
         }
         "eth_getBlockByNumber" => {
-            let _ = serde_json::from_str::<Option<Block>>(json);
+            let _ = typed_result::<Option<Block>>(result)?;
         }
         "eth_chainId" => {
-            let _ = serde_json::from_str::<U64>(json);
+            let _ = typed_result::<U64>(result)?;
         }
         "eth_call" => {
-            if let Ok(out) = serde_json::from_str::<Bytes>(json) {
-                super::reject_list::decode_call_output(&out);
-            }
+            let out = typed_result::<Bytes>(result)?;
+            super::reject_list::decode_call_output(&out);
         }
         // The enclave makes no other call.
         _ => {}
     }
+    Ok(())
+}
+
+/// Alloy's `try_deserialize_ok` reads the typed result and, on a type error,
+/// tries the same JSON as an error payload. Borrow the result so the child
+/// can run both decoders without copying the response for each method.
+fn typed_result<T: alloy::rpc::json_rpc::RpcRecv>(result: &RawValue) -> Result<T, TransportError> {
+    let json = result.get();
+    serde_json::from_str(json).map_err(|e| {
+        let err = TransportError::deser_err(e, json);
+        #[cfg(test)]
+        if err.is_error_resp() {
+            crate::test_support::decoder_probe::reached("error-payload");
+        }
+        err
+    })
 }
 
 /// The enclave's error for a response that its validator child did not

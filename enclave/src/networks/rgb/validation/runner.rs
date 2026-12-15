@@ -11,6 +11,7 @@
 //! height and every resolver answer, and it checks the verdict before it uses
 //! it. A job that ends without a verdict ends the child too.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 #[cfg(rgb_to_evm)]
@@ -149,6 +150,7 @@ impl ChildProgram {
             sock: ours,
             kill_at,
             reaped: AtomicBool::new(false),
+            active_job: RefCell::new(()),
         })
     }
 }
@@ -345,6 +347,9 @@ pub(super) struct Running {
     /// The kill time of the request: no read or write on `sock` goes past it.
     pub(super) kill_at: Instant,
     reaped: AtomicBool,
+    /// Borrowed for the duration of the outer job. A resolver can run a
+    /// nested decode on the same worker while its validation holds the borrow.
+    active_job: RefCell<()>,
 }
 
 impl Running {
@@ -363,15 +368,16 @@ impl Running {
     /// the socket ends at `end` too. The timer stops before this returns.
     ///
     /// The timer can kill the child after `work` read a verdict and before
-    /// the timer stops. The verdict, read before `end`, stays the result of
-    /// the job, but a killed child is ended here, so the next job of the
-    /// request starts a new child and does not get the dead one.
+    /// the timer stops. A standalone job keeps its verdict, and the next job
+    /// starts a new child. A nested decode reports a timeout because the
+    /// kill also ended the validation waiting for the resolver's answer.
     pub(super) fn until_killed<T>(
         &self,
         end: Instant,
         work: impl FnOnce(&mut DeadlineStream<&UnixStream>) -> T,
     ) -> Result<T> {
         let end = end.min(self.kill_at);
+        let outer_job = self.active_job.try_borrow_mut();
         let timer = KillTimer::default();
         let child = &self.child;
         let done = std::thread::scope(|scope| -> Result<T> {
@@ -388,6 +394,18 @@ impl Running {
         })?;
         if timer.fired() {
             let _ = session::end_child(self);
+            if outer_job.is_err() {
+                let deadline = if end < self.kill_at {
+                    "EVM RPC call deadline"
+                } else {
+                    "validator kill time"
+                };
+                tracing::warn!(
+                    deadline,
+                    "the timer ended the shared RGB validator while it waited for a resolver answer"
+                );
+                return Err(EnclaveError::RgbValidationTimedOut);
+            }
         }
         Ok(done)
     }
@@ -806,7 +824,11 @@ pub(super) fn one_verdict<S: Read + Write>(
     match ipc::ToEnclave::decode(Bytes::from(frame)) {
         Ok(ipc::ToEnclave {
             body: Some(to_enclave::Body::Verdict(verdict)),
-        }) => Ended::Verdict(verdict),
+        }) => {
+            #[cfg(all(test, rgb_to_evm))]
+            tests::after_verdict(&verdict);
+            Ended::Verdict(verdict)
+        }
         Ok(ipc::ToEnclave { body: Some(_) }) => {
             Ended::Protocol(format!("a request, but {job} asks nothing"))
         }

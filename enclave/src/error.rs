@@ -81,13 +81,10 @@ pub enum EnclaveError {
         detail: String,
     },
 
-    /// The validator child did not end by its kill time, so the enclave ended
-    /// it. The same consignment can end in time on a later request, when the
-    /// enclave has less other work. Its wire code
-    /// ([`EnclaveError::error_code`]), not this wording, identifies it.
-    #[error(
-        "RGB validation did not end before the request deadline: the enclave ended its validator"
-    )]
+    /// A validator job or its resolver ran out of time. The same request can
+    /// pass on retry. Its wire code ([`EnclaveError::error_code`]) identifies
+    /// the retryable state.
+    #[error("RGB validator job ran out of time")]
     RgbValidationTimedOut,
 
     #[error("internal error: {0}")]
@@ -151,7 +148,7 @@ impl EnclaveError {
             EnclaveError::NotReady { .. } => 2, // not ready
             EnclaveError::EvmFinalityPending { .. } => 8, // retryable EVM finality wait
             EnclaveError::HeadersPending { .. } => 9, // retryable Bitcoin header wait
-            EnclaveError::RgbValidationTimedOut => 10, // validation ended at its kill time
+            EnclaveError::RgbValidationTimedOut => 10,
             // Listed so that a new variant must choose its code here.
             #[cfg(feature = "kms-persistence")]
             EnclaveError::Custody { .. } => 1,

@@ -44,8 +44,8 @@ fn header_wait_wire_code_survives_changed_diagnostic_wording() {
 }
 
 #[test]
-fn a_validation_ended_at_its_kill_time_has_its_wire_prefix() {
-    let diagnostic = "RGB validation did not end before the request deadline";
+fn a_validator_timeout_has_its_wire_prefix() {
+    let diagnostic = "RGB validator job ran out of time";
     let status = ParentAdapterService::enclave_error_to_status(&enclave_proto::ErrorResponse {
         code: 10,
         message: diagnostic.into(),
