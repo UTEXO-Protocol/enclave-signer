@@ -345,7 +345,7 @@ fn malformed_field_values(value: impl StrictSerialize) -> [(Vec<u8>, &'static st
 
 // ===== the mint =====
 
-/// A mint rgb-lib f4971e01 built on regtest (`mint_begin`, a blinded recipient),
+/// A mint rgb-lib be7ce810 built on regtest (`mint_begin`, a blinded recipient),
 /// as the connector sends it: the PSBT and the fascia it wrote, by a throwaway
 /// wallet whose seed the fixture carries.
 fn real_mint() -> (KeyManager, RgbDestination, BridgeConfig) {
@@ -358,7 +358,7 @@ fn real_mint() -> (KeyManager, RgbDestination, BridgeConfig) {
     };
     let cfg = BridgeConfig {
         rgb_asset_id: crate::config::AssetPin::parse(
-            "rgb:IoaFAdVj-w_9Joes-TgbxiOf-xj0vmRI-~1AkfA5-EZah4D8",
+            "rgb:m8yebnrK-2nz3cU9-iAq9FXz-x4RKtCz-WLV3G6A-17LgMjA",
         )
         .unwrap(),
         ..Default::default()
@@ -380,7 +380,7 @@ fn binds_a_mint_a_real_rgb_lib_wallet_built() {
     assert_eq!(
         bound.recipient,
         MintRecipient::Blinded(
-            "bc:utxob:jftuEmel-zR~3d98-IdinZl0-DGPq4hm-0wfljCx-JykuGDm-BpaV_".into()
+            "bc:utxob:y6odvr7Y-5sei3p_-vL4D9P_-Lp8XSg8-leI1PSc-vhNs_Fn-lUVEh".into()
         )
     );
 }
@@ -1653,7 +1653,7 @@ fn refuses_a_refill_of_another_asset() {
     );
 }
 
-/// A refill rgb-lib f4971e01 built on regtest as the connector builds one
+/// A refill rgb-lib be7ce810 built on regtest as the connector builds one
 /// (`send_begin` of one mint right to three of the wallet's own witness
 /// invoices, 3000 sat each), by a throwaway wallet whose seed the fixture
 /// carries.
@@ -1676,7 +1676,7 @@ fn reads_a_refill_a_real_rgb_lib_wallet_built() {
     let (keys, request, psbt) = real_refill();
     let cfg = BridgeConfig {
         rgb_asset_id: crate::config::AssetPin::parse(
-            "rgb:S6ei9rMO-zGFYJ8l-7y8rlZE-iwOQyCM-lNMcqy5-BcehdQk",
+            "rgb:piUP6q6R-~oX2B64-bcYgHlx-9Mwjgc8-xEUuloc-WYjtUUw",
         )
         .unwrap(),
         ..Default::default()

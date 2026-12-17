@@ -300,7 +300,7 @@ fn refuses_a_real_signet_burn_on_another_network() {
     assert!(err.contains("chain-network pair doesn't match"), "{err}");
 }
 
-/// A regtest burn rgb-lib f4971e01 exported, with its SPV proofs: a mint of 666,
+/// A regtest burn rgb-lib be7ce810 exported, with its SPV proofs: a mint of 666,
 /// a burn of 199 with change, then a burn of the 467 change. Exporting the second
 /// burn keeps the split transfer of the first burn's bundle and conceals the
 /// first burn, as `accepts_a_burn_of_the_change_an_earlier_split_left` generates.
@@ -853,7 +853,7 @@ fn the_list_resolver_reads_only_an_evm_list() {
 fn bfa_schema_id_is_pinned() {
     assert_eq!(
         bfa_schema::BFA_SCHEMA_ID.to_string(),
-        "rgb:sch:3I0xZVEQnQxYVk7vDnh5uNtQyUfsmThw6dX9n_Gvb5o#mama-swing-album"
+        "rgb:sch:8bXZ1WTxWbsiG6iaHXJppEOlTPV46BWbtyc4mHCOBIk#british-organic-hippie"
     );
     use rgbstd::contract::IssuerWrapper;
     let rules = schemata::BridgedFungibleAsset::schema_rules();
@@ -1340,7 +1340,7 @@ fn refuses_a_lock_not_keyed_by_the_mint_lock_id() {
     }
 }
 
-/// The two upstream vectors (rgb-ops 0.11.2-rc.3 `claim.rs`). The txid bytes are in
+/// The two upstream vectors (rgb-ops 0.11.2-rc.4 `claim.rs`). The txid bytes are in
 /// internal order, and the digest is the ABI word with no byte reversal.
 #[test]
 fn lock_id_matches_the_upstream_vectors() {

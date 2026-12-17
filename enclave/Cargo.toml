@@ -48,7 +48,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # at the versions `Cargo.lock` fixes. The DBC proof verifiers of rgb-consensus
 # require the first OP_RETURN or P2TR output of a transaction to be of the
 # proof's kind, which `inspect_fascia` relies on for mint rule F3.
-rgb-lib = { version = "=0.3.0-beta.8", default-features = false, optional = true }
+rgb-lib = { version = "=0.3.0-beta.9", default-features = false, optional = true }
 attestation-verify = { path = "../attestation-verify" }
 serde = { version = "1", features = ["derive"] }
 
@@ -192,10 +192,10 @@ rand = "0.10.0"
 # version a release build compiles. `Cargo.lock` fixes the whole graph, and the
 # EIF builds pass `--locked`, so the crates the enclave does not name are
 # pinned too.
-rgb-ops = { version = "=0.11.2-rc.3", default-features = false }
+rgb-ops = { version = "=0.11.2-rc.4", default-features = false }
 # Pins the BFA ids of `networks/rgb/bfa_schema.rs` to the compiled schema, and
 # builds its rules, which panic if the schema definition is inconsistent.
-rgb-schemas = { version = "=0.11.2-rc.3", default-features = false }
+rgb-schemas = { version = "=0.11.2-rc.4", default-features = false }
 # The tests build RGB ids and confined collections. The version rgb-ops pins.
 amplify = "=4.8.1"
 # Canned KMS HTTP exchanges for the `kms` unit tests.
@@ -210,4 +210,4 @@ serde_json = "1"
 rgb-strict-encoding = "=1.0.7"
 # The generator commits its PSBTs with psbtu's `rgb_commit` and strips their
 # RGB keys, as rgb-lib does.
-rgb-psbt-utils = { version = "=0.11.2-rc.3", default-features = false }
+rgb-psbt-utils = { version = "=0.11.2-rc.4", default-features = false }

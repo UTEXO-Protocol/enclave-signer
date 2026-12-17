@@ -101,9 +101,9 @@ utexo-bridge-parent = { path = ".", features = ["test-utils"] }
 tonic-prost = "0.14"
 # Build real BFA consignments with the same crates as the enclave test fixture.
 amplify = "=4.8.1"
-rgb-ops = { version = "=0.11.2-rc.3", default-features = false }
-rgb-schemas = { version = "=0.11.2-rc.3", default-features = false }
-rgb-psbt-utils = { version = "=0.11.2-rc.3", default-features = false }
+rgb-ops = { version = "=0.11.2-rc.4", default-features = false }
+rgb-schemas = { version = "=0.11.2-rc.4", default-features = false }
+rgb-psbt-utils = { version = "=0.11.2-rc.4", default-features = false }
 rgb-strict-encoding = "=1.0.7"
 # Encode the release ABI and recover its signer independently in the gRPC tests.
 alloy-primitives = "1"
