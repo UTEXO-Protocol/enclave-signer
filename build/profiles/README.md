@@ -64,15 +64,15 @@ Set separate repository variables (or export locally); there is no fallback to
 `STAGE_*` Signet inputs or `BFA_RGB_ASSET_ID`:
 
 ```sh
-export STAGE_MAINNET_RGB_ASSET_ID='rgb:A6Nr_ndv-Cx_t3_i-YfPXoL6-pT8ibp3-CR6LH5q-fQvTsp8'
+export STAGE_MAINNET_RGB_ASSET_ID='rgb:<mainnet-BFA-asset>'
 export STAGE_MAINNET_TOKEN_CONTRACT='0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'
 export STAGE_MAINNET_GAS_TX_ALLOWED_SELECTORS='0xd8220faf,0x8f6b3031'
 ```
 
-The asset above is the issued mainnet BFA.8 BUSDT contract for this Stage
-release. The wrapper validates the input format; it does not fetch the RGB
-contract or prove its network/schema. Confirm the asset against the issuance
-manifest before building a different release.
+Use a mainnet asset issued on the BFA schema supported by this revision. The
+wrapper validates the input format; it does not fetch the RGB contract or prove
+its network/schema. Confirm the asset against the issuance manifest before
+building a release.
 
 Selectors are the on-chain `fundsOutCall` and `lzFundsOutCall` methods, not
 internal enclave wire selectors. Verify them against the deployed Multisig ABI
