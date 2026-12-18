@@ -121,7 +121,7 @@ measures them. The image holds no cloning secret, no endpoint and no KMS key
 ARN: a rebuild reproduces PCR0 without knowing them.
 
 **The asset and its schema.** The BFA schema id is
-`rgb:sch:3I0xZVEQnQxYVk7vDnh5uNtQyUfsmThw6dX9n_Gvb5o#mama-swing-album`. The
+`rgb:sch:8bXZ1WTxWbsiG6iaHXJppEOlTPV46BWbtyc4mHCOBIk#british-organic-hippie`. The
 enclave validates under those rules only. A contract id is the genesis
 commitment, so the `RGB_ASSET_ID` pin fixes the schema of the asset: an id of
 a contract on another schema does not validate. Use the id of a BFA contract
