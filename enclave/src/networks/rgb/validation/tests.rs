@@ -25,6 +25,8 @@ use super::validator::*;
 use super::witness::*;
 use crate::config::BridgeConfig;
 use crate::error::Result;
+#[cfg(rgb_to_evm)]
+use crate::networks::evm::burn_destination::{self, BurnDestinationRecord};
 use crate::networks::rgb::bfa_schema;
 use crate::test_support::bfa_consignment::{self as gen, History, Issue, Utxo};
 use crate::test_support::MinedBlocks;
@@ -234,9 +236,24 @@ fn rejects_a_consignment_with_a_terminals_map() {
     assert!(err.contains("deserialization failed"), "{err}");
 }
 
-/// A burn rgb-lib f4971e01 exported on signet, with the SPV proofs it fills:
-/// a rights seed, a mint of 10_000 and a burn of the whole mint.
-const SIGNET_BURN: &[u8] = include_bytes!("../../../../tests/fixtures/bfa_burn_750cb7a1.rgb");
+/// A burn rgb-lib be7ce810 exported on signet, with the SPV proofs it fills:
+/// a rights seed, a mint of 10_000 and a burn of the whole mint, released
+/// straight to `SIGNET_BURN_PAYEE` on Arbitrum One.
+const SIGNET_BURN: &[u8] = include_bytes!("../../../../tests/fixtures/bfa_burn_ec096c60.rgb");
+
+#[cfg(rgb_to_evm)]
+const SIGNET_BURN_PAYEE: &str = "436365AaB93332ad6555c78b6ab000FcEa95C2eB";
+
+/// The burn reason commits to a direct release to `SIGNET_BURN_PAYEE` on
+/// Arbitrum One, the record the wallet kept beside the burn.
+#[cfg(rgb_to_evm)]
+fn assert_releases_to_signet_burn_payee(reason: &[u8; 32]) {
+    let payee = hex::decode(SIGNET_BURN_PAYEE).unwrap();
+    let record = BurnDestinationRecord::v1(42161, 0, &payee);
+    let target = burn_destination::resolve(reason, Some(&record)).expect("the wallet's record");
+    assert_eq!(target.dst_eid, None);
+    assert_eq!(target.recipient[12..], payee[..]);
+}
 
 /// The headers of a fixture's witness blocks, one `height header_hex` per line.
 fn fixture_blocks(lines: &str) -> MinedBlocks {
@@ -254,7 +271,7 @@ fn fixture_blocks(lines: &str) -> MinedBlocks {
 /// The signet blocks that mined `SIGNET_BURN`'s witnesses.
 fn signet_burn_blocks() -> MinedBlocks {
     fixture_blocks(include_str!(
-        "../../../../tests/fixtures/bfa_burn_750cb7a1.headers"
+        "../../../../tests/fixtures/bfa_burn_ec096c60.headers"
     ))
 }
 
@@ -275,13 +292,14 @@ fn accepts_a_burn_a_real_rgb_lib_wallet_exported() {
 
     assert_eq!(
         validated.contract_id,
-        "rgb:m7OAJ5DV-1j3~wDk-Ue9zPZQ-uwLtQc1-DltZupb-UqfXm2s"
+        "rgb:Lpt3xHKE-PaEb~KN-VooVNDS-GwkfTyN-fMmwZr_-UM9gQQ8"
     );
     assert_eq!(validated.witness_blocks.len(), 3);
     let burn = validated.settling_transition.expect("the settling burn");
     assert_eq!(burn.burned_asset_amount, Some(10_000));
-    let payee = hex::decode("436365AaB93332ad6555c78b6ab000FcEa95C2eB").unwrap();
-    assert_eq!(burn.burn_reason.expect("a reason")[12..], payee[..]);
+    assert!(burn.burn_reason.is_some(), "a reason");
+    #[cfg(rgb_to_evm)]
+    assert_releases_to_signet_burn_payee(&burn.burn_reason.unwrap());
     let [lock] = &validated.mint_locks[..] else {
         panic!("one mint lock, got {:?}", validated.mint_locks);
     };
