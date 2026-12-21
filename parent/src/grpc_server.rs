@@ -43,8 +43,8 @@ use crate::grpc_proto::parent_service_server::ParentService;
 use crate::grpc_proto::{
     self, sign_request, source_proof, AttestedPublicKeyRequest, AttestedPublicKeyResponse,
     CloneRequest, CloneResponse, GetLastSavedBlockRequest, GetLastSavedBlockResponse,
-    InitializeRequest, InitializeResponse, SourceProof, SubmitHeadersRequest,
-    SubmitHeadersResponse,
+    HealthRequest, HealthResponse, InitializeRequest, InitializeResponse, SourceProof,
+    SubmitHeadersRequest, SubmitHeadersResponse,
 };
 use crate::signer::{
     DataType, PublicKeyRequest, PublicKeyResponse, SignRequest as CommonSignRequest,
@@ -245,6 +245,8 @@ pub struct ParentAdapterService {
     limits: std::sync::Arc<std::sync::RwLock<Option<enclave_proto::Limits>>>,
     /// `GRPC_REQUEST_TIMEOUT_SECS`, when the server has one.
     request_timeout: Option<Duration>,
+    /// The header sync state `Health` reports; `None` where no sync runs.
+    sync: Option<tokio::sync::watch::Receiver<crate::header_sync::SyncStatus>>,
 }
 
 impl ParentAdapterService {
@@ -270,12 +272,22 @@ impl ParentAdapterService {
             deadline_secs: std::sync::Arc::new(AtomicU64::new(IMAGE_DEADLINE_SECS)),
             limits: Default::default(),
             request_timeout: None,
+            sync: None,
         }
     }
 
     /// Sets the request timeout to check against the wait for the enclave.
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
+        self
+    }
+
+    /// Sets the header sync state that `Health` reports.
+    pub fn with_sync_status(
+        mut self,
+        sync: tokio::sync::watch::Receiver<crate::header_sync::SyncStatus>,
+    ) -> Self {
+        self.sync = Some(sync);
         self
     }
 
@@ -989,6 +1001,22 @@ impl ParentService for ParentAdapterService {
                 other
             ))),
         }
+    }
+
+    /// Whether this parent and its enclave can sign now, with the reason when
+    /// not. "Not ready" is an answer, not an error status.
+    async fn health(
+        &self,
+        _request: Request<HealthRequest>,
+    ) -> Result<Response<HealthResponse>, Status> {
+        let sync = match &self.sync {
+            Some(rx) => rx.borrow().clone(),
+            None => crate::header_sync::SyncStatus {
+                state: crate::header_sync::SyncState::Off,
+                ..Default::default()
+            },
+        };
+        Ok(Response::new(crate::health::report(self, &sync).await))
     }
 
     /// Read the tip of the enclave SPV header chain. A build without a signer

@@ -427,6 +427,16 @@ CLI=$(sed -n 's/^CLI=//p' /etc/utexo/enclave-16.env)
 sudo utexo-run "$CLI" --addr vsock://16:5000 health
 ```
 
+`GET /live` on the same port answers `200` while the parent serves. It does
+not ask the enclave, so a liveness check that restarts the parent uses it,
+not `/health`.
+
+Hosts that reach the parent over gRPC, such as the listener, call
+`ParentService.Health`. It runs the same probe and answers `ready`, a
+`reason` when not ready, the enclave fields and the `header_sync` state. A
+parent that is not ready answers normally with `ready: false`; only a
+transport or ACL failure is an error status.
+
 ## Lost `SetEndpoints` reply
 
 `utexo-enclave-ctl.sh start` terminates the enclave that it launched if

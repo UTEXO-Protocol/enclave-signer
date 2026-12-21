@@ -331,7 +331,7 @@ impl AccessLayer {
             .ok_or_else(|| Status::permission_denied("RPC not authorized"))?;
         let read = matches!(
             method,
-            "PublicKey" | "AttestedPublicKey" | "GetLastSavedBlock"
+            "PublicKey" | "AttestedPublicKey" | "GetLastSavedBlock" | "Health"
         );
         let allowed = read
             || match role {

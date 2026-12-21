@@ -1,5 +1,5 @@
-//! Internal readiness endpoint: `GET /health`. `docs/operations.md` shows
-//! how a deploy uses it.
+//! Internal readiness endpoint: `GET /health`, with `GET /live` for liveness
+//! and the gRPC `Health` answer. `docs/operations.md` shows how a deploy uses it.
 //!
 //! This is an operations probe, not part of the signing API. It binds to
 //! loopback by default, on a port separate from gRPC. Do not expose it
@@ -19,6 +19,7 @@ use serde_json::json;
 use tokio::sync::watch;
 
 use crate::enclave_proto::{enclave_request, enclave_response, EnclaveRequest, HealthResponse};
+use crate::grpc_proto;
 use crate::grpc_server::ParentAdapterService;
 use crate::header_sync::SyncStatus;
 
@@ -34,6 +35,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 pub fn router(service: ParentAdapterService, sync: watch::Receiver<SyncStatus>) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/live", get(live))
         .with_state((service, sync))
 }
 
@@ -56,6 +58,11 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     tracing::info!(addr = ?listener.local_addr(), "starting health server");
     axum::serve(listener, router(service, sync)).await
+}
+
+/// Liveness: the parent process serves. It does not ask the enclave.
+async fn live() -> StatusCode {
+    StatusCode::OK
 }
 
 async fn health(
@@ -115,5 +122,97 @@ pub(crate) async fn probe(service: &ParentAdapterService) -> Result<HealthRespon
         // An enclave without Health drops the unknown oneof and sends no
         // variant. Report it as not ready.
         other => Err(format!("unexpected enclave response variant: {other:?}")),
+    }
+}
+
+/// The answer of the gRPC `Health`: the same probe as `GET /health`, with the
+/// reason when the parent is not ready.
+pub(crate) async fn report(
+    service: &ParentAdapterService,
+    sync: &SyncStatus,
+) -> grpc_proto::HealthResponse {
+    let header_sync = sync.state.name().to_string();
+    match probe(service).await {
+        Ok(h) => grpc_proto::HealthResponse {
+            ready: h.ready,
+            reason: if h.ready {
+                String::new()
+            } else {
+                not_ready_reason(&h)
+            },
+            endpoints_set: h.endpoints_set,
+            key_loaded: h.key_loaded,
+            spv_synced: h.spv_synced,
+            phase: h.phase,
+            spv_tip_age_secs: h.spv_tip_age_secs,
+            spv_max_tip_age_secs: h.spv_max_tip_age_secs,
+            header_sync,
+        },
+        Err(reason) => grpc_proto::HealthResponse {
+            ready: false,
+            reason,
+            header_sync,
+            ..Default::default()
+        },
+    }
+}
+
+/// What the enclave's own answer says is missing.
+fn not_ready_reason(h: &HealthResponse) -> String {
+    let mut missing = Vec::new();
+    if !h.endpoints_set {
+        missing.push("endpoints not set".to_string());
+    }
+    if !h.key_loaded {
+        missing.push(format!("key not loaded (phase {})", h.phase));
+    }
+    if !h.spv_synced {
+        missing.push(format!(
+            "SPV header chain not ready (tip age {} s, max {} s)",
+            h.spv_tip_age_secs, h.spv_max_tip_age_secs
+        ));
+    }
+    if missing.is_empty() {
+        return "enclave reports not ready".to_string();
+    }
+    format!("enclave not ready: {}", missing.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn health(endpoints_set: bool, key_loaded: bool, spv_synced: bool) -> HealthResponse {
+        HealthResponse {
+            ready: false,
+            endpoints_set,
+            key_loaded,
+            spv_synced,
+            phase: "initial".into(),
+            spv_tip_age_secs: 9000,
+            spv_max_tip_age_secs: 7200,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn not_ready_reason_names_every_missing_part() {
+        assert_eq!(
+            not_ready_reason(&health(false, false, false)),
+            "enclave not ready: endpoints not set; key not loaded (phase initial); \
+             SPV header chain not ready (tip age 9000 s, max 7200 s)"
+        );
+        assert_eq!(
+            not_ready_reason(&health(true, true, false)),
+            "enclave not ready: SPV header chain not ready (tip age 9000 s, max 7200 s)"
+        );
+    }
+
+    #[test]
+    fn not_ready_reason_with_nothing_missing_still_says_not_ready() {
+        assert_eq!(
+            not_ready_reason(&health(true, true, true)),
+            "enclave reports not ready"
+        );
     }
 }
