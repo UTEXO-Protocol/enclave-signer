@@ -400,7 +400,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5001/health
   `SPV_MIN_CONFIRMATIONS` headers above the checkpoint. A mint signer does
   not.
 - `503`: the enclave is not ready, cannot be reached, or did not answer
-  within the probe timeout.
+  within the probe timeout (5 s). While other requests still occupy the
+  enclave, an unanswered probe gives the enclave's last answer instead: the
+  enclave queues the probe behind the signs it runs.
 
 A `200` does not prove that a signing request will succeed. The probe does
 not contact the EVM RPC.

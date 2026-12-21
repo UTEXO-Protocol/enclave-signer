@@ -105,17 +105,37 @@ async fn health(
 
 /// Ask the enclave for health. On failure, return a readable reason.
 pub(crate) async fn probe(service: &ParentAdapterService) -> Result<HealthResponse, String> {
+    probe_within(service, PROBE_TIMEOUT).await
+}
+
+/// [`probe`] with its wait. The enclave queues Health behind the signs it runs, so while
+/// they occupy it an unanswered probe reuses the last answer instead of failing.
+async fn probe_within(
+    service: &ParentAdapterService,
+    wait: Duration,
+) -> Result<HealthResponse, String> {
     let req = EnclaveRequest {
         request: Some(enclave_request::Request::Health(Default::default())),
     };
 
-    let resp = tokio::time::timeout(PROBE_TIMEOUT, service.send_to_enclave(req))
-        .await
-        .map_err(|_| format!("enclave did not answer within {:?}", PROBE_TIMEOUT))?
-        .map_err(|s| format!("enclave request failed: {}", s.message()))?;
+    let sent = match tokio::time::timeout(wait, service.probe_enclave(req)).await {
+        Ok(sent) => sent.map_err(|s| format!("enclave request failed: {}", s.message())),
+        Err(_) => Err(format!("enclave did not answer within {wait:?}")),
+    };
+    let resp = match sent {
+        Ok(resp) => resp,
+        Err(reason) => {
+            let last = service.health_while_busy().ok_or(reason.clone())?;
+            tracing::info!(%reason, "enclave busy with other requests; reusing its last Health answer");
+            return Ok(last);
+        }
+    };
 
     match resp.response {
-        Some(enclave_response::Response::Health(h)) => Ok(h),
+        Some(enclave_response::Response::Health(h)) => {
+            service.remember_health(&h);
+            Ok(h)
+        }
         Some(enclave_response::Response::Error(e)) => {
             Err(format!("enclave error (code {}): {}", e.code, e.message))
         }
@@ -189,6 +209,121 @@ fn not_ready_reason(h: &HealthResponse) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    use crate::grpc_server::EnclaveTarget;
+
+    /// A fake enclave: answers the first request (a Health) as ready, then holds every request until released.
+    struct HeldEnclave {
+        port: u16,
+        released: Arc<(Mutex<bool>, Condvar)>,
+        held: Arc<AtomicUsize>,
+    }
+
+    impl HeldEnclave {
+        fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let released = Arc::new((Mutex::new(false), Condvar::new()));
+            let answered = Arc::new(AtomicBool::new(false));
+            let held = Arc::new(AtomicUsize::new(0));
+            let (gate, counter) = (Arc::clone(&released), Arc::clone(&held));
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let (gate, answered, counter) = (
+                        Arc::clone(&gate),
+                        Arc::clone(&answered),
+                        Arc::clone(&counter),
+                    );
+                    std::thread::spawn(move || {
+                        let _: EnclaveRequest = crate::framing::read_message(&mut stream).unwrap();
+                        if !answered.swap(true, Ordering::SeqCst) {
+                            let mut ready = health(true, true, true);
+                            ready.ready = true;
+                            let reply = crate::enclave_proto::EnclaveResponse {
+                                response: Some(enclave_response::Response::Health(ready)),
+                            };
+                            crate::framing::write_message(&mut stream, &reply).unwrap();
+                            return;
+                        }
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        let (lock, cvar) = &*gate;
+                        let _held = cvar
+                            .wait_while(lock.lock().unwrap(), |done| !*done)
+                            .unwrap();
+                    });
+                }
+            });
+            Self {
+                port,
+                released,
+                held,
+            }
+        }
+
+        fn service(&self) -> ParentAdapterService {
+            ParentAdapterService::new(EnclaveTarget::Tcp(format!("127.0.0.1:{}", self.port)))
+        }
+
+        /// Waits until `n` requests are held, so a test knows the enclave has them.
+        async fn holds(&self, n: usize) {
+            while self.held.load(Ordering::SeqCst) < n {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+
+        fn release(&self) {
+            *self.released.0.lock().unwrap() = true;
+            self.released.1.notify_all();
+        }
+    }
+
+    // A failed assertion must not leave the held requests waiting for their long enclave deadline.
+    impl Drop for HeldEnclave {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    fn limits_request() -> EnclaveRequest {
+        EnclaveRequest {
+            request: Some(enclave_request::Request::GetLimits(Default::default())),
+        }
+    }
+
+    // Signs fill the enclave's workers and its Health waits behind them: the node must not read that as "cannot sign".
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_probe_behind_other_enclave_work_reuses_the_last_answer() {
+        let enclave = HeldEnclave::start();
+        let service = enclave.service();
+        let wait = Duration::from_millis(300);
+        assert!(probe_within(&service, wait).await.unwrap().ready);
+
+        let idle = probe_within(&service, wait).await.unwrap_err();
+        assert!(
+            idle.contains("did not answer"),
+            "an idle enclave that does not answer is not ready: {idle}"
+        );
+
+        let sign = {
+            let service = service.clone();
+            tokio::spawn(async move { service.send_to_enclave(limits_request()).await })
+        };
+        enclave.holds(2).await;
+        assert!(
+            probe_within(&service, wait).await.unwrap().ready,
+            "a busy enclave keeps its last answer"
+        );
+
+        enclave.release();
+        let _ = sign.await.unwrap();
+        assert!(
+            service.health_while_busy().is_none(),
+            "the work count ends with the request"
+        );
+    }
 
     fn health(endpoints_set: bool, key_loaded: bool, spv_synced: bool) -> HealthResponse {
         HealthResponse {
