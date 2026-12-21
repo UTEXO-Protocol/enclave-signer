@@ -1,5 +1,5 @@
-//! Internal readiness endpoint: `GET /health`, with `GET /live` for liveness
-//! and the gRPC `Health` answer. `docs/operations.md` shows how a deploy uses it.
+//! Internal readiness endpoint: `GET /health`, and the gRPC `Health` answer.
+//! `docs/operations.md` shows how a deploy uses it.
 //!
 //! This is an operations probe, not part of the signing API. It binds to
 //! loopback by default, on a port separate from gRPC. Do not expose it
@@ -35,7 +35,6 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 pub fn router(service: ParentAdapterService, sync: watch::Receiver<SyncStatus>) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/live", get(live))
         .with_state((service, sync))
 }
 
@@ -58,11 +57,6 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     tracing::info!(addr = ?listener.local_addr(), "starting health server");
     axum::serve(listener, router(service, sync)).await
-}
-
-/// Liveness: the parent process serves. It does not ask the enclave.
-async fn live() -> StatusCode {
-    StatusCode::OK
 }
 
 async fn health(

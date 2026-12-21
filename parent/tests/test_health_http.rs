@@ -212,17 +212,6 @@ async fn header_sync_is_reported_and_code_follows_ready() {
     assert!(body.contains(expected), "body: {body}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_returns_200_without_asking_the_enclave() {
-    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
-    let dead_port = dead.local_addr().unwrap().port();
-    drop(dead);
-    let port = start_health_server(dead_port).await;
-
-    assert_eq!(get(port, "/live").0, 200);
-    assert_eq!(get(port, "/health").0, 503);
-}
-
 /// The gRPC `Health` of a parent whose enclave gives `reply`.
 async fn grpc_health(
     reply: Option<enclave_response::Response>,
