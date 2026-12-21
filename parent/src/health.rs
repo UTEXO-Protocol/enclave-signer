@@ -131,7 +131,7 @@ pub(crate) async fn report(
     service: &ParentAdapterService,
     sync: &SyncStatus,
 ) -> grpc_proto::HealthResponse {
-    let header_sync = sync.state.name().to_string();
+    let header_sync = sync_state_name(sync);
     match probe(service).await {
         Ok(h) => grpc_proto::HealthResponse {
             ready: h.ready,
@@ -154,6 +154,14 @@ pub(crate) async fn report(
             header_sync,
             ..Default::default()
         },
+    }
+}
+
+/// The header sync state as `/health` names it.
+fn sync_state_name(sync: &SyncStatus) -> String {
+    match serde_json::to_value(sync.state) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => String::new(),
     }
 }
 

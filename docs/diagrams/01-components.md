@@ -82,7 +82,7 @@ flowchart TB
     VPe[(host vsock-proxy<br/>port 8002)]
 
     %% Wires
-    L -->|"gRPC parent.ParentService<br/>Sign (data_type TRANSACTION /<br/>EVM_GAS_TX / BTC_UTXO / RGB_RIGHTS_REFILL; EVM / RGB payload) /<br/>PublicKey / Clone /<br/>GetLastSavedBlock /<br/>AttestedPublicKey"| PMain
+    L -->|"gRPC parent.ParentService<br/>Sign (data_type TRANSACTION /<br/>EVM_GAS_TX / BTC_UTXO / RGB_RIGHTS_REFILL; EVM / RGB payload) /<br/>PublicKey / Clone /<br/>GetLastSavedBlock /<br/>AttestedPublicKey / Health"| PMain
     Op --> PCli
     V --> AVCli
     PCli --> PClient

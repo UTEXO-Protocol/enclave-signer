@@ -183,6 +183,6 @@ The TLS and ACL settings are in
 | `SIGNED_RESPONSE_MAX_BYTES` | `16777216` | Byte limit over all kept replies. The parent does not keep a larger reply. `0` keeps none. |
 | `HEADER_ELECTRUM_URL` | unset | `ssl://host:port` (WebPKI roots, host name checked, so no private or self-signed certificate), or `tcp://` to a loopback IP. The header sync of the parent reads Bitcoin headers here. Unset or malformed: the parent still serves, and `header_sync.state` is `unconfigured`. The deploy passes it through. |
 | `HEADER_SYNC_INTERVAL_SECS` | `10` | Seconds between header sync steps, 1 to 600. A malformed value stops the parent at boot. |
-| `HEALTH_HOST` | `127.0.0.1` | Bind host of `GET /health`. Keep it on loopback. |
-| `HEALTH_PORT` | `5001` | Port of `GET /health`. |
+| `HEALTH_HOST` | `127.0.0.1` | Bind host of `GET /health` and `GET /live`. Keep it on loopback. |
+| `HEALTH_PORT` | `5001` | Port of `GET /health` and `GET /live`. |
 | `RUST_LOG` | unset | Log filter. |

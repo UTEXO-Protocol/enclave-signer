@@ -434,8 +434,9 @@ not `/health`.
 Hosts that reach the parent over gRPC, such as the listener, call
 `ParentService.Health`. It runs the same probe and answers `ready`, a
 `reason` when not ready, the enclave fields and the `header_sync` state. A
-parent that is not ready answers normally with `ready: false`; only a
-transport or ACL failure is an error status.
+parent that is not ready answers normally with `ready: false`. An error
+status means the call did not reach the probe: a transport or ACL failure, an
+overloaded parent shedding the call, or the request timeout.
 
 ## Lost `SetEndpoints` reply
 

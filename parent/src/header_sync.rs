@@ -47,19 +47,6 @@ pub enum SyncState {
     Stalled,
 }
 
-impl SyncState {
-    /// The name `/health` and the gRPC `Health` report.
-    pub fn name(self) -> &'static str {
-        match self {
-            SyncState::Off => "off",
-            SyncState::Unconfigured => "unconfigured",
-            SyncState::Syncing => "syncing",
-            SyncState::Synced => "synced",
-            SyncState::Stalled => "stalled",
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SyncStatus {
     pub state: SyncState,
