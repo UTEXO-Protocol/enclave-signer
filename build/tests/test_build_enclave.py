@@ -36,6 +36,12 @@ MEMBER_INPUT_NAMES = (
     'EVM_RPC_PATH', 'EVM_RPC_PATH_FILE', 'EVM_RPC_API_KEY',
     'KMS_KEY_ARN', 'KMS_REGION', 'KMS_SEED_ID', 'KMS_EXPECTED_EVM_ADDRESS',
 )
+# build-enclave.sh uses the commit time of a Git checkout, and a fixed value
+# without one.
+_commit_time = subprocess.run(['git', '-C', str(ROOT), 'log', '-1', '--format=%ct'],
+                              capture_output=True, text=True)
+COMMIT_TIME = _commit_time.stdout.strip() if _commit_time.returncode == 0 else ''
+BUILD_TIME = COMMIT_TIME or '1700000000'
 
 
 class BuildArgumentsTests(unittest.TestCase):
@@ -63,7 +69,7 @@ class BuildArgumentsTests(unittest.TestCase):
             stub.write_text('#!/bin/sh\nexit 99\n')
             stub.chmod(0o700)
         self.env = dict(os.environ)
-        for key in ('RGB_ASSET_ID',
+        for key in ('RGB_ASSET_ID', 'SOURCE_DATE_EPOCH',
                     'BUILD_PROFILE', 'STAGE_RGB_ASSET_ID', 'STAGE_TOKEN_CONTRACT',
                     'STAGE_GAS_TX_ALLOWED_SELECTORS', 'STAGE_MAINNET_RGB_ASSET_ID',
                     'STAGE_MAINNET_TOKEN_CONTRACT', 'STAGE_MAINNET_GAS_TX_ALLOWED_SELECTORS', 'RUST_LOG',
@@ -74,7 +80,6 @@ class BuildArgumentsTests(unittest.TestCase):
             PATH=f'{self.bin}:{os.environ["PATH"]}',
             KMS_ALLOWED_ACCOUNT_IDS=ACCOUNTS,
             OUT_DIR=str(self.base / 'out'),
-            SOURCE_DATE_EPOCH='1700000000',
             TEST_DOCKER_ARGV=str(self.argv),
             TEST_DOCKER_ENV=str(self.docker_env),
         )
@@ -125,7 +130,7 @@ class BuildArgumentsTests(unittest.TestCase):
 
     def base_args(self, recipe):
         """Build args every RGB recipe gets. The mint recipe also pins the KMS accounts."""
-        args = ['SOURCE_DATE_EPOCH=1700000000', 'RGB_ASSET_ID=rgb:test-bfa-asset']
+        args = [f'SOURCE_DATE_EPOCH={BUILD_TIME}', 'RGB_ASSET_ID=rgb:test-bfa-asset']
         if recipe.endswith('.mint'):
             args.append(f'KMS_ALLOWED_ACCOUNT_IDS={ACCOUNTS}')
         return args
@@ -134,6 +139,27 @@ class BuildArgumentsTests(unittest.TestCase):
         argv = json.loads(self.argv.read_text())
         self.assertEqual(argv[:2], ['buildx', 'build'])
         return [argv[i + 1] for i, value in enumerate(argv) if value == '--build-arg']
+
+    @unittest.skipUnless(COMMIT_TIME, 'needs a Git checkout')
+    def test_inherited_timestamp_other_than_the_commit_time_stops_before_docker(self):
+        # A Nix shell exports SOURCE_DATE_EPOCH=315532800 (1980-01-01).
+        for recipe in RGB_RECIPES:
+            with self.subTest(recipe=recipe):
+                result = self.invoke(recipe, RGB_ASSET_ID='rgb:test-bfa-asset',
+                                     SOURCE_DATE_EPOCH='315532800')
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'SOURCE_DATE_EPOCH=315532800 differs from the commit time {COMMIT_TIME}',
+                              result.stderr)
+                self.assertFalse(self.argv.exists())
+
+    @unittest.skipUnless(COMMIT_TIME, 'needs a Git checkout')
+    def test_inherited_commit_time_is_accepted(self):
+        for recipe in RGB_RECIPES:
+            with self.subTest(recipe=recipe):
+                result = self.invoke(recipe, RGB_ASSET_ID='rgb:test-bfa-asset',
+                                     SOURCE_DATE_EPOCH=COMMIT_TIME)
+                self.assertEqual(result.returncode, 42, result.stderr)
+                self.assertEqual(self.captured_build_args(), self.base_args(recipe))
 
     def test_rgb_recipes_reject_missing_asset_before_docker(self):
         for recipe in RGB_RECIPES:

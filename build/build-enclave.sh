@@ -15,7 +15,8 @@
 #                    (mint, burn)
 #   KMS_ALLOWED_ACCOUNT_IDS  mint only: AWS accounts of the seed KMS key; the
 #                    recipe fails the build without it
-#   SOURCE_DATE_EPOCH build timestamp (default: commit time)
+#   SOURCE_DATE_EPOCH build timestamp. In a Git checkout it is the commit
+#                    time, and another inherited value stops the build.
 #
 # Reproducible PCRs: PCR0/PCR1 depend on the nitro-cli version and its blobs
 # (kernel/init), not just our code. Pin nitro-cli to the same version the target
@@ -25,7 +26,7 @@
 # must be deterministic: both base images are digest-pinned in each enclave
 # Dockerfile, and layer timestamps are normalised via SOURCE_DATE_EPOCH
 # plus BuildKit's `rewrite-timestamp` exporter (needs `docker buildx` with a
-# container/containerd builder). SOURCE_DATE_EPOCH defaults to the commit time.
+# container/containerd builder). SOURCE_DATE_EPOCH is the commit time.
 # EIF recipes pin OS packages to a signed Debian snapshot.
 #
 # NOTE: the donor cloning secret is NOT baked into the EIF. It is delivered at
@@ -116,7 +117,20 @@ fi
 # Deterministic timestamps: SOURCE_DATE_EPOCH (commit time, stable per git_sha)
 # + `rewrite-timestamp=true` make BuildKit normalise file mtimes in the exported
 # layers, so two builds of the same commit yield the same rootfs -> same PCR0.
-SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$PROJECT_ROOT" log -1 --format=%ct 2>/dev/null || echo 1700000000)}"
+# In a Git checkout the commit time is the only accepted value. A value
+# inherited from the caller's environment, such as the 1980 timestamp that a
+# Nix shell exports, would change PCR0 and PCR2 without a change of source.
+COMMIT_TIME="$(git -C "$PROJECT_ROOT" log -1 --format=%ct 2>/dev/null || true)"
+if [ -n "$COMMIT_TIME" ]; then
+    if [ -n "${SOURCE_DATE_EPOCH:-}" ] && [ "$SOURCE_DATE_EPOCH" != "$COMMIT_TIME" ]; then
+        echo "Error: SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH differs from the commit time $COMMIT_TIME." >&2
+        echo "       The build uses the commit time. Unset SOURCE_DATE_EPOCH and re-run." >&2
+        exit 1
+    fi
+    SOURCE_DATE_EPOCH="$COMMIT_TIME"
+else
+    SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1700000000}"
+fi
 export SOURCE_DATE_EPOCH
 
 echo "Building Docker image (buildx, SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH)..."

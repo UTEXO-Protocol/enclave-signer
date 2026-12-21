@@ -166,7 +166,8 @@ enclave workspace is public, so a rebuild needs no credential.
 - the OS packages, from a signed Debian snapshot named in each recipe. APT
   checks the repository signatures; its expiry check is off, because a fixed
   snapshot stays in use after its metadata expires;
-- the build timestamps, through `SOURCE_DATE_EPOCH` (the commit time);
+- the build timestamps, through `SOURCE_DATE_EPOCH`: the commit time. In a Git
+  checkout, `build/build-enclave.sh` stops when it inherits another value;
 - the build paths, through path-prefix remapping, with `CARGO_INCREMENTAL=0`;
 - the generated proto code, which is committed;
 - Docker, Buildx, BuildKit and the host tool installers, in
