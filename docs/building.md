@@ -197,10 +197,10 @@ Limits:
 - The parent image and the dev images use live APT repositories. They are
   not measured.
 
-To reproduce a published EIF, use the values recorded with it
-(`toolchain.json`, `builder-info.json`, `metadata.json`, `IMAGE-ENV.json`): the asset id, the account list and every
-setting that differs from the recipe. Do not use the current repository
-variables.
+To reproduce a published EIF, follow [reproduce a release](reproduce-a-release.md).
+`build/reproduce-release.py` takes the measured inputs from the values recorded
+with the release (`toolchain.json`, `builder-info.json`, `metadata.json`,
+`IMAGE-ENV.json`), not from the current repository variables.
 A change of a base image, the toolchain or a measured input changes the
 measurements: build new EIFs and approve their PCRs before you update an
 attestation allowlist or a KMS policy.
@@ -264,8 +264,9 @@ python3 build/toolchain.py check build/toolchain.json
 
 A profile and a successful CI run do not prove independent reproducibility.
 Compare PCR0/PCR1/PCR2 from two fresh builders with the release before claiming
-that result. Profiles cannot be retroactively assigned to older builds whose
-actual tools were not recorded; build and publish a new source revision.
+that result ([reproduce a release](reproduce-a-release.md)). Profiles cannot
+be retroactively assigned to older builds whose actual tools were not recorded;
+build and publish a new source revision.
 
 ## Parent image
 

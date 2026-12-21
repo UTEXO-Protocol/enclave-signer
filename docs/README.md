@@ -26,6 +26,7 @@ hand.
 |----------|---------------|
 | [verify-a-signer.md](verify-a-signer.md) | How anyone checks a published attestation bundle and the on-chain signer list. |
 | [pubkey-attestation.md](pubkey-attestation.md) | What an attestation proves, the exact encodings and the `attest-verify` CLI. |
+| [reproduce-a-release.md](reproduce-a-release.md) | Rebuild the EIFs of a published release and compare their PCRs with it. |
 
 ## Run it
 

@@ -41,8 +41,8 @@ leaks after its certificate expires, it can sign a backdated document.
   the access that [building.md](building.md#requirements) describes.
 - `cast` ([Foundry](https://getfoundry.sh)), and an Arbitrum One RPC URL.
 - The trusted `PCR.json` of the release: the release artifact, or your own
-  rebuild of the EIF
-  ([expected values](pubkey-attestation.md#expected-values)).
+  rebuild of the EIF ([reproduce a release](reproduce-a-release.md),
+  [expected values](pubkey-attestation.md#expected-values)).
 - The `MultisigProxy` address. The burn image pins it as
   `EVM_PROXY_CONTRACT_ADDRESS` in `build/Dockerfile.enclave.burn`.
 
