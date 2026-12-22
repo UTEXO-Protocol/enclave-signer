@@ -73,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.deployment_environment }} # configure required reviewers for both environments
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Inputs go through env only, never into the script text.
       - name: Validate git_sha

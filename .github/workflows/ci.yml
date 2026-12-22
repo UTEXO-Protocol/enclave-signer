@@ -48,7 +48,7 @@ jobs:
   light:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up the Rust build
         uses: ./.github/actions/setup
         with:
@@ -118,7 +118,7 @@ jobs:
   parent:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up the Rust build
         uses: ./.github/actions/setup
         with:
@@ -193,7 +193,7 @@ jobs:
     env:
       ENCLAVE: -p utexo-bridge-enclave --no-default-features
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up the Rust build
         uses: ./.github/actions/setup
         with:
@@ -298,7 +298,7 @@ jobs:
       ENCLAVE: -p utexo-bridge-enclave --no-default-features
       TEST_FEATURES: burn-signer,mock-attestation,allow-seed-import
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up the Rust build
         uses: ./.github/actions/setup
         with:
