@@ -151,7 +151,7 @@ fn queued_request_after_deadline_does_not_connect() {
     rt.block_on(async {
         let (release, wait) = std::sync::mpsc::channel::<()>();
         let blocker = tokio::task::spawn_blocking(move || wait.recv());
-        let err = send_within(target, health(), Duration::from_millis(50), None)
+        let err = send_within(target, health(), Duration::from_millis(50), None, None)
             .await
             .unwrap_err();
         assert_eq!(err.code(), Code::DeadlineExceeded);

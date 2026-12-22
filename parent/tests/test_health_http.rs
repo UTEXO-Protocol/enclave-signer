@@ -13,6 +13,8 @@ use utexo_bridge_parent::enclave_proto::{
     HealthResponse,
 };
 use utexo_bridge_parent::framing;
+use utexo_bridge_parent::grpc_proto::parent_service_server::ParentService;
+use utexo_bridge_parent::grpc_proto::HealthRequest;
 use utexo_bridge_parent::grpc_server::{EnclaveTarget, ParentAdapterService};
 use utexo_bridge_parent::header_sync::{SyncState, SyncStatus};
 use utexo_bridge_parent::health;
@@ -208,4 +210,100 @@ async fn header_sync_is_reported_and_code_follows_ready() {
     let (status, body) = get(port, "/health");
     assert_eq!(status, 503);
     assert!(body.contains(expected), "body: {body}");
+}
+
+/// The gRPC `Health` of a parent whose enclave gives `reply`.
+async fn grpc_health(
+    reply: Option<enclave_response::Response>,
+    sync: Option<SyncStatus>,
+) -> utexo_bridge_parent::grpc_proto::HealthResponse {
+    let port = start_mock_enclave(reply);
+    grpc_health_at(port, sync).await
+}
+
+async fn grpc_health_at(
+    enclave_port: u16,
+    sync: Option<SyncStatus>,
+) -> utexo_bridge_parent::grpc_proto::HealthResponse {
+    let mut service =
+        ParentAdapterService::new(EnclaveTarget::Tcp(format!("127.0.0.1:{enclave_port}")));
+    if let Some(sync) = sync {
+        let (tx, rx) = tokio::sync::watch::channel(sync);
+        std::mem::forget(tx);
+        service = service.with_sync_status(rx);
+    }
+    service
+        .health(tonic::Request::new(HealthRequest {}))
+        .await
+        .expect("Health answers not ready, never an error status")
+        .into_inner()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grpc_health_reports_a_ready_enclave_and_the_sync_state() {
+    let synced = SyncStatus {
+        state: SyncState::Synced,
+        ..Default::default()
+    };
+    let h = grpc_health(
+        Some(enclave_response::Response::Health(ready_response(true))),
+        Some(synced),
+    )
+    .await;
+
+    assert!(h.ready);
+    assert_eq!(h.reason, "");
+    assert_eq!(h.phase, "active");
+    assert_eq!(h.spv_tip_age_secs, 30);
+    assert_eq!(h.header_sync, "synced");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grpc_health_names_what_the_enclave_misses() {
+    let mut no_key = ready_response(true);
+    no_key.ready = false;
+    no_key.key_loaded = false;
+    no_key.phase = "initial".into();
+    let h = grpc_health(Some(enclave_response::Response::Health(no_key)), None).await;
+
+    assert!(!h.ready);
+    assert_eq!(
+        h.reason,
+        "enclave not ready: key not loaded (phase initial)"
+    );
+    assert!(h.endpoints_set);
+    assert_eq!(h.header_sync, "off", "no sync runs without a status");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grpc_health_is_not_ready_when_the_enclave_is_down_or_refuses() {
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_port = dead.local_addr().unwrap().port();
+    drop(dead);
+    let down = grpc_health_at(dead_port, None).await;
+    assert!(!down.ready);
+    assert!(
+        down.reason.starts_with("enclave request failed"),
+        "{down:?}"
+    );
+    assert!(!down.key_loaded);
+
+    let refused = grpc_health(
+        Some(enclave_response::Response::Error(ErrorResponse {
+            code: 3,
+            message: "key not initialized".into(),
+        })),
+        None,
+    )
+    .await;
+    assert!(!refused.ready);
+    assert_eq!(
+        refused.reason,
+        "enclave error (code 3): key not initialized"
+    );
+
+    // An enclave without Health sends an empty reply.
+    let old = grpc_health(None, None).await;
+    assert!(!old.ready);
+    assert!(!old.reason.is_empty());
 }

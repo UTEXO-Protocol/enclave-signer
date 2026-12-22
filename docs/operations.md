@@ -400,7 +400,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5001/health
   `SPV_MIN_CONFIRMATIONS` headers above the checkpoint. A mint signer does
   not.
 - `503`: the enclave is not ready, cannot be reached, or did not answer
-  within the probe timeout.
+  within the probe timeout (5 s). While other requests still occupy the
+  enclave, an unanswered probe gives the enclave's last answer instead: the
+  enclave queues the probe behind the signs it runs.
 
 A `200` does not prove that a signing request will succeed. The probe does
 not contact the EVM RPC.
@@ -426,6 +428,13 @@ other hosts. The deploy script gives the three parents the health ports
 CLI=$(sed -n 's/^CLI=//p' /etc/utexo/enclave-16.env)
 sudo utexo-run "$CLI" --addr vsock://16:5000 health
 ```
+
+Hosts that reach the parent over gRPC, such as the listener, call
+`ParentService.Health`. It runs the same probe and answers `ready`, a
+`reason` when not ready, the enclave fields and the `header_sync` state. A
+parent that is not ready answers normally with `ready: false`. An error
+status means the call did not reach the probe: a transport or ACL failure, an
+overloaded parent shedding the call, or the request timeout.
 
 ## Lost `SetEndpoints` reply
 

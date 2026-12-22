@@ -132,7 +132,14 @@ async fn mtls_roles_rate_budget_and_revocation() {
             c.attested_public_key(AttestedPublicKeyRequest { nonce: vec![1; 32] })
                 .await,
         );
-        assert_eq!(calls.load(Ordering::SeqCst), before + 3);
+        let health = c
+            .health(HealthRequest::default())
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(!health.ready);
+        assert!(health.reason.contains("counting enclave"), "{health:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), before + 4);
         assert_eq!(
             c.initialize(InitializeRequest::default())
                 .await

@@ -1,5 +1,6 @@
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use socket2::{Domain, SockAddr, Socket, Type};
@@ -43,8 +44,8 @@ use crate::grpc_proto::parent_service_server::ParentService;
 use crate::grpc_proto::{
     self, sign_request, source_proof, AttestedPublicKeyRequest, AttestedPublicKeyResponse,
     CloneRequest, CloneResponse, GetLastSavedBlockRequest, GetLastSavedBlockResponse,
-    InitializeRequest, InitializeResponse, SourceProof, SubmitHeadersRequest,
-    SubmitHeadersResponse,
+    HealthRequest, HealthResponse, InitializeRequest, InitializeResponse, SourceProof,
+    SubmitHeadersRequest, SubmitHeadersResponse,
 };
 use crate::signer::{
     DataType, PublicKeyRequest, PublicKeyResponse, SignRequest as CommonSignRequest,
@@ -95,13 +96,15 @@ async fn send_within(
     req: EnclaveRequest,
     timeout: Duration,
     lead: Option<Lead>,
+    work: Option<WorkGuard>,
 ) -> Result<EnclaveResponse, Status> {
     let deadline = Instant::now() + timeout;
-    // The worker owns the Sign permit until it ends. The deadline below only
-    // stops the wait, not the worker.
+    // The worker owns the Sign permit and the work count until it ends. The
+    // deadline below only stops the wait, not the worker.
     let permit = crate::request_shape::current_sign_permit();
     let worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let _work = work;
         exchange(&target, &req, deadline, lead)
     });
     match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), worker).await {
@@ -232,6 +235,31 @@ impl Write for DeadlineStream {
     }
 }
 
+/// Counts the enclave requests whose worker still runs, Health probes aside,
+/// so a Health that times out can tell a busy enclave from a dead one.
+#[derive(Clone, Debug, Default)]
+struct EnclaveWork(Arc<AtomicUsize>);
+
+impl EnclaveWork {
+    fn begin(&self) -> WorkGuard {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        WorkGuard(Arc::clone(&self.0))
+    }
+
+    fn busy(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+/// One counted enclave request; dropped when its worker ends.
+struct WorkGuard(Arc<AtomicUsize>);
+
+impl Drop for WorkGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// gRPC server. It translates `ParentService` RPCs from the federated signer
 /// node into enclave wire requests over TCP or vsock.
 #[derive(Clone)]
@@ -245,6 +273,11 @@ pub struct ParentAdapterService {
     limits: std::sync::Arc<std::sync::RwLock<Option<enclave_proto::Limits>>>,
     /// `GRPC_REQUEST_TIMEOUT_SECS`, when the server has one.
     request_timeout: Option<Duration>,
+    /// The header sync state `Health` reports; `None` where no sync runs.
+    sync: Option<tokio::sync::watch::Receiver<crate::header_sync::SyncStatus>>,
+    work: EnclaveWork,
+    /// The enclave's last Health answer, reused while it is busy with other requests.
+    last_health: Arc<Mutex<Option<enclave_proto::HealthResponse>>>,
 }
 
 impl ParentAdapterService {
@@ -270,12 +303,24 @@ impl ParentAdapterService {
             deadline_secs: std::sync::Arc::new(AtomicU64::new(IMAGE_DEADLINE_SECS)),
             limits: Default::default(),
             request_timeout: None,
+            sync: None,
+            work: EnclaveWork::default(),
+            last_health: Default::default(),
         }
     }
 
     /// Sets the request timeout to check against the wait for the enclave.
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
+        self
+    }
+
+    /// Sets the header sync state that `Health` reports.
+    pub fn with_sync_status(
+        mut self,
+        sync: tokio::sync::watch::Receiver<crate::header_sync::SyncStatus>,
+    ) -> Self {
+        self.sync = Some(sync);
         self
     }
 
@@ -367,7 +412,32 @@ impl ParentAdapterService {
         &self,
         req: EnclaveRequest,
     ) -> Result<EnclaveResponse, Status> {
-        send_within(self.target.clone(), req, self.enclave_wait(), None).await
+        let work = Some(self.work.begin());
+        send_within(self.target.clone(), req, self.enclave_wait(), None, work).await
+    }
+
+    /// Like [`Self::send_to_enclave`], but not counted as enclave work: for the Health probe.
+    pub(crate) async fn probe_enclave(
+        &self,
+        req: EnclaveRequest,
+    ) -> Result<EnclaveResponse, Status> {
+        send_within(self.target.clone(), req, self.enclave_wait(), None, None).await
+    }
+
+    /// Keeps the enclave's Health answer for [`Self::health_while_busy`].
+    pub(crate) fn remember_health(&self, health: &enclave_proto::HealthResponse) {
+        *self.last_health.lock().unwrap_or_else(|p| p.into_inner()) = Some(health.clone());
+    }
+
+    /// The last Health answer while other requests still occupy the enclave; `None` when idle.
+    pub(crate) fn health_while_busy(&self) -> Option<enclave_proto::HealthResponse> {
+        if !self.work.busy() {
+            return None;
+        }
+        self.last_health
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// Like [`Self::send_to_enclave`], and a signed-PSBT reply completes `lead`.
@@ -376,7 +446,8 @@ impl ParentAdapterService {
         req: EnclaveRequest,
         lead: Option<Lead>,
     ) -> Result<EnclaveResponse, Status> {
-        send_within(self.target.clone(), req, self.enclave_wait(), lead).await
+        let work = Some(self.work.begin());
+        send_within(self.target.clone(), req, self.enclave_wait(), lead, work).await
     }
 
     /// Unwrap an enclave error response into a gRPC Status.
@@ -989,6 +1060,22 @@ impl ParentService for ParentAdapterService {
                 other
             ))),
         }
+    }
+
+    /// Whether this parent and its enclave can sign now, with the reason when
+    /// not. "Not ready" is an answer, not an error status.
+    async fn health(
+        &self,
+        _request: Request<HealthRequest>,
+    ) -> Result<Response<HealthResponse>, Status> {
+        let sync = match &self.sync {
+            Some(rx) => rx.borrow().clone(),
+            None => crate::header_sync::SyncStatus {
+                state: crate::header_sync::SyncState::Off,
+                ..Default::default()
+            },
+        };
+        Ok(Response::new(crate::health::report(self, &sync).await))
     }
 
     /// Read the tip of the enclave SPV header chain. A build without a signer

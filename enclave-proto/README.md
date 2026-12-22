@@ -33,8 +33,8 @@ disagree, or if the commit recorded below drifts from the `rev` that
 | | |
 |---|---|
 | Upstream | https://github.com/UTEXO-Protocol/federated-signer-proto |
-| Commit | `e55c5ba79b4524063d0cc91f2421c9a35c8a7525` |
-| Commit date | 2026-12-09T08:38:22Z |
+| Commit | `330ea019c7921d7c5728717b7e4660403a7c8c9d` |
+| Commit date | 2026-12-21T08:37:07Z |
 
 This is the commit `parent/Cargo.toml` pins as a git dependency, so both
 crates compile against one schema version. Keep them in lockstep.
@@ -48,7 +48,7 @@ crates compile against one schema version. Keep them in lockstep.
 Verify against upstream (needs read access to the private repo):
 
 ```bash
-REV=e55c5ba79b4524063d0cc91f2421c9a35c8a7525
+REV=330ea019c7921d7c5728717b7e4660403a7c8c9d
 git clone https://github.com/UTEXO-Protocol/federated-signer-proto /tmp/fsp
 git -C /tmp/fsp checkout "$REV"
 diff /tmp/fsp/rust-gen/src/enclave/enclave.rs enclave-proto/src/enclave.rs

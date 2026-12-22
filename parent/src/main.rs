@@ -122,6 +122,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (header_sync, sync_status) =
         HeaderSync::new(service.clone(), header_source, header_interval);
     tokio::spawn(header_sync.run());
+    let service = service.with_sync_status(sync_status.clone());
 
     let broker = utexo_bridge_parent::seed_persistence::start(&cfg).await?;
 

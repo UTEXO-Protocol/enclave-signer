@@ -36,7 +36,7 @@ refuses that feature at compile time.
 
 | Role | RPCs |
 | --- | --- |
-| every role | `PublicKey`, `AttestedPublicKey`, `GetLastSavedBlock` |
+| every role | `PublicKey`, `AttestedPublicKey`, `GetLastSavedBlock`, `Health` |
 | `listener` | the above, and `Sign` |
 | `clone-operator` | the above, and `Clone` |
 | `observer` | the above only |
