@@ -76,8 +76,7 @@ building a release.
 Selectors are the on-chain `fundsOutCall` and `lzFundsOutCall` methods, not
 internal enclave wire selectors. Verify them against the deployed Multisig ABI
 before publishing. The selector variable is required only for Burn.
-`KMS_ALLOWED_ACCOUNT_IDS` and the dependency secrets described above are also
-required for the appropriate role.
+Mint also requires `KMS_ALLOWED_ACCOUNT_IDS`.
 
 `stage-mainnet.sh` fixes these measured settings:
 
