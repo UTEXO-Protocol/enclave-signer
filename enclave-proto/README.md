@@ -5,7 +5,7 @@ requires no credentials or private dependencies.
 
 This is a *slice*, not a copy: only the `enclave` protobuf package is here.
 The bridge / node / orchestrator / parent / signer packages are not vendored —
-`parent/` consumes the full crate from upstream, over SSH.
+`parent/` consumes the full crate from upstream, over HTTPS.
 
 ## `enclave.proto` is NOT compiled
 
@@ -45,7 +45,7 @@ crates compile against one schema version. Keep them in lockstep.
 | `proto/enclave.proto` | `proto/enclave/enclave.proto` | verbatim, source of truth |
 | `src/lib.rs` | — | local shim (`include!`) in place of upstream's `mod.rs` |
 
-Verify against upstream (needs read access to the private repo):
+Verify against upstream:
 
 ```bash
 REV=330ea019c7921d7c5728717b7e4660403a7c8c9d

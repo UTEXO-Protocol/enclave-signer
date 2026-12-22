@@ -82,8 +82,7 @@ See the [component diagram](docs/diagrams/01-components.md) and the
 
 ### Build
 
-The build needs the Rust version of `rust-toolchain.toml`. The parent workspace
-also needs read access to a private repository
+The build needs the Rust version of `rust-toolchain.toml`
 ([`docs/building.md`](docs/building.md#requirements)).
 
 ```bash

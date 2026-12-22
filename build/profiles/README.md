@@ -55,8 +55,7 @@ release. Supply the approved values through `cli set-endpoints` after launch,
 keeping each provider's API-key path in a restricted `EVM_RPC_PATH_FILE`.
 Rotating that file requires a new launch, not a new image.
 
-Provide the `FEDERATED_SIGNER_PROTO_DEPLOY_KEY` secret: the workflow builds the
-host binaries with it. Keep credentials out of build arguments.
+Keep credentials out of build arguments.
 
 ## Mainnet release inputs
 

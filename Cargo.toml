@@ -2,9 +2,9 @@
 # verifier it shares with the parent.
 #
 # `parent/` is a separate workspace. Cargo resolves every git source of a
-# workspace, also for a `-p` build. As a member, the private parent proto dep
-# needs credentials for every enclave build, which defeats the vendored
-# `enclave-proto/`. Keep `parent` out of `members`.
+# workspace, also for a `-p` build. As a member, the parent makes every enclave
+# build fetch the full proto crate, which defeats the vendored `enclave-proto/`.
+# Keep `parent` out of `members`.
 [workspace]
 members = [
     "attestation-verify",

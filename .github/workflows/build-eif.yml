@@ -13,7 +13,6 @@ name: "Build EIF"
 # travel with each role's artifacts. Publication does not rebuild them.
 #
 # Stage/default repo config (Settings -> Secrets and variables -> Actions):
-#   secrets.FEDERATED_SIGNER_PROTO_DEPLOY_KEY  parent proto access
 #   secrets.AWS_OIDC_ROLE_ARN                  IAM role to assume via OIDC for S3 upload
 #                                              (if unset, the S3 step is skipped and
 #                                               artifacts are only attached to the run)
@@ -102,12 +101,6 @@ jobs:
             *) echo 'Unknown build profile' >&2; exit 1 ;;
           esac
 
-      - name: Prepare private dependency keys
-        env:
-          PRIVATE_DEPS_DIR: ${{ runner.temp }}/private-deps
-          FEDERATED_SIGNER_PROTO_DEPLOY_KEY: ${{ secrets.FEDERATED_SIGNER_PROTO_DEPLOY_KEY }}
-        run: sh build/prepare-private-deps.sh
-
       - name: Install pinned builder
         run: python3 build/prepare-ci-builder.py build/toolchain.json
 
@@ -132,13 +125,11 @@ jobs:
       # do not depend on the host glibc version. Published next to the EIF under
       # the same git_sha so a host pulls a matching {EIF, parent, cli} set.
       - name: Build host binaries (parent + cli, static musl)
-        env:
-          PRIVATE_DEPS_DIR: ${{ runner.temp }}/private-deps
         run: |
           set -euxo pipefail
           # `parent/` is its own workspace (see the root Cargo.toml comment),
           # so build from inside it rather than with `-p` from the repo root.
-          sh build/with-private-deps.sh parent cargo build --release --locked --manifest-path parent/Cargo.toml \
+          cargo build --release --locked --manifest-path parent/Cargo.toml \
             --features vsock --target x86_64-unknown-linux-musl
           BIN=parent/target/x86_64-unknown-linux-musl/release
           cp "$BIN/utexo-bridge-parent" "$BIN/utexo-bridge-parent-cli" artifacts/
@@ -220,7 +211,3 @@ jobs:
           DEST="s3://${BUCKET}/eif/${{ github.sha }}/${{ env.BUILD_PROFILE != 'default' && format('{0}/', env.BUILD_PROFILE) || '' }}${{ matrix.s3_subpath }}"
           aws s3 cp artifacts/ "$DEST" --recursive
           echo "Published to $DEST"
-
-      - name: Remove private dependency keys
-        if: always()
-        run: rm -rf "${{ runner.temp }}/private-deps"
