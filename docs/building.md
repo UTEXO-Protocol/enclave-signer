@@ -166,7 +166,8 @@ enclave workspace is public, so a rebuild needs no credential.
 - the OS packages, from a signed Debian snapshot named in each recipe. APT
   checks the repository signatures; its expiry check is off, because a fixed
   snapshot stays in use after its metadata expires;
-- the build timestamps, through `SOURCE_DATE_EPOCH` (the commit time);
+- the build timestamps, through `SOURCE_DATE_EPOCH`: the commit time. In a Git
+  checkout, `build/build-enclave.sh` stops when it inherits another value;
 - the build paths, through path-prefix remapping, with `CARGO_INCREMENTAL=0`;
 - the generated proto code, which is committed;
 - Docker, Buildx, BuildKit and the host tool installers, in
@@ -196,10 +197,10 @@ Limits:
 - The parent image and the dev images use live APT repositories. They are
   not measured.
 
-To reproduce a published EIF, use the values recorded with it
-(`toolchain.json`, `builder-info.json`, `metadata.json`, `IMAGE-ENV.json`): the asset id, the account list and every
-setting that differs from the recipe. Do not use the current repository
-variables.
+To reproduce a published EIF, follow [reproduce a release](reproduce-a-release.md).
+`build/reproduce-release.py` takes the measured inputs from the values recorded
+with the release (`toolchain.json`, `builder-info.json`, `metadata.json`,
+`IMAGE-ENV.json`), not from the current repository variables.
 A change of a base image, the toolchain or a measured input changes the
 measurements: build new EIFs and approve their PCRs before you update an
 attestation allowlist or a KMS policy.
@@ -263,8 +264,9 @@ python3 build/toolchain.py check build/toolchain.json
 
 A profile and a successful CI run do not prove independent reproducibility.
 Compare PCR0/PCR1/PCR2 from two fresh builders with the release before claiming
-that result. Profiles cannot be retroactively assigned to older builds whose
-actual tools were not recorded; build and publish a new source revision.
+that result ([reproduce a release](reproduce-a-release.md)). Profiles cannot
+be retroactively assigned to older builds whose actual tools were not recorded;
+build and publish a new source revision.
 
 ## Parent image
 

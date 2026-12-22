@@ -123,7 +123,8 @@ the title. Share the exact approved tag URL with cosigners; GitHub's
 `releases/latest` URL is not a Stage channel. Publishing an older build for
 rollback does not automatically make it the current approved deployment.
 
-Publication does not prove that two independent builders reproduce the PCRs.
+Publication does not prove that two independent builders reproduce the PCRs;
+see [reproduce a release](reproduce-a-release.md).
 Publication is an operator's release approval, not evidence that Stage is
 running that image. The profile's validation assumptions are recorded in the
 source commit's `build/profiles/README.md`. A private repository's releases

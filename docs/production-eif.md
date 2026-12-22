@@ -106,5 +106,6 @@ activation steps. A published release alone is not proof of bridge readiness.
 The release includes role archives, standalone PCR files, `release-manifest.json`,
 `SHA256SUMS`, and the approved `toolchain.json`. The notes show the asset ID,
 source revision and measurements. Publication does not prove a live deployment
-or independently reproduced PCRs. See [operations](operations.md),
+or independently reproduced PCRs ([reproduce a release](reproduce-a-release.md)).
+See [operations](operations.md),
 [Mint custody](mint-release.md) and [identity verification](verify-a-signer.md).
