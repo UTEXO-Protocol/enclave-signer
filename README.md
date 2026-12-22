@@ -82,12 +82,11 @@ See the [component diagram](docs/diagrams/01-components.md) and the
 
 ### Build
 
-The build needs the Rust version of `rust-toolchain.toml`. The parent workspace
-also needs read access to a private repository
+The build needs the Rust version of `rust-toolchain.toml`
 ([`docs/building.md`](docs/building.md#requirements)).
 
 ```bash
-git clone git@github.com:UTEXO-Protocol/enclave-signer
+git clone https://github.com/UTEXO-Protocol/enclave-signer.git
 cd enclave-signer
 cargo build                                   # enclave workspace
 cargo build --manifest-path parent/Cargo.toml # parent workspace

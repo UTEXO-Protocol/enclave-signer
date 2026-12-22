@@ -8,14 +8,9 @@ image measurements reproducible. Launching an image is in
 
 - **Rust.** The exact version in `rust-toolchain.toml`. The patch version
   matters: another compiler gives another PCR0.
-- **Access to the private repository, for the parent only.**
-  - The enclave workspace needs no credential. rgb-lib and the RGB protocol
-    crates come from crates.io, at the versions in `Cargo.lock`.
-  - The parent needs `federated-signer-proto`, through the
-    `github-federated-signer` SSH alias (deploy key `federated_key`).
-  - CI wires it in `.github/workflows/ci.yml` (secret
-    `FEDERATED_SIGNER_PROTO_DEPLOY_KEY`). `build/with-private-deps.sh` runs
-    cargo with that access and keeps the credential out of the build layers.
+- **No credential.** Every source of both workspaces is public. rgb-lib and the
+  RGB protocol crates come from crates.io. The parent also gets
+  `federated-signer-proto` from GitHub over HTTPS, with the system `git`.
 - **Docker with Buildx, `nitro-cli` and `jq`** for an EIF. Any x86_64 Linux
   host with Docker can build an EIF and read its PCRs. Nitro hardware is
   needed only to run it.
@@ -26,7 +21,7 @@ The root workspace has the enclave, the vendored enclave protocol and the
 attestation verifier. `parent/` is a separate workspace with its own
 `Cargo.lock`. Cargo fetches every git source of a workspace before it knows
 which crates a build compiles. Keeping the parent out of the root workspace
-keeps its private proto dependency out of the enclave's dependency graph.
+keeps its proto dependency out of the enclave's dependency graph.
 Build the parent with `--manifest-path parent/Cargo.toml`, never with `-p`.
 
 ```bash
@@ -271,13 +266,10 @@ build and publish a new source revision.
 ## Parent image
 
 ```bash
-docker build --secret id=federated_key,src=<absolute-path> \
-  -f build/Dockerfile.parent -t utexo-bridge-parent .
+docker build -f build/Dockerfile.parent -t utexo-bridge-parent .
 ```
 
-`make build_parent*` passes `DOCKER_AUTH_ARGS` to `docker build`: set it to
-the `--secret` argument above. `make build_enclave*` takes no secret. The
-`insecure-dev` parent feature (plaintext gRPC with no client check) is for
+The `insecure-dev` parent feature (plaintext gRPC with no client check) is for
 dev images only (`make build_parent_dev`); a release build with it does not
 compile. The `test-utils` parent feature compiles
 `ParentAdapterService::with_enclave_deadline_secs` for the tests of the

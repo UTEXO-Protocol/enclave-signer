@@ -452,10 +452,10 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
   as `RUST_LOG`, must not change the image.
 - Keep build credentials in temporary secret mounts or scoped credential
   helpers. Do not place them in URLs, build arguments, layers or artifacts.
-  Keep parent-only private dependencies out of enclave resolution.
+  Keep parent-only dependencies out of enclave resolution.
 - Public reproducibility needs accessible source and recorded non-secret build
-  inputs. Do not claim a build is public or credential-free while required
-  dependencies remain private. Report that limitation.
+  inputs. Do not claim a build is public or credential-free if a required
+  dependency is private. Report that limitation.
 - Keep infrastructure identifiers such as account IDs, bucket names and instance
   IDs out of this public repository. Read them from repository variables or
   secrets, or from the environment outside CI, and use placeholders in examples.

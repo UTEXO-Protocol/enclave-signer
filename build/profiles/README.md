@@ -55,8 +55,7 @@ release. Supply the approved values through `cli set-endpoints` after launch,
 keeping each provider's API-key path in a restricted `EVM_RPC_PATH_FILE`.
 Rotating that file requires a new launch, not a new image.
 
-Provide the `FEDERATED_SIGNER_PROTO_DEPLOY_KEY` secret: the workflow builds the
-host binaries with it. Keep credentials out of build arguments.
+Keep credentials out of build arguments.
 
 ## Mainnet release inputs
 
@@ -77,8 +76,7 @@ building a release.
 Selectors are the on-chain `fundsOutCall` and `lzFundsOutCall` methods, not
 internal enclave wire selectors. Verify them against the deployed Multisig ABI
 before publishing. The selector variable is required only for Burn.
-`KMS_ALLOWED_ACCOUNT_IDS` and the dependency secrets described above are also
-required for the appropriate role.
+Mint also requires `KMS_ALLOWED_ACCOUNT_IDS`.
 
 `stage-mainnet.sh` fixes these measured settings:
 

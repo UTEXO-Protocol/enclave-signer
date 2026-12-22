@@ -16,9 +16,9 @@
 //!      one-sided re-sync, where the parent moves to a new schema and the
 //!      enclave keeps compiling against the old one.
 //!
-//! Neither can verify the vendored bytes against the private upstream - that
-//! needs credentials this build deliberately does not have. `README.md` documents
-//! the manual procedure for anyone who does have them.
+//! Neither can verify the vendored bytes against the upstream - that needs the
+//! network, which a test must not use. `README.md` documents the manual
+//! procedure.
 
 use std::path::{Path, PathBuf};
 

@@ -1,5 +1,5 @@
 # Sourced by build-enclave.sh with BUILD_PROFILE=stage-signet.
-# Public configuration only. Dependency credentials remain BuildKit secrets.
+# Public configuration only.
 case "$DOCKERFILE" in
     Dockerfile.enclave.mint) ENCLAVE_FEATURES=vsock,kms-recipient,mint-signer ;;
     Dockerfile.enclave.burn) ENCLAVE_FEATURES=vsock,nsm-attestation,burn-signer ;;
