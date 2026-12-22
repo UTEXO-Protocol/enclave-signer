@@ -33,8 +33,9 @@ results from independent builders on different hosts
 
 ## Requirements
 
-- **Linux x86_64.** `nitro-cli` runs only on Linux. Do not build under
-  emulation.
+- **Linux x86_64.** `nitro-cli` runs only on Linux. On another host, such as a
+  Mac, the script does the build in a container; see
+  [Mac and other hosts](#mac-and-other-hosts).
 - **Docker** with the Buildx plugin, usable by your user. The release's
   `toolchain.json` names the Docker and Buildx versions of the release builder.
   Another version can give the same PCRs; record yours with the result. The
@@ -56,6 +57,24 @@ results from independent builders on different hosts
 
 The script needs no root access: `nitro-cli` writes its logs and artifacts in
 the work directory.
+
+### Mac and other hosts
+
+On a host other than Linux x86_64, the script needs only Docker, able to run
+`linux/amd64` containers, and Python 3. It builds the image
+`utexo-reproduce-host` from [`build/Dockerfile.reproduce`](../build/Dockerfile.reproduce),
+with the Docker, Buildx and Rust versions of your checkout's
+`build/toolchain.json`, and runs itself in a container of that image. The
+command and the checks are the same.
+
+- The container is privileged: it runs its own Docker daemon, which builds the
+  enclave images for x86_64.
+- On an ARM host the whole build runs under emulation, so it is slower. The
+  comparison is as strict: a PCR that matches is the hash of the same image.
+  A mismatch under emulation does not show that the release is wrong; repeat
+  the build on a Linux x86_64 host.
+- `container_on` in `reproduce-result.json` names the real host. Report it with
+  the result.
 
 ### Nix hosts
 
@@ -89,7 +108,8 @@ clones.
 
 ## What the script does
 
-1. Checks the host: Linux x86_64 and the tools above.
+1. Checks the host: Linux x86_64 and the tools above. On another host, starts
+   the container and does the next steps in it.
 2. Downloads `SHA256SUMS`, `release-manifest.json`, `toolchain.json` and the
    archive of each role from the GitHub release of `UTEXO-Protocol/enclave-signer`.
    Checks each download against `SHA256SUMS`, `toolchain.json` against the
@@ -157,3 +177,11 @@ their result to the same issue.
 The script leaves the images `utexo-bridge-enclave-<role>:<release-tag>`, the
 Buildx builder `reproduce-<digest prefix>` and the work directory. Remove the
 builder with `docker buildx rm <builder>`.
+
+On a Mac or another host that uses the container, the script leaves the image
+`utexo-reproduce-host` and two volumes with the build and its Docker data:
+
+```sh
+docker volume rm reproduce-<release-tag>-docker reproduce-<release-tag>-work
+docker image rm utexo-reproduce-host
+```

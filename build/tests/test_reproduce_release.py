@@ -242,5 +242,73 @@ class CompareTests(unittest.TestCase):
                 self.assertIn(expected, out)
 
 
+class ContainerTests(unittest.TestCase):
+    def reproduce(self, work, returncode, tag=TAG):
+        with mock.patch.object(reproduce.platform, 'system', return_value='Darwin'), \
+                mock.patch.object(reproduce.platform, 'machine', return_value='arm64'), \
+                mock.patch.object(reproduce.shutil, 'which', return_value='/usr/bin/docker'), \
+                mock.patch.object(reproduce.subprocess, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
+            run.return_value.returncode = returncode
+            matched = reproduce.reproduce_in_container(tag, work)
+        return matched, [call.args[0] for call in run.call_args_list]
+
+    def test_only_linux_x86_64_builds_without_the_container(self):
+        for system, machine, native in (('Linux', 'x86_64', True), ('Linux', 'aarch64', False),
+                                        ('Darwin', 'arm64', False), ('Darwin', 'x86_64', False)):
+            with self.subTest(system=system, machine=machine), \
+                    mock.patch.object(reproduce.platform, 'system', return_value=system), \
+                    mock.patch.object(reproduce.platform, 'machine', return_value=machine):
+                self.assertEqual(reproduce.is_native_host(), native)
+
+    def test_container_is_x86_64_and_names_the_real_host(self):
+        with tempfile.TemporaryDirectory() as temp:
+            matched, (build, run) = self.reproduce(temp, 0)
+        self.assertTrue(matched)
+        for command in (build, run):
+            self.assertEqual(command[command.index('--platform') + 1], 'linux/amd64')
+        self.assertIn('REPRODUCE_CONTAINER_HOST=Darwin arm64', run)
+        self.assertEqual(run[-1], TAG)
+
+    def test_mismatch_in_the_container_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertFalse(self.reproduce(temp, 1)[0])
+
+    def test_result_of_an_earlier_run_is_removed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result = Path(temp) / 'reproduce-result.json'
+            result.write_text('{"match": true}')
+            self.reproduce(temp, 1)
+            self.assertFalse(result.exists())
+
+    def test_stopped_build_leaves_no_result_of_an_earlier_run(self):
+        # The container keeps its work directory between runs and copies the result from it.
+        with tempfile.TemporaryDirectory() as temp:
+            result = Path(temp) / 'reproduce-result.json'
+            result.write_text('{"match": true}')
+            with mock.patch.object(reproduce, 'check_host', side_effect=reproduce.Refused('stopped')), \
+                    self.assertRaises(reproduce.Refused):
+                reproduce.main(TAG, temp)
+            self.assertFalse(result.exists())
+
+    def test_invalid_tag_does_not_reach_docker(self):
+        with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(reproduce.Refused, 'invalid release tag'):
+            self.reproduce(temp, 0, tag='v1:/etc')
+
+    def test_recipe_takes_each_tool_from_the_toolchain_profile(self):
+        recipe = (ROOT / 'build/Dockerfile.reproduce').read_text()
+        declared = {name for line in re.findall(r'^ARG (.+)$', recipe, re.M) for name in line.split()}
+        self.assertEqual(declared, {name.upper() for name in reproduce.CONTAINER_TOOLS})
+        with tempfile.TemporaryDirectory() as temp:
+            _, (build, _) = self.reproduce(temp, 0)
+        toolchain = json.loads((ROOT / 'build/toolchain.json').read_text())
+        for name in reproduce.CONTAINER_TOOLS:
+            self.assertIn(f'{name.upper()}={toolchain[name]}', build)
+
+    def test_result_records_the_host_of_the_container(self):
+        with mock.patch.object(reproduce, 'output', return_value='1'), \
+                mock.patch.dict('os.environ', {'REPRODUCE_CONTAINER_HOST': 'Darwin arm64'}):
+            self.assertEqual(reproduce.host_facts()['container_on'], 'Darwin arm64')
+
+
 if __name__ == '__main__':
     unittest.main()

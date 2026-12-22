@@ -109,6 +109,11 @@ print(os.environ['GIT_CONFIG_GLOBAL'])
         for path in (ROOT / 'build').glob('Dockerfile*'):
             with self.subTest(dockerfile=path.name):
                 data = path.read_text()
+                if path.name == 'Dockerfile.reproduce':
+                    # Build tools only: no source enters the image, so it needs no key.
+                    for word in ('COPY', 'ADD ', 'cargo build', '--mount=type=secret', 'with-private-deps.sh'):
+                        self.assertNotIn(word, data)
+                    continue
                 self.assertIn('git ca-certificates', data.split('COPY . /build/')[0])
                 if path.name == 'Dockerfile.parent':
                     self.assertNotIn('RUN cargo build', data)
