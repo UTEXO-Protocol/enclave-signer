@@ -4,10 +4,6 @@ include config.mk
 # Docker's BuildKit feature.
 export DOCKER_BUILDKIT=1
 
-# The parent's private proto dependency: pass its deploy key as a BuildKit secret,
-# for example DOCKER_AUTH_ARGS='--secret id=federated_key,src=<absolute-path>'.
-DOCKER_AUTH_ARGS ?=
-
 # Pass public values through Docker's environment form, not shell interpolation.
 IMAGE_ENCLAVE_MINT_BACKUP ?= $(REGISTRY_HOST)/utexo-bridge-enclave-mint$(ENVIRONMENT):$(CURRENT_DATE_TIME)-$(LATEST_COMMIT)
 IMAGE_ENCLAVE_MINT_LATEST ?= $(REGISTRY_HOST)/utexo-bridge-enclave-mint$(ENVIRONMENT):$(IMAGE_TAG)
@@ -17,15 +13,15 @@ build_enclave_mint: export KMS_ALLOWED_ACCOUNT_IDS := $(KMS_ALLOWED_ACCOUNT_IDS)
 .PHONY: build_parent push_parent build_parent_dev push_parent_dev build_enclave_mint push_enclave_mint check_mint_config docker docker_dev help
 
 build_parent: ## Build parent adapter docker image.
-	docker build $(DOCKER_AUTH_ARGS) -f ./build/Dockerfile.parent -t $(IMAGE_PARENT_BACKUP) . && \
-	docker build $(DOCKER_AUTH_ARGS) -f ./build/Dockerfile.parent -t $(IMAGE_PARENT_LATEST) .
+	docker build -f ./build/Dockerfile.parent -t $(IMAGE_PARENT_BACKUP) . && \
+	docker build -f ./build/Dockerfile.parent -t $(IMAGE_PARENT_LATEST) .
 
 push_parent: ## Push parent adapter docker image.
 	docker push $(IMAGE_PARENT_BACKUP) && \
 	docker push $(IMAGE_PARENT_LATEST)
 
 build_parent_dev: ## Build parent dev image (debug, insecure-dev: plaintext gRPC, no mTLS). Same name, tags :dev and :<date>-<commit>-dev.
-	docker build $(DOCKER_AUTH_ARGS) -f ./build/Dockerfile.parent \
+	docker build -f ./build/Dockerfile.parent \
 		--build-arg CARGO_ARGS="--features insecure-dev" --build-arg PROFILE_DIR=debug \
 		-t $(IMAGE_PARENT_DEV_BACKUP) -t $(IMAGE_PARENT_DEV_LATEST) .
 

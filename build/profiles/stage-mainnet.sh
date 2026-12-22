@@ -1,6 +1,6 @@
 # Sourced by build-enclave.sh with BUILD_PROFILE=stage-mainnet.
 # Stage infrastructure with Bitcoin mainnet and the full Production/SPV policy.
-# Public configuration only. Dependency credentials remain BuildKit secrets.
+# Public configuration only.
 case "$DOCKERFILE" in
     Dockerfile.enclave.mint) ENCLAVE_FEATURES=vsock,kms-recipient,mint-signer ;;
     Dockerfile.enclave.burn) ENCLAVE_FEATURES=vsock,nsm-attestation,burn-signer ;;

@@ -43,8 +43,7 @@ BUILD_PROFILE=prod-mainnet DOCKERFILE=Dockerfile.enclave.burn \
   ./build/build-enclave.sh
 ```
 
-Export the approved inputs first. Host binaries still require the private proto
-repository credential; the enclave build does not. See [building](building.md).
+Export the approved inputs first. See [building](building.md).
 
 ## GitHub and AWS prerequisites
 
@@ -67,7 +66,6 @@ Environment secrets (role ARNs, not static AWS access keys):
 - `PROD_AWS_OIDC_ROLE_ARN`: build artifact upload role.
 - `PROD_EIF_RELEASE_READ_ROLE_ARN`: read-only artifact publication role.
 
-`FEDERATED_SIGNER_PROTO_DEPLOY_KEY` supplies the existing parent build dependency.
 Scope IAM OIDC trust to this repository's `production` environment and the AWS STS
 audience. GitHub environment branch restrictions are essential: the environment
 OIDC subject identifies the environment, not the source branch.

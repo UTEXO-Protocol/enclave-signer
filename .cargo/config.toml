@@ -1,8 +1,4 @@
-# Use the system `git` binary (with its credential helper / SSH agent) to fetch
-# git dependencies, rather than cargo's bundled libgit2, which does not pick up
-# an SSH agent reliably across platforms.
-#
-# The parent's private git dep needs that git's SSH setup:
-# build/with-private-deps.sh in Docker, the setup action in CI.
+# Fetch git dependencies with the system `git`, so its proxy, TLS and URL
+# settings apply.
 [net]
 git-fetch-with-cli = true

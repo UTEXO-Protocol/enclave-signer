@@ -1,17 +1,14 @@
 # syntax=docker/dockerfile:1.4
 # Parent Adapter (gRPC proxy to Enclave)
-# The private proto dependency requires the BuildKit secret federated_key (see
-# docs/building.md). The key never enters an image layer.
-# Example: docker build --secret id=federated_key,src=<absolute-path> \
-#   -f build/Dockerfile.parent .
+# Example: docker build -f build/Dockerfile.parent .
 # Dev image (debug, `insecure-dev`: plaintext gRPC, no mTLS):
 #   --build-arg CARGO_ARGS="--features insecure-dev" --build-arg PROFILE_DIR=debug
 # Builder glibc must stay compatible with the runtime stage below.
 FROM rust:1.100-slim-bookworm@sha256:7c7d4eb4d05b7781187a327809466cfddf29753f6defdc3d19a0e291951b7a37 AS builder
 
-# Builder-only tools: system Git and SSH for private dependencies.
+# Builder-only tools: system Git for the proto dependency.
 RUN apt-get update && apt-get install -y \
-    pkg-config libssl-dev git ca-certificates openssh-client make cmake \
+    pkg-config libssl-dev git ca-certificates make cmake \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -25,8 +22,7 @@ ARG CARGO_ARGS=--release
 RUN case " $CARGO_ARGS " in *test-utils*|*--all-features*) \
         echo "CARGO_ARGS must not include test-utils or --all-features in an image build" >&2; exit 1;; \
     esac
-RUN --mount=type=secret,id=federated_key \
-    sh /build/build/with-private-deps.sh parent cargo build $CARGO_ARGS
+RUN cargo build $CARGO_ARGS
 
 # ===== Runtime Stage =====
 FROM debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251

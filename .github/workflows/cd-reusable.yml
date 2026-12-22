@@ -80,12 +80,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Prepare private dependency keys
-        env:
-          PRIVATE_DEPS_DIR: ${{ runner.temp }}/private-deps
-          FEDERATED_SIGNER_PROTO_DEPLOY_KEY: ${{ secrets.FEDERATED_SIGNER_PROTO_DEPLOY_KEY }}
-        run: sh build/prepare-private-deps.sh
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
@@ -109,13 +103,10 @@ jobs:
             ${{ matrix.signer_role && format('SIGNER_ROLE={0}', matrix.signer_role) || '' }}
             ${{ matrix.name == 'parent' && inputs.stage == 'dev' && 'CARGO_ARGS=--features insecure-dev' || 'CARGO_ARGS=--release' }}
             ${{ matrix.name == 'parent' && inputs.stage == 'dev' && 'PROFILE_DIR=debug' || 'PROFILE_DIR=release' }}
-          secret-files: |
-            federated_key=${{ runner.temp }}/private-deps/federated_key
           tags: |
             ${{ env.REGISTRY }}/${{ matrix.image }}:${{ matrix.tag }}
             ${{ env.REGISTRY }}/${{ matrix.image }}:${{ matrix.float }}
           cache-from: type=gha,scope=build-${{ matrix.name }}-${{ inputs.stage }}
-          # mode=min: the parent builder stage holds the private proto source, and fork PRs can read this cache.
           cache-to: type=gha,scope=build-${{ matrix.name }}-${{ inputs.stage }},mode=min
 
       - name: Rebuild without cache on failure
@@ -130,15 +121,9 @@ jobs:
             ${{ matrix.signer_role && format('SIGNER_ROLE={0}', matrix.signer_role) || '' }}
             ${{ matrix.name == 'parent' && inputs.stage == 'dev' && 'CARGO_ARGS=--features insecure-dev' || 'CARGO_ARGS=--release' }}
             ${{ matrix.name == 'parent' && inputs.stage == 'dev' && 'PROFILE_DIR=debug' || 'PROFILE_DIR=release' }}
-          secret-files: |
-            federated_key=${{ runner.temp }}/private-deps/federated_key
           tags: |
             ${{ env.REGISTRY }}/${{ matrix.image }}:${{ matrix.tag }}
             ${{ env.REGISTRY }}/${{ matrix.image }}:${{ matrix.float }}
-
-      - name: Remove private dependency keys
-        if: always()
-        run: rm -rf "${{ runner.temp }}/private-deps"
 
   dispatch:
     needs: [build, prepare]

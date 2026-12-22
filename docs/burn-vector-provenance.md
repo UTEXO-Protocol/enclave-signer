@@ -43,8 +43,8 @@ uses the contract repository's existing encoding helpers. These are calculation
 checks; they do not establish contract authorization, Bitcoin consensus or payout.
 
 Use disposable external checkouts at the JSON revisions, with contract submodules
-initialized. Go dependencies include the private proto module; repeating the
-producer check requires access or a populated dependency cache. Use Go `1.26.9`,
+initialized. Repeating the producer check requires read access to the producer
+repository. Use Go `1.26.9`,
 Foundry `1.7.1` (`4072e48705af9d93e3c0f6e29e93b5e9a40caed8`) and solc `0.8.35`.
 Set the three paths below, then run from the enclave repository root:
 
