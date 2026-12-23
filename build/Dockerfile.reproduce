@@ -1,0 +1,21 @@
+# The Linux x86_64 host that build/reproduce-release.py uses on another machine.
+# It holds build tools only: the recipes compile the enclave in their own pinned images.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates clang cmake curl g++ gcc git iptables jq libclang-dev \
+        libssl-dev make perl pkg-config python3 xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# build/reproduce-release.py passes these from build/toolchain.json.
+ARG DOCKER_VERSION DOCKER_SHA256 BUILDX_VERSION BUILDX_SHA256
+ARG RUSTUP_VERSION RUSTUP_SHA256 RUST_VERSION
+RUN set -eu; cd /tmp; plugins=/usr/local/lib/docker/cli-plugins; mkdir -p "$plugins"; \
+    fetch() { curl -fsSLo "$3" "$1"; echo "$2  $3" | sha256sum -c -; }; \
+    fetch "https://download.docker.com/linux/static/stable/x86_64/docker-$DOCKER_VERSION.tgz" "$DOCKER_SHA256" docker.tgz; \
+    tar -xzf docker.tgz -C /usr/local/bin --strip-components=1; \
+    fetch "https://github.com/docker/buildx/releases/download/v$BUILDX_VERSION/buildx-v$BUILDX_VERSION.linux-amd64" "$BUILDX_SHA256" "$plugins/docker-buildx"; \
+    fetch "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init" "$RUSTUP_SHA256" rustup-init; \
+    chmod +x "$plugins/docker-buildx" rustup-init; \
+    ./rustup-init -y --profile minimal --default-toolchain "$RUST_VERSION"; \
+    rm docker.tgz rustup-init
+ENV PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

@@ -11,6 +11,9 @@ The measured inputs come from the role's IMAGE-ENV.json in the release, not
 from repository variables or the caller's environment. A wrong input gives a
 mismatch, never a false match: the PCRs are compared, not the inputs.
 
+On a host other than Linux x86_64, such as a Mac, the script runs itself in a
+Linux x86_64 container (build/Dockerfile.reproduce).
+
 See docs/reproduce-a-release.md.
 """
 import hashlib
@@ -68,6 +71,21 @@ PROFILE_INPUTS = {
 # and Nitro need them to run; none of them is a build input.
 PASSED_ENV = ('HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'XDG_RUNTIME_DIR', 'DOCKER_HOST',
               'DOCKER_CONFIG', 'DOCKER_CONTEXT', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY')
+
+BUILD_DIR = Path(__file__).resolve().parent
+# The build arguments of Dockerfile.reproduce, from build/toolchain.json.
+CONTAINER_TOOLS = ('docker_version', 'docker_sha256', 'buildx_version', 'buildx_sha256',
+                   'rustup_version', 'rustup_sha256', 'rust_version')
+# The builds need their own x86_64 Docker daemon: the host's daemon builds for the host's architecture.
+CONTAINER_COMMAND = """
+dockerd > /work/dockerd.log 2>&1 &
+for _ in $(seq 60); do docker info > /dev/null 2>&1 && break; sleep 1; done
+docker info > /dev/null 2>&1 || { tail -20 /work/dockerd.log; echo 'dockerd did not start'; exit 1; }
+python3 -u /reproduce-release.py "$1" /work/build
+status=$?
+cp /work/build/reproduce-result.json /result/ 2> /dev/null
+exit $status
+"""
 
 
 class Refused(Exception):
@@ -239,9 +257,16 @@ def download(url, path):
         shutil.copyfileobj(response, file)
 
 
+def is_native_host():
+    return platform.system() == 'Linux' and platform.machine() == 'x86_64'
+
+
+def check_tag(tag):
+    require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}', tag), f'invalid release tag {tag!r}')
+
+
 def check_host():
-    require(platform.system() == 'Linux' and platform.machine() == 'x86_64',
-            f'nitro-cli needs Linux x86_64, not {platform.system()} {platform.machine()}')
+    require(is_native_host(), f'nitro-cli needs Linux x86_64, not {platform.system()} {platform.machine()}')
     for tool in ('git', 'docker', 'cargo', 'jq', 'sha256sum'):
         require(shutil.which(tool), f'{tool} not found')
     output(['docker', 'buildx', 'version'])
@@ -358,13 +383,41 @@ def host_facts():
                          ('docker_server', ['docker', 'version', '--format', '{{.Server.Version}}']),
                          ('buildx', ['docker', 'buildx', 'version'])):
         facts[key] = output(command)
+    if 'REPRODUCE_CONTAINER_HOST' in os.environ:
+        facts['container_on'] = os.environ['REPRODUCE_CONTAINER_HOST']
     return facts
 
 
-def main(tag, work):
-    require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}', tag), f'invalid release tag {tag!r}')
-    check_host()
+def reproduce_in_container(tag, work):
+    """Run this script in a Linux x86_64 container; return True when all checks match."""
+    check_tag(tag)
+    require(shutil.which('docker'), 'docker not found')
     work = Path(work).resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    result = work / 'reproduce-result.json'
+    result.unlink(missing_ok=True)
+    toolchain = read_json(BUILD_DIR / 'toolchain.json')
+    image = 'utexo-reproduce-host'
+    build_args = [part for name in CONTAINER_TOOLS for part in ('--build-arg', f'{name.upper()}={toolchain[name]}')]
+    run(['docker', 'build', '--platform', 'linux/amd64', '-t', image, *build_args, '-'],
+        input=(BUILD_DIR / 'Dockerfile.reproduce').read_bytes())
+    # Volumes, not the work directory: a macOS directory ignores case and is slow to build in.
+    command = ['docker', 'run', '--rm', '--platform', 'linux/amd64', '--privileged',
+               '-e', f'REPRODUCE_CONTAINER_HOST={platform.system()} {platform.machine()}',
+               '-v', f'reproduce-{tag}-docker:/var/lib/docker', '-v', f'reproduce-{tag}-work:/work',
+               '-v', f'{Path(__file__).resolve()}:/reproduce-release.py:ro', '-v', f'{work}:/result',
+               image, 'sh', '-c', CONTAINER_COMMAND, 'sh', tag]
+    matched = subprocess.run(command).returncode == 0
+    if result.exists():
+        print(f'Result on this host: {result}')
+    return matched
+
+
+def main(tag, work):
+    check_tag(tag)
+    work = Path(work).resolve()
+    (work / 'reproduce-result.json').unlink(missing_ok=True)
+    check_host()
     release = work / 'release'
     fetch_release(tag, release)
     manifest, git_sha, profile, roles, metadata = verify_release(tag, release)
@@ -393,7 +446,8 @@ def main(tag, work):
 if __name__ == '__main__':
     if len(sys.argv) not in (2, 3):
         sys.exit('Usage: build/reproduce-release.py TAG [WORK_DIR]')
+    reproduce = main if is_native_host() else reproduce_in_container
     try:
-        sys.exit(0 if main(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else f'reproduce-{sys.argv[1]}') else 1)
+        sys.exit(0 if reproduce(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else f'reproduce-{sys.argv[1]}') else 1)
     except (Refused, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f'Reproduction stopped: {error}')

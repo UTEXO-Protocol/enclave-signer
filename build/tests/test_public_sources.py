@@ -31,7 +31,9 @@ class PublicSourcesTests(unittest.TestCase):
         for path in (ROOT / 'build').glob('Dockerfile*'):
             with self.subTest(dockerfile=path.name):
                 data = path.read_text()
-                self.assertIn('RUN cargo build', data)
+                # Dockerfile.reproduce only installs tools; the script compiles later.
+                if path.name != 'Dockerfile.reproduce':
+                    self.assertIn('RUN cargo build', data)
                 self.assertEqual(credential_mounts(data), [])
 
     def test_credential_mounts_in_any_option_order(self):
