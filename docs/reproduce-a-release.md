@@ -69,6 +69,14 @@ command and the checks are the same.
 
 - The container is privileged: it runs its own Docker daemon, which builds the
   enclave images for x86_64.
+- On an Apple silicon Mac, the Docker VM must run `linux/amd64` containers with
+  Rosetta. With Colima, start the VM with `--vm-type vz --vz-rosetta`. In Docker
+  Desktop, turn on "Use Rosetta for x86_64/amd64 emulation on Apple Silicon".
+  `dockerd` in the container does not start under QEMU.
+- Rosetta creates the directory `$HOME/.cache/rosetta` in each container. The
+  script puts a wrapper in front of `buildkit-runc` in its builder. The wrapper
+  sets `HOME` to `/dev/shm` for each `RUN` step, so the directory does not enter
+  the measured image. `emulator` in `reproduce-result.json` is then `Rosetta`.
 - On an ARM host the whole build runs under emulation, so it is slower. The
   comparison is as strict: a PCR that matches is the hash of the same image.
   A mismatch under emulation does not show that the release is wrong; repeat
@@ -119,7 +127,8 @@ clones.
    recipe.
 3. Builds `nitro-cli` from the `nitro_commit` of `toolchain.json`, and checks
    that it reports the `nitro_version` of `toolchain.json`.
-4. Creates a Buildx builder named `reproduce-<digest prefix>`, with the
+4. Creates a Buildx builder named `reproduce-<digest prefix>`, or
+   `reproduce-rosetta-<digest prefix>` under Rosetta, with the
    `docker-container` driver on the `buildkit_image` of `toolchain.json`. The
    script selects it with `BUILDX_BUILDER` for its own builds; your default
    builder does not change.

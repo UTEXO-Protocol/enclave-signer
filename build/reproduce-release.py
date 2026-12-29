@@ -80,11 +80,29 @@ CONTAINER_TOOLS = ('docker_version', 'docker_sha256', 'buildx_version', 'buildx_
 CONTAINER_COMMAND = """
 dockerd > /work/dockerd.log 2>&1 &
 for _ in $(seq 60); do docker info > /dev/null 2>&1 && break; sleep 1; done
-docker info > /dev/null 2>&1 || { tail -20 /work/dockerd.log; echo 'dockerd did not start'; exit 1; }
+docker info > /dev/null 2>&1 || {
+    tail -20 /work/dockerd.log
+    echo 'dockerd did not start. On an Apple silicon Mac, the Docker VM must use Rosetta.'
+    exit 1
+}
 python3 -u /reproduce-release.py "$1" /work/build
 status=$?
 cp /work/build/reproduce-result.json /result/ 2> /dev/null
 exit $status
+"""
+# Rosetta creates $HOME/.cache/rosetta in each container, so in the measured image too.
+# This runc wrapper sets HOME to /dev/shm, a mount outside the image. A HOME of the recipe has precedence.
+ROSETTA_RUNC = r"""#!/bin/sh
+set -eu
+previous=
+for argument; do
+    if [ "$previous" = --bundle ]; then
+        config=$(sed 's|"env":\[|"env":["HOME=/dev/shm",|' "$argument/config.json")
+        printf '%s\n' "$config" > "$argument/config.json"
+    fi
+    previous=$argument
+done
+exec "$0.real" "$@"
 """
 
 
@@ -261,6 +279,14 @@ def is_native_host():
     return platform.system() == 'Linux' and platform.machine() == 'x86_64'
 
 
+def uses_rosetta():
+    """Rosetta gives x86_64 programs its own CPU model name."""
+    try:
+        return 'VirtualApple' in Path('/proc/cpuinfo').read_text()
+    except OSError:
+        return False
+
+
 def check_tag(tag):
     require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}', tag), f'invalid release tag {tag!r}')
 
@@ -320,14 +346,26 @@ def select_builder(toolchain):
     """Create a docker-container builder on the pinned BuildKit, without making it the default."""
     image = toolchain.get('buildkit_image', '')
     require(re.fullmatch(r'[a-z0-9./_-]+@sha256:[0-9a-f]{64}', image), 'toolchain.json has no digest-pinned buildkit_image')
-    name = 'reproduce-' + image.rsplit(':', 1)[1][:12]
+    rosetta = uses_rosetta()
+    # A separate name: the cache of a builder without the wrapper can hold layers with Rosetta's directory.
+    name = ('reproduce-rosetta-' if rosetta else 'reproduce-') + image.rsplit(':', 1)[1][:12]
     inspect = subprocess.run(['docker', 'buildx', 'inspect', name], capture_output=True, text=True)
     if inspect.returncode != 0:
         run(['docker', 'buildx', 'create', '--name', name, '--driver', 'docker-container',
              '--driver-opt', f'image={image}'])
     else:
         require(image in inspect.stdout, f'Buildx builder {name} exists without image {image}; remove it')
+    if rosetta:
+        install_rosetta_runc(name)
     return name
+
+
+def install_rosetta_runc(builder):
+    """Put ROSETTA_RUNC in front of the builder's runc; a second call changes nothing."""
+    run(['docker', 'buildx', 'inspect', '--bootstrap', builder], stdout=subprocess.DEVNULL)
+    run(['docker', 'exec', '-i', f'buildx_buildkit_{builder}0', 'sh', '-euc',
+         'cd /usr/bin; [ -e buildkit-runc.real ] || mv buildkit-runc buildkit-runc.real; '
+         'cat > buildkit-runc; chmod 755 buildkit-runc'], input=ROSETTA_RUNC.encode())
 
 
 def checkout_source(work, git_sha, toolchain_bytes):
@@ -385,6 +423,8 @@ def host_facts():
         facts[key] = output(command)
     if 'REPRODUCE_CONTAINER_HOST' in os.environ:
         facts['container_on'] = os.environ['REPRODUCE_CONTAINER_HOST']
+    if uses_rosetta():
+        facts['emulator'] = 'Rosetta'
     return facts
 
 
