@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -269,6 +270,14 @@ class ContainerTests(unittest.TestCase):
         self.assertIn('REPRODUCE_CONTAINER_HOST=Darwin arm64', run)
         self.assertEqual(run[-1], TAG)
 
+    def test_container_starts_dockerd_with_the_renamed_runc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            _, (_, run) = self.reproduce(temp, 0)
+        startup = run[run.index('-c') + 1]
+        before, _, daemon = startup.partition('dockerd ')
+        self.assertIn('cp "$(command -v runc)" /usr/local/bin/oci-runtime', before)
+        self.assertIn('--add-runtime pinned=/usr/local/bin/oci-runtime --default-runtime pinned', daemon)
+
     def test_mismatch_in_the_container_fails(self):
         with tempfile.TemporaryDirectory() as temp:
             self.assertFalse(self.reproduce(temp, 1)[0])
@@ -308,6 +317,49 @@ class ContainerTests(unittest.TestCase):
         with mock.patch.object(reproduce, 'output', return_value='1'), \
                 mock.patch.dict('os.environ', {'REPRODUCE_CONTAINER_HOST': 'Darwin arm64'}):
             self.assertEqual(reproduce.host_facts()['container_on'], 'Darwin arm64')
+
+
+class RosettaTests(unittest.TestCase):
+    IMAGE = 'moby/buildkit@sha256:' + 'ef' * 32
+
+    def select(self, rosetta):
+        with mock.patch.object(reproduce, 'uses_rosetta', return_value=rosetta), \
+                mock.patch.object(reproduce.subprocess, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
+            run.return_value.returncode = 1
+            name = reproduce.select_builder({'buildkit_image': self.IMAGE})
+        return name, run.call_args_list
+
+    def test_builder_gets_the_runc_wrapper_only_under_rosetta(self):
+        name, calls = self.select(rosetta=False)
+        self.assertEqual(name, 'reproduce-' + 'ef' * 6)
+        self.assertFalse([call for call in calls if 'input' in call.kwargs])
+        name, calls = self.select(rosetta=True)
+        self.assertEqual(name, 'reproduce-rosetta-' + 'ef' * 6)
+        self.assertEqual(calls[-1].kwargs['input'], reproduce.ROSETTA_RUNC.encode())
+        self.assertIn(f'buildx_buildkit_{name}0', calls[-1].args[0])
+
+    def test_wrapper_sets_home_and_passes_every_argument(self):
+        with tempfile.TemporaryDirectory(prefix='rosetta runc ') as temp:
+            runc, bundle = Path(temp) / 'buildkit-runc', Path(temp) / 'bundle'
+            bundle.mkdir()
+            config = {'process': {'args': ['sh', '-c', r"printf '%s\n' a\\b"], 'env': ['PATH=/bin', 'HOME=/recipe']}}
+            (bundle / 'config.json').write_text(json.dumps(config, separators=(',', ':')))
+            runc.write_text(reproduce.ROSETTA_RUNC)
+            Path(f'{runc}.real').write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 7\n')
+            for path in (runc, Path(f'{runc}.real')):
+                path.chmod(0o755)
+            command = ['--log', 'a b', 'run', '--bundle', str(bundle), 'id']
+            result = subprocess.run([str(runc), *command], capture_output=True, text=True)
+            self.assertEqual((result.stdout.splitlines(), result.returncode), (command, 7), result.stderr)
+            # runc uses the last value of a repeated variable.
+            config['process']['env'].insert(0, 'HOME=/dev/shm')
+            self.assertEqual(json.loads((bundle / 'config.json').read_text()), config)
+
+    def test_result_names_rosetta(self):
+        for rosetta in (True, False):
+            with self.subTest(rosetta=rosetta), mock.patch.object(reproduce, 'output', return_value='1'), \
+                    mock.patch.object(reproduce, 'uses_rosetta', return_value=rosetta):
+                self.assertEqual(reproduce.host_facts().get('emulator'), 'Rosetta' if rosetta else None)
 
 
 if __name__ == '__main__':
