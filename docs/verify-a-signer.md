@@ -92,6 +92,7 @@ bash build/verify-signer.sh https://<published location>/attestation-16.json \
   --expect-evm-finality-tag finalized \
   --expect-spv-min-confirmations 3 \
   --expect-gas-tx-to 0xC985c12bbCECe96A13A72A62FD75d8aB9381ef5A \
+  --expect-gas-selectors <selectors, comma-separated> \
   --expect-evm-rpc-host <rpc host> \
   --expect-evm-rpc-ca-sha256 <64 hex characters>
 ```
@@ -115,6 +116,41 @@ The bundle format is `utexo-signer-attestation/3`. Its `verification_mode`
 field tells how the exporter checked the document (`real` or `mock`).
 `attest-verify` refuses a bundle whose mode is not its own, and a bundle of
 any other format.
+
+## Check all signers
+
+`build/verify-signer.sh` checks one bundle. It does not find an address in the
+contract that has no bundle. `build/verify-attestations.py` checks a directory
+with the bundles of all signers and compares the two address sets in both
+directions:
+
+```bash
+ARB_RPC_URL=https://arb1.arbitrum.io/rpc \
+ATTEST_VERIFY=parent/target/release/attest-verify \
+python3 build/verify-attestations.py <directory> \
+  --pcr-file PCR-burn.json --image-env burn/IMAGE-ENV.json
+```
+
+The script takes the expected PCRs and policy from the two release files. It
+takes the address, the RPC host and the CA hash of each signer from
+`signers.json` in the directory, and prints them. Approve these values
+independently: the script does not.
+
+It fails when:
+
+- `attest-verify` rejects a bundle, or a bundle attests another address than
+  its entry in `signers.json`.
+- An attested address is not in `getEnclaveSigners(827166)`.
+- An address in `getEnclaveSigners(827166)` has no bundle that passes. The
+  contract then accepts signatures of a key with no proof of its code.
+
+Before a change of the signers is on the contract, pass the proposed list with
+`--proposed-signers 0x...,0x...`. The script then compares with that list and
+does not read the contract. An administrator does this check before the
+signature, with the addresses that the device or the proposal shows.
+
+Exit 0 means that all checks pass, exit 1 that a check failed, and exit 2 a
+usage or configuration error.
 
 ## Operator: approve every signer before routing
 
