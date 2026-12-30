@@ -92,6 +92,7 @@ bash build/verify-signer.sh https://<published location>/attestation-16.json \
   --expect-evm-finality-tag finalized \
   --expect-spv-min-confirmations 3 \
   --expect-gas-tx-to 0xC985c12bbCECe96A13A72A62FD75d8aB9381ef5A \
+  --expect-gas-selectors <selectors, comma-separated> \
   --expect-evm-rpc-host <rpc host> \
   --expect-evm-rpc-ca-sha256 <64 hex characters>
 ```
