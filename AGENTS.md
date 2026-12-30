@@ -459,6 +459,10 @@ measurements (PCR0/PCR1/PCR2), while using different EVM RPC connections.
 - Keep infrastructure identifiers such as account IDs, bucket names and instance
   IDs out of this public repository. Read them from repository variables or
   secrets, or from the environment outside CI, and use placeholders in examples.
+  An attestation bundle under `attestations/` is the one exception: its signed
+  document contains the instance ID and the region of the signer, and removing
+  them breaks the signature. Publish a bundle only with the agreement of the
+  signer's operator, and keep these identifiers out of file names and text.
 - Record the actual source revision, role/profile, asset and other measured
   inputs, tool versions, image environment, checksums and PCRs with a release.
   Current repository variables are not a record of an older build.
