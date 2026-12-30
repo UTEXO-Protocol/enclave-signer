@@ -1,0 +1,38 @@
+[
+  {
+    "name": "cosigner-01",
+    "evm_address": "0xb9d995f9d43cefed8bab9e202ed399d3e2f3b7ff",
+    "evm_rpc_host": "arb-mainnet.g.alchemy.com",
+    "evm_rpc_ca_sha256": "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6",
+    "bundles": [
+      "cosigner-01.json"
+    ]
+  },
+  {
+    "name": "cosigner-02",
+    "evm_address": "0xb465536b167d7139caa328f6c18e6eb4f61be433",
+    "evm_rpc_host": "arbitrum-mainnet.infura.io",
+    "evm_rpc_ca_sha256": "8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e",
+    "bundles": [
+      "cosigner-02.json"
+    ]
+  },
+  {
+    "name": "cosigner-03",
+    "evm_address": "0xca657e6a966aad8816c97492c276a3a92e109f00",
+    "evm_rpc_host": "shared.us-east-1.getblock.io",
+    "evm_rpc_ca_sha256": "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6",
+    "bundles": [
+      "cosigner-03.json"
+    ]
+  },
+  {
+    "name": "cosigner-04",
+    "evm_address": "0x6190beb6308ad44ca46e06ed43576b659f606867",
+    "evm_rpc_host": "unique-trusty-fern.arbitrum-mainnet.quiknode.pro",
+    "evm_rpc_ca_sha256": "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6",
+    "bundles": [
+      "cosigner-04.json"
+    ]
+  }
+]
