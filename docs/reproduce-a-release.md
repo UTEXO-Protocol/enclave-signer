@@ -68,7 +68,9 @@ with the Docker, Buildx and Rust versions of your checkout's
 command and the checks are the same.
 
 - The container is privileged: it runs its own Docker daemon, which builds the
-  enclave images for x86_64.
+  enclave images for x86_64. This daemon runs its bundled `runc` under the name
+  `oci-runtime` to avoid a `clone3 exec launcher` error on OrbStack 2.3.2.
+  BuildKit still uses `buildkit-runc` for the recipe's `RUN` steps.
 - On an Apple silicon Mac, the Docker VM must run `linux/amd64` containers with
   Rosetta. With Colima, start the VM with `--vm-type vz --vz-rosetta`. In Docker
   Desktop, turn on "Use Rosetta for x86_64/amd64 emulation on Apple Silicon".

@@ -270,6 +270,14 @@ class ContainerTests(unittest.TestCase):
         self.assertIn('REPRODUCE_CONTAINER_HOST=Darwin arm64', run)
         self.assertEqual(run[-1], TAG)
 
+    def test_container_starts_dockerd_with_the_renamed_runc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            _, (_, run) = self.reproduce(temp, 0)
+        startup = run[run.index('-c') + 1]
+        before, _, daemon = startup.partition('dockerd ')
+        self.assertIn('cp "$(command -v runc)" /usr/local/bin/oci-runtime', before)
+        self.assertIn('--add-runtime pinned=/usr/local/bin/oci-runtime --default-runtime pinned', daemon)
+
     def test_mismatch_in_the_container_fails(self):
         with tempfile.TemporaryDirectory() as temp:
             self.assertFalse(self.reproduce(temp, 1)[0])

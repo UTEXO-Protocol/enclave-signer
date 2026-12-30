@@ -77,8 +77,11 @@ BUILD_DIR = Path(__file__).resolve().parent
 CONTAINER_TOOLS = ('docker_version', 'docker_sha256', 'buildx_version', 'buildx_sha256',
                    'rustup_version', 'rustup_sha256', 'rust_version')
 # The builds need their own x86_64 Docker daemon: the host's daemon builds for the host's architecture.
+# OrbStack 2.3.2 can fail to exec in the builder when the runtime is named runc.
+# Run the bundled runc under a different name. BuildKit still uses its own buildkit-runc.
 CONTAINER_COMMAND = """
-dockerd > /work/dockerd.log 2>&1 &
+cp "$(command -v runc)" /usr/local/bin/oci-runtime || exit 1
+dockerd --add-runtime pinned=/usr/local/bin/oci-runtime --default-runtime pinned > /work/dockerd.log 2>&1 &
 for _ in $(seq 60); do docker info > /dev/null 2>&1 && break; sleep 1; done
 docker info > /dev/null 2>&1 || {
     tail -20 /work/dockerd.log
